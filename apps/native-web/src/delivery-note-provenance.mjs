@@ -69,7 +69,15 @@ function readStatus(material, use) {
     if (use.includes("design-source")) return "只取了配色";
     return use.includes("computed") ? "已用于计算" : "未使用";
   }
-  if (text(material.kind) === "table") return `已读取 ${read} 个行区间`;
+  if (text(material.kind) === "table") {
+    const chartChunks = countField(material.chartChunksRead);
+    if (chartChunks > 0) {
+      const rowWindows =
+        material.rowWindowsRead === undefined ? Math.max(0, read - chartChunks) : countField(material.rowWindowsRead);
+      return rowWindows > 0 ? `已读取 ${rowWindows} 个行区间、${chartChunks} 段图表` : `已读取 ${chartChunks} 段图表`;
+    }
+    return `已读取 ${read} 个行区间`;
+  }
   const total = material.chunkCount === null || material.chunkCount === undefined ? 0 : countField(material.chunkCount);
   if (!total) return `已读取 ${read} 段`;
   return read >= total ? `已读完全部 ${total} 段` : `已读取 ${read}/${total} 段`;

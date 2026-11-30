@@ -18,6 +18,7 @@ import { geometryOf, parseShapes } from "./pptx-geometry.mjs";
 import { colorMapOf, noteColors, observedColors } from "./pptx-colors.mjs";
 import { readTemplateMedia } from "./pptx-logos.mjs";
 import { clusterArchetypes } from "./pptx-archetypes.mjs";
+import { createChartCellBudget } from "./pptx-charts.mjs";
 import { readSlide } from "./pptx-slides.mjs";
 import { readDecorations, templateKitOutput } from "./pptx-kit.mjs";
 import { fontStatistics } from "./pptx-fonts.mjs";
@@ -184,6 +185,7 @@ function readDeckSlides(state, pres) {
     smartArts: /** @type {NonNullable<ReturnType<typeof readSlide>>["smartArts"]} */ ([]),
     diagramWarnings: /** @type {NonNullable<ReturnType<typeof readSlide>>["diagramWarnings"]} */ ([]),
     diagramBudget: { count: 0, truncated: false },
+    chartCellBudget: createChartCellBudget(),
     kitSlides: /** @type {({index: number} & ReturnType<typeof readDecorations>)[]} */ ([]),
     /** @type {{index:number,shapes:Shape[],chartRuns:import("./pptx-geometry.mjs").Run[]}[]} */
     fontPages: [],
@@ -216,6 +218,7 @@ function collectSlide(state, deck, slidePart, index) {
     state.firstTheme,
     state.colorUses,
     deck.diagramBudget,
+    deck.chartCellBudget,
   );
   if (!slide) return;
   if (slide.layoutPart) state.layoutUses.get(slide.layoutPart)?.slides.push(index);

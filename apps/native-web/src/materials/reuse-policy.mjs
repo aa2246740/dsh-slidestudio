@@ -1,4 +1,4 @@
-import { DERIVATIVE_SCHEMA, LEGACY_CONVERSION_RULE, PARSER_IDS } from "./derivative.mjs";
+import { DERIVATIVE_SCHEMA, LEGACY_CONVERSION_RULE, PARSER_IDS, PARSER_REVISIONS } from "./derivative.mjs";
 import { IMAGE_DERIVATIVE_VERSION } from "./image-style.mjs";
 import { embeddedImagesCurrent } from "./embedded-images.mjs";
 import { MAX_PDF_STYLE_PAGES } from "./pdf-style-hints.mjs";
@@ -60,6 +60,18 @@ function chartsCurrent(derivative) {
 }
 
 /**
+ * Parsers listed in `PARSER_REVISIONS` require a matching revision on stored
+ * derivatives so upgrades (e.g. multiLvlStrRef chart caches) trigger one
+ * re-parse on re-upload without changing `parser.id`.
+ * @param {import("../attachments.mjs").StoredRecord["derivative"]} derivative
+ * @param {string} currentParserId
+ */
+function parserRevisionCurrent(derivative, currentParserId) {
+  if (!Object.hasOwn(PARSER_REVISIONS, currentParserId)) return true;
+  return derivative.parser?.revision === PARSER_REVISIONS[currentParserId];
+}
+
+/**
  * A stored parse can be reused only when it was produced by the current
  * parser for its detected content type, its summary has no obsolete PDF
  * low-text claim and a DOCX/PDF carries the current embedded-image section.
@@ -77,7 +89,12 @@ export function reusableDerivative(record) {
   if (typeof kind !== "string") return false;
 
   const currentParserId = currentParserIdOf(derivative, kind, mime);
-  if (!currentParserId || derivative.parser?.id !== currentParserId || meta.parserId !== currentParserId) {
+  if (
+    !currentParserId ||
+    derivative.parser?.id !== currentParserId ||
+    meta.parserId !== currentParserId ||
+    !parserRevisionCurrent(derivative, currentParserId)
+  ) {
     return false;
   }
 

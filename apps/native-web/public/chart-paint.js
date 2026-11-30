@@ -6,6 +6,7 @@ import {
   chartSemanticInput,
   chartSvgShell,
   legendSvg,
+  scaleFraction,
 } from "./chart-paint-layout.js";
 import {
   paintComboChartSvg,
@@ -170,11 +171,10 @@ function categoricalPaint(el, categorical, base) {
   const { ink, gridColor, swatch, type } = base;
   const [, , w, h] = el.bounds;
   const scale = categorical.scale;
-  const range = Math.max(1e-9, scale.max - scale.min);
   const { layout } = chartLayoutFor(el, categorical);
   const plot = layout.plot;
   /** @param {number} v */
-  const yFor = (v) => plot.y + plot.h - ((v - scale.min) / range) * plot.h;
+  const yFor = (v) => plot.y + plot.h - scaleFraction(v, scale.min, scale.max) * plot.h;
   const valueDecimals = rt.seriesDecimals(categorical.series.flatMap((s) => s.values));
   const gridSvg =
     type === "pie"
@@ -292,11 +292,10 @@ function paintHorizontalBarsSvg(input) {
   const { categories, series: chartSeries, scale } = categorical;
   const plot = layout.plot;
   const seriesCount = Math.max(1, chartSeries.length);
-  const range = Math.max(1e-9, scale.max - scale.min);
   const left = plot.x + measureChartTextMax(categories, CHART_TEXT_PX.category) + 8;
   const hPlot = { x: left, y: plot.y, w: Math.max(1, plot.x + plot.w - left), h: plot.h };
   /** @param {number} v */
-  const xFor = (v) => hPlot.x + ((v - scale.min) / range) * hPlot.w;
+  const xFor = (v) => hPlot.x + scaleFraction(v, scale.min, scale.max) * hPlot.w;
   const zeroX = xFor(Math.max(scale.min, Math.min(0, scale.max)));
   const grid = scale.ticks
     .map((tick) => {

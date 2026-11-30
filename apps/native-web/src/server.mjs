@@ -14,6 +14,7 @@ import { assistantVersionArtifacts } from "./assistant-artifacts.mjs";
 import { createCommentSubmission, finishCommentSubmission, readCommentSubmissions } from "./comment-submissions.mjs";
 import {
   acquireReviewAiLock as acquireReviewAiLockFromModule,
+  activeOrDurableReviewAiLock,
   activeReviewAiLock,
   readReviewAiGuardFile,
   releaseReviewAiLock,
@@ -27,6 +28,8 @@ import {
   reconcileOrphanedAiReviews as reconcileOrphanedAiReviewsFromModule,
   reviewAiLockStatus,
 } from "./review-ai-lock-recovery.mjs";
+import { releaseRestartedReviewBatch } from "./review-batch-restart-release.mjs";
+import { advanceProjectCommitSeq, projectCommitStamp as commitStamp, syncProjectCommitSeq } from "./project-commit-clock.mjs";
 import { parse as parseYaml } from "yaml";
 import fs from "node:fs";
 import http from "node:http";
@@ -268,6 +271,7 @@ const ORACLE_CONTROLS = [
   // session allowlist must carry them too; verify-native-editor enforces it.
   "chrome.generation.resume",
   "chrome.generation.stop",
+  "chrome.generation.reconnect",
   // Assistant composer and question cards carry data-control so the oracle can
   // find them; they must stay enabled, so the allowlist carries them as well.
   "chrome.workspace.assistant.send",
@@ -504,6 +508,7 @@ function openLiveSession(native, dest, pageHint, tabId = "default") {
     const entry = liveEntryFor(dest, tabId);
     entry.session = s;
     entry.diskRevision = projectDiskRevision(dest);
+    syncProjectCommitSeq(dest, entry.diskRevision);
     rememberPage(s, dest);
     return s;
   });
@@ -592,6 +597,7 @@ function persistLiveSession(native, s, projectRoot, base = null, tabId = "defaul
       native.canvas.persist(s);
       live.session = s;
       live.diskRevision = projectDiskRevision(root);
+      advanceProjectCommitSeq(root, live.diskRevision);
     });
   }
   native.canvas.persist(s);
@@ -1573,6 +1579,11 @@ function verifyReviewBatch(native, root, lock, presentation) {
   };
 }
 
+const REVIEW_BATCH_RESTART_RELEASE = {
+  readReviewAiGuardFile, removeReviewAiGuard, findReviewThread, upsertReviewThread,
+  readCommentSubmissions, finishCommentSubmission,
+};
+
 /** Acceptance and state updates share the project write lock, preventing a
  * successful page from hiding an untouched comment on that same page. */
 async function finishReviewBatch(native, root, token, outcome, failure) {
@@ -1581,7 +1592,11 @@ async function finishReviewBatch(native, root, token, outcome, failure) {
     const lock = reviewAiLockByToken(token);
     const batchItems = Array.isArray(lock?.items) ? lock.items : null;
     if (!lock || lock.root !== path.resolve(root) || !batchItems?.length) {
-      return { error: "unknown or non-batch review lock", code: "REVIEW_BATCH_LOCK_UNKNOWN" };
+      // A restarted process lost the lease, not the durable guard: its exact token may still cancel it.
+      const recovered = releaseRestartedReviewBatch(native, {
+        root, token, outcome, failure, memoryLock: lock,
+      }, REVIEW_BATCH_RESTART_RELEASE);
+      return recovered ?? { error: "unknown or non-batch review lock", code: "REVIEW_BATCH_LOCK_UNKNOWN" };
     }
     let verification;
     if (outcome === "applied") {
@@ -2161,6 +2176,10 @@ function deleteProject(workspaceRoot = DATA_ROOT, raw) {
   if (!files.some((file) => file.isFile() && file.name.endsWith(".pptd"))) {
     throw new Error("该目录不是可删除的生成项目");
   }
+  // A deck under a held comment-review lock is protected from every human write, deletion included.
+  if (activeOrDurableReviewAiLock(abs)) {
+    throw Object.assign(new Error("AI 正在按批注修改文稿；当前版本已受保护。"), { code: "AI_REVIEW_LOCKED" });
+  }
   fs.rmSync(abs, { recursive: true, force: true });
   return abs;
 }
@@ -2422,7 +2441,7 @@ const editorExtensions = createEditorExtensionRoutes({
   projectForRequest,
   tabIdFor,
   mutatingCommands: PROJECT_MUTATING_COMMANDS,
-  reviewLocked: (root) => Boolean(activeReviewAiLock(root)),
+  reviewLocked: (root) => Boolean(activeOrDurableReviewAiLock(root)),
   attachments: {
     store: attachmentStore,
     pool: sharedParsePool,
@@ -3266,7 +3285,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       // lease before persisting its version id and re-writing the guard.
       const reviewLock = lockToken ? renewReviewAiLock(lockToken) : undefined;
       const projectRoot = projectForRequest(url, body, { strict: true });
-      const currentLock = activeReviewAiLock(projectRoot);
+      const currentLock = activeOrDurableReviewAiLock(projectRoot);
       if (lockToken && !reviewLock) {
         return json(res, 409, { error: "AI review lock token mismatch", code: "AI_REVIEW_LOCK_MISMATCH" });
       }
@@ -3310,7 +3329,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       // destructive transaction so its guard remains valid throughout it.
       const reviewLock = lockToken ? renewReviewAiLock(lockToken) : undefined;
       const projectRoot = projectForRequest(url, body, { strict: true });
-      const currentLock = activeReviewAiLock(projectRoot);
+      const currentLock = activeOrDurableReviewAiLock(projectRoot);
       if (lockToken && !reviewLock) {
         return json(res, 409, { error: "AI review lock token mismatch", code: "AI_REVIEW_LOCK_MISMATCH" });
       }
@@ -3377,6 +3396,8 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
               restored,
               versions: native.store.listVersions(restoreRoot),
               session: restoredSession,
+              // Stamped inside the write lock: no other commit can land between the restore and its sequence.
+              commit: advanceProjectCommitSeq(restoreRoot, liveEntryFor(restoreRoot).diskRevision),
             };
           } finally {
             // Keep the cross-process guard present for every failure path.
@@ -3396,6 +3417,8 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         versions: transaction.versions,
         model: liveModel(native, transaction.session),
         thumbs: native.canvas.renderAllPages(transaction.session),
+        revision: liveEntryFor(restoreRoot).diskRevision,
+        ...transaction.commit,
         reviewsPreserved: true,
         lockRoot: reviewLock?.root,
       });
@@ -3443,7 +3466,11 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       try {
         deleteProject(DATA_ROOT, target);
       } catch (error) {
-        return json(res, 400, { error: error instanceof Error ? error.message : "无法删除该项目" });
+        const locked = error?.code === "AI_REVIEW_LOCKED";
+        return json(res, locked ? 423 : 400, {
+          error: error instanceof Error ? error.message : "无法删除该项目",
+          ...(locked ? { code: "AI_REVIEW_LOCKED" } : {}),
+        });
       }
       return json(res, 200, { ok: true, projects: discoverProjects() });
     }
@@ -3540,6 +3567,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         ok: true,
         model: liveModel(native, session),
         thumbs: native.canvas.renderAllPages(session),
+        ...commitStamp(p, liveEntryFor(p).diskRevision),
         llmConfigured: Boolean(harnessLlmConfig()),
       });
     }
@@ -3579,7 +3607,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       return json(res, 200, {
         model: liveModel(native, s),
         thumbs: native.canvas.renderAllPages(s),
-        revision: liveEntryFor(projectRoot, tabId).diskRevision,
+        ...commitStamp(projectRoot, liveEntryFor(projectRoot, tabId).diskRevision),
         llmConfigured: Boolean(harnessLlmConfig()),
       });
     }
@@ -3596,7 +3624,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         tabIdFor,
         ensureSession,
         liveEntryFor,
-        activeReviewAiLock,
+        activeReviewAiLock: activeOrDurableReviewAiLock,
         guardWrite: (projectRoot, tabId) => {
           const grant = guardEditorWrite(projectRoot, { tabId });
           if (!grant.ok) {
@@ -3634,7 +3662,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       let s = baseSession;
       const cmd = body && typeof body === "object" ? body.cmd : undefined;
       const mutatesProject = PROJECT_MUTATING_COMMANDS.has(cmd);
-      const reviewLock = activeReviewAiLock(projectRoot);
+      const reviewLock = activeOrDurableReviewAiLock(projectRoot);
       const reviewSafeCommands = new Set(["goToPage", "zoom", "pageRail", "notes", "present", "select", "tabSelect"]);
       if (reviewLock && !reviewSafeCommands.has(cmd)) {
         return json(res, 423, {
@@ -4184,8 +4212,11 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
             break;
           }
         }
+        let committed;
         if (mutatesProject || cmd === "persist") {
           persistLiveSession(native, s, projectRoot, baseSession, tabId);
+          // Stamp the commit before the ledger await: a later commit must not lend this reply its sequence.
+          committed = commitStamp(projectRoot, liveEntryFor(projectRoot, tabId).diskRevision);
           await recordEditorLayoutRevisions(
             projectRoot,
             baseSession?.project?.presentation,
@@ -4199,7 +4230,9 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         rememberPage(s, projectRoot);
         return json(res, 200, {
           ok: true,
-          revision: liveEntryFor(projectRoot, tabId).diskRevision,
+          // The client's write/read ordering keys on this: only a command that committed to disk is a write.
+          mutated: Boolean(mutatesProject || cmd === "persist"),
+          ...(committed ?? commitStamp(projectRoot, liveEntryFor(projectRoot, tabId).diskRevision)),
           model: liveModel(native, s),
           thumbs: native.canvas.renderAllPages(s),
         });
@@ -4325,6 +4358,10 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/media") {
       const body = await readBody(req);
       const projectRoot = projectForRequest(url, body);
+      // An upload writes media/ inside the deck: a held comment-review lock protects it like every other human write.
+      if (activeOrDurableReviewAiLock(projectRoot)) {
+        return json(res, 423, { error: "AI 正在按批注修改文稿；当前版本已受保护。", code: "AI_REVIEW_LOCKED" });
+      }
       const s = await ensureSession(native, projectRoot);
       const rawName = String(body?.name || "upload.png");
       const ext = path.extname(rawName).toLowerCase();

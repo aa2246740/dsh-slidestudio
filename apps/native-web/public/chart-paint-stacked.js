@@ -1,4 +1,4 @@
-import { chartRuntime } from "./chart-paint-layout.js";
+import { chartRuntime, scaleFraction } from "./chart-paint-layout.js";
 import { escapeHtmlText } from "./rich-text-editor.js";
 
 /**
@@ -11,49 +11,74 @@ const FOCUS_STROKE = `stroke="#2f86f0" stroke-width="2"`;
 /** Segments shorter than this carry no data label, so labels do not overlap their neighbours. */
 const MIN_LABEL_EXTENT = 9;
 
-/** Stack segments for one category. Returns value-space spans, each with its label text.
+/** A finite cell value: NaN reads as 0 and ±Infinity saturates at ±Number.MAX_VALUE. @param {number | undefined} value */
+function clampFinite(value) {
+  const number = Number(value) || 0;
+  return Math.min(Number.MAX_VALUE, Math.max(-Number.MAX_VALUE, number));
+}
+
+/** @param {number[]} values @param {1 | -1} sign the exact same-sign total, ±Infinity when it overflows a double */
+function signedTotal(values, sign) {
+  return values.reduce((sum, value) => (Math.sign(value) === sign ? sum + value : sum), 0);
+}
+
+/**
+ * Stack a category whose same-sign total overflows a double. Positions are summed on values divided by a power of two
+ * (exact, and small enough that no sum overflows), then mapped back: a side whose total fits keeps its exact
+ * positions, an overflowing side is stretched onto the ±Number.MAX_VALUE the stacked axis saturates at. Every
+ * segment keeps its share, so two 1e308 (or two Number.MAX_VALUE) segments paint as two equal halves. Labels keep
+ * the original values.
+ * @param {number[]} values @param {(value: number) => string} valueText
+ */
+function overflowSegments(values, valueText) {
+  const unit = 2 ** Math.ceil(Math.log2(values.length));
+  const scaled = values.map((value) => value / unit);
+  /** @param {1 | -1} sign */
+  const stretch = (sign) => {
+    const total = signedTotal(scaled, sign);
+    return Number.isFinite(total * unit) ? unit : Number.MAX_VALUE / Math.abs(total);
+  };
+  const factor = { 1: stretch(1), [-1]: stretch(-1) };
+  const ends = { 1: 0, [-1]: 0 };
+  return values.map((value, seriesIndex) => {
+    const sign = value < 0 ? -1 : 1;
+    const from = ends[sign];
+    ends[sign] += scaled[seriesIndex];
+    return { seriesIndex, from: from * factor[sign], to: ends[sign] * factor[sign], label: valueText(value), value };
+  });
+}
+
+/** Stack segments for one category. Returns value-space spans, each with its label text. Same-sign totals beyond
+ *  ±Number.MAX_VALUE stack proportionally (see `overflowSegments`) and percent shares are taken on values scaled by
+ *  the category's largest magnitude, so extreme values (two 1e308 segments) never overflow to Infinity, distort
+ *  their ratio, or collapse to an empty bar.
  * @param {StackedSeries[]} bars @param {number} category @param {"stacked" | "percentStacked"} grouping
  * @param {(value: number) => string} valueText
  */
 function categorySegments(bars, category, grouping, valueText) {
-  if (grouping === "percentStacked") {
-    const total = bars.reduce((sum, series) => sum + Math.abs(series.values[category] || 0), 0);
-    if (total <= 0) return [];
-    let positive = 0;
-    let negative = 0;
-    return bars.map((series, seriesIndex) => {
-      const share = (series.values[category] || 0) / total;
-      let from;
-      let to;
-      if (share >= 0) {
-        from = positive;
-        positive += share;
-        to = positive;
-      } else {
-        from = negative;
-        negative += share;
-        to = negative;
-      }
-      return { seriesIndex, from, to, label: chartRuntime().percentText(share), value: share };
-    });
-  }
+  const values = bars.map((series) => clampFinite(series.values[category]));
   let positive = 0;
   let negative = 0;
-  return bars.map((series, seriesIndex) => {
-    const value = series.values[category] || 0;
-    let from;
-    let to;
-    if (value >= 0) {
-      from = positive;
-      positive += value;
-      to = positive;
-    } else {
-      from = negative;
-      negative += value;
-      to = negative;
-    }
-    return { seriesIndex, from, to, label: valueText(value), value };
-  });
+  /** @param {number} seriesIndex @param {number} amount @param {string} label @param {number} value */
+  const segment = (seriesIndex, amount, label, value) => {
+    const from = amount >= 0 ? positive : negative;
+    if (amount >= 0) positive = clampFinite(positive + amount);
+    else negative = clampFinite(negative + amount);
+    return { seriesIndex, from, to: amount >= 0 ? positive : negative, label, value };
+  };
+  if (grouping === "percentStacked") {
+    const maxAbs = Math.max(0, ...values.map(Math.abs));
+    if (maxAbs <= 0) return [];
+    const scaledTotal = values.reduce((sum, value) => sum + Math.abs(value / maxAbs), 0);
+    return values.map((value, seriesIndex) => {
+      const share = value / maxAbs / scaledTotal;
+      return segment(seriesIndex, share, chartRuntime().percentText(share), share);
+    });
+  }
+  if (!Number.isFinite(signedTotal(values, 1)) || !Number.isFinite(signedTotal(values, -1))) {
+    return overflowSegments(values, valueText);
+  }
+  return values.map((value, seriesIndex) => segment(seriesIndex, value, valueText(value), value));
 }
 
 /**
@@ -103,12 +128,11 @@ export function paintStackedBarsSvg(options) {
   const { plot, orientation, grouping, categories, series, scale, focusRow, showLabels, ink } = options;
   const { gridColor, fonts, formatTick, valueText, categoryY, paint } = options;
   const horizontal = orientation === "horizontal";
-  const range = Math.max(1e-9, scale.max - scale.min);
   /** @param {number} value */
   const along = (value) =>
     horizontal
-      ? plot.x + ((value - scale.min) / range) * plot.w
-      : plot.y + plot.h - ((value - scale.min) / range) * plot.h;
+      ? plot.x + scaleFraction(value, scale.min, scale.max) * plot.w
+      : plot.y + plot.h - scaleFraction(value, scale.min, scale.max) * plot.h;
   const bars = series.filter((item) => item.kind === "bar");
   const lines = grouping === "stacked" && !horizontal ? series.filter((item) => item.kind !== "bar") : [];
   const count = Math.max(1, categories.length);

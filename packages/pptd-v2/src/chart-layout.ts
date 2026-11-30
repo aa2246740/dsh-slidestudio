@@ -79,9 +79,7 @@ export function chartSwatch(el: Pick<ChartElement, "colors" | "series">, index: 
   return CHART_PALETTE[index % CHART_PALETTE.length]!;
 }
 
-/* ------------------------------------------------------------------ */
-/* Number formatting                                                   */
-/* ------------------------------------------------------------------ */
+/* ---------------- Number formatting ---------------- */
 
 const MAX_DECIMALS = 3;
 
@@ -106,31 +104,33 @@ export function seriesDecimals(values: readonly number[]): number {
 }
 
 function decimalsForStep(step: number): number {
-  if (step >= 1) return 0;
-  const text = String(step);
-  const dot = text.indexOf(".");
-  if (dot < 0) return 0;
-  return Math.min(MAX_DECIMALS, text.length - dot - 1);
+  // The nice step has at most two significant digits. Remove arithmetic
+  // noise before counting places, including for steps in exponential form.
+  const [mantissa, exponent = "0"] = step.toExponential(1).split("e");
+  const fraction = mantissa?.split(".")[1]?.replace(/0+$/, "") ?? "";
+  return Math.max(0, fraction.length - Number(exponent));
 }
 
 /**
  * Shared chart number format: thousands separators, `decimals` fraction
  * digits (explicit) or the minimal needed (omitted). A negative value always
  * keeps its minus sign (U+2212). `signed` also writes an explicit plus on a
- * positive value, as waterfall deltas do.
+ * positive value, as waterfall deltas do. A magnitude of 1e15 or more, a non-zero one below 1e-6, or any non-zero
+ * tick of an axis whose step is below 1e-6 (more than 6 decimals; its zero stays "0") reads in compact exponent form
+ * ("1e+308", "−1.8e+308"): spelled out ±Number.MAX_VALUE grows to 309 digits and overruns the chart.
  */
 export function formatChartValue(value: number, decimals?: number, opts?: { signed?: boolean }): string {
   const v = Number(value) || 0;
   const absolute = Math.abs(v);
+  const compact = absolute >= 1e15 || (absolute > 0 && (absolute < 1e-6 || (decimals ?? 0) > 6));
   const body =
-    decimals === undefined
-      ? Number.isInteger(absolute)
-        ? absolute.toLocaleString("en-US")
-        : absolute.toLocaleString("en-US", { maximumFractionDigits: MAX_DECIMALS })
-      : absolute.toLocaleString("en-US", {
-          minimumFractionDigits: decimals,
-          maximumFractionDigits: decimals,
-        });
+    decimals !== undefined && decimals > 100
+      ? absolute.toExponential()
+      : compact
+        ? absolute.toExponential(2).replace(/\.?0+e/, "e")
+        : decimals === undefined || (decimals > 6 && absolute === 0)
+          ? absolute.toLocaleString("en-US", { maximumFractionDigits: Number.isInteger(absolute) ? 0 : MAX_DECIMALS })
+          : absolute.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
   if (v < 0) return `−${body}`;
   return opts?.signed && v > 0 ? `+${body}` : body;
 }
@@ -138,7 +138,7 @@ export function formatChartValue(value: number, decimals?: number, opts?: { sign
 /** Excel number-format code matching formatChartValue (without sign flag). */
 export function chartNumberFormatCode(decimals: number): string {
   if (decimals <= 0) return "#,##0";
-  return `#,##0.${"0".repeat(Math.min(decimals, MAX_DECIMALS))}`;
+  return decimals > 100 ? "0.0E+00" : `#,##0.${"0".repeat(decimals)}`;
 }
 
 /** `#,##0.00;-#,##0.00;;` hides zeros on both halves; used for combo labels. */
@@ -164,9 +164,7 @@ export function widestTickText(scale: ChartScale, percent: boolean): string {
     .reduce((best, label) => (label.length > best.length ? label : best), "0");
 }
 
-/* ------------------------------------------------------------------ */
-/* Nice value axis                                                     */
-/* ------------------------------------------------------------------ */
+/* ---------------- Nice value axis ---------------- */
 
 export type ChartScale = Readonly<{
   min: number;
@@ -179,6 +177,8 @@ export type ChartScale = Readonly<{
 }>;
 
 const NICE_STEPS = [1, 2, 2.5, 5, 10];
+/** Clamp to a finite double: a nice tick rounded past Number.MAX_VALUE would read as Infinity. */
+export const clampDouble = (value: number) => Math.min(Number.MAX_VALUE, Math.max(-Number.MAX_VALUE, value));
 
 function niceStep(roughStep: number): number {
   if (!Number.isFinite(roughStep) || roughStep <= 0) return 1;
@@ -230,34 +230,63 @@ export function niceScale(values: readonly number[], opts?: { includeZero?: bool
       hi += pad;
     }
   }
-  const roughStep = (hi - lo) / tickCount;
-  const step = niceStep(roughStep);
-  let min = Math.floor(lo / step) * step;
-  let max = Math.ceil(hi / step) * step;
-  // Kill float dust so ticks land on exact step multiples.
-  const decimals = Math.max(decimalsForStep(step), seriesDecimals([min, max]));
-  const fix = (v: number) => Number(v.toFixed(decimals + 2));
-  min = fix(min);
-  max = fix(max);
+  const span = hi - lo;
+  const roughStep = Number.isFinite(span) ? span / tickCount : hi / tickCount - lo / tickCount;
+  const step = Number(niceStep(roughStep).toPrecision(2));
+  const tickDecimals = decimalsForStep(step);
+  const fix = (v: number) => clampDouble(Number(tickDecimals <= 100 ? v.toFixed(tickDecimals) : v.toPrecision(15)));
+  // Divide and round near integral boundaries before taking floor/ceil to
+  // avoid adding a tick due to a one-ULP error in the division.
+  const first = Math.floor(Number((lo / step).toPrecision(15)));
+  const last = Math.ceil(Number((hi / step).toPrecision(15)));
   const ticks: number[] = [];
-  for (let v = min; v <= max + step * 1e-9; v += step) ticks.push(fix(v));
-  return { min, max, step, ticks, tickDecimals: decimalsForStep(step) };
+  for (let index = 0; index <= last - first; index += 1) ticks.push(fix((first + index) * step));
+  return { min: fix(first * step), max: fix(last * step), step, ticks, tickDecimals };
 }
+
+/** The next larger value of the 1/2/2.5/5 × 10ⁿ ladder. */
+function nextNiceStep(step: number): number {
+  const magnitude = 10 ** Math.floor(Math.log10(step));
+  const fraction = Number((step / magnitude).toPrecision(3));
+  return Number(((NICE_STEPS.find((nice) => nice > fraction + 1e-9) ?? 10) * magnitude).toPrecision(2));
+}
+
+const MIN_PRECISE_STEP = Number.MIN_VALUE * 2 ** 20;
 
 /**
- * Secondary axis of a combo chart: reuse the primary tick count so both
- * gridline rows align.
+ * Secondary axis of a combo chart with exactly the primary number of intervals, so every right-axis tick sits on a
+ * primary gridline in the canvas and PowerPoint: the smallest nice step whose `min + step * intervals` reaches the data.
+ * Steps under 2^20 subnormal units (< 6 significant digits) count in exact whole units of Number.MIN_VALUE. Past
+ * Number.MAX_VALUE the span is divided first; with no nice grid in doubles, weighted ends span the data evenly.
  */
 export function alignedSecondaryScale(values: readonly number[], primary: ChartScale): ChartScale {
-  return niceScale(values, {
-    includeZero: true,
-    tickCount: primary.ticks.length - 1,
-  });
+  const intervals = Math.max(1, primary.ticks.length - 1);
+  const finite = values.filter((v) => Number.isFinite(v));
+  if (!finite.length) return niceScale(values, { includeZero: true, tickCount: intervals });
+  const lo = Math.min(0, ...finite);
+  const hi = Math.max(0, ...finite) || (lo === 0 ? 1 : 0);
+  const unit = (hi - lo) / intervals < MIN_PRECISE_STEP ? Number.MIN_VALUE : 1;
+  const whole = (value: number) => (unit === 1 ? value : Math.max(1, Math.ceil(value)));
+  const [low, high] = [lo / unit, hi / unit];
+  const rough = Number.isFinite(high - low) ? (high - low) / intervals : high / intervals - low / intervals;
+  let step = whole(Number(niceStep(rough).toPrecision(2)));
+  let first = Math.floor(Number((low / step).toPrecision(15)));
+  // The floor of a negative minimum can cost one interval; widen the step until the range fits.
+  for (let guard = 0; guard < 8 && (first + intervals) * step < high * (1 - 1e-12); guard += 1) {
+    step = whole(nextNiceStep(step));
+    first = Math.floor(Number((low / step).toPrecision(15)));
+  }
+  const decimals = decimalsForStep(step);
+  const fix = (v: number) => (decimals <= 100 ? Number(v.toFixed(decimals)) : Number(v.toPrecision(15)));
+  const ticks = Array.from({ length: intervals + 1 }, (_, index) => fix((first + index) * step) * unit);
+  const tickDecimals = decimalsForStep(step * unit);
+  if (ticks.every(Number.isFinite))
+    return { min: ticks[0]!, max: ticks[intervals]!, step: step * unit, ticks, tickDecimals };
+  const even = ticks.map((_, index) => lo * (1 - index / intervals) + hi * (index / intervals));
+  return { min: lo, max: hi, step: even[1]! - even[0]!, ticks: even, tickDecimals: 0 };
 }
 
-/* ------------------------------------------------------------------ */
-/* Legend spec                                                         */
-/* ------------------------------------------------------------------ */
+/* ---------------- Legend spec ---------------- */
 
 export type LegendPosition = "top" | "bottom" | "left" | "right";
 
@@ -290,9 +319,7 @@ export function resolveChartLegend(legend: ChartElement["legend"]): LegendSpec {
   return { show, position };
 }
 
-/* ------------------------------------------------------------------ */
-/* Text measurement                                                    */
-/* ------------------------------------------------------------------ */
+/* ---------------- Text measurement ---------------- */
 
 /**
  * Approximate rendered width of chart label text in px. CJK and full-width
@@ -310,9 +337,7 @@ export function measureChartText(text: string, fontPx: number): number {
   return units * fontPx * 1.1;
 }
 
-/* ------------------------------------------------------------------ */
-/* Chart layout                                                        */
-/* ------------------------------------------------------------------ */
+/* ---------------- Chart layout ---------------- */
 
 export type ChartLayoutOptions = {
   title?: string;
@@ -498,13 +523,12 @@ export function chartLayout(bounds: { w: number; h: number }, opts: ChartLayoutO
     }
   }
 
-  // Value-axis tick labels reserve the left edge (and the right edge for a
-  // secondary axis).
-  const tickW = measureChartText(opts.widestTickLabel || "0", CHART_TEXT_PX.tick);
-  left += tickW + 8;
+  // Tick labels reserve the left edge (and the right for a secondary axis), each capped at 28% of the room left.
+  const tickCap = Math.max(0, right - left) * 0.28;
+  left += Math.min(measureChartText(opts.widestTickLabel || "0", CHART_TEXT_PX.tick), tickCap) + 8;
   if (opts.hasSecondaryAxis) {
     const secondaryW = measureChartText(opts.widestSecondaryTickLabel || "0", CHART_TEXT_PX.tick);
-    right -= secondaryW + 8;
+    right -= Math.min(secondaryW, tickCap) + 8;
   }
 
   // Category labels sit under (or above for horizontal bars handled by the
@@ -513,9 +537,8 @@ export function chartLayout(bounds: { w: number; h: number }, opts: ChartLayoutO
   const categoryCount = Math.max(1, opts.categoryCount);
   const slotW = (right - left) / categoryCount;
   const catLines = catW > slotW * 1.15 && catW > 40 ? 2 : 1;
-  let categoryBand: Rect | undefined;
   const catH = catLines * (CHART_TEXT_PX.category + 3) + 2;
-  categoryBand = { x: left, y: bottom - catH, w: Math.max(1, right - left), h: catH };
+  const categoryBand: Rect = { x: left, y: bottom - catH, w: Math.max(1, right - left), h: catH };
   bottom -= catH;
 
   // Data labels sit above the tallest bar, and below a bar that ends under

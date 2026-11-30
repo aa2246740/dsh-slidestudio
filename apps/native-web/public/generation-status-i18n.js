@@ -33,4 +33,12 @@ export const GENERATION_STATUS_I18N = {
   重新连接: "Reconnect",
   "连续多次重连失败，已停止自动重连；本地文稿未受影响，请确认服务已启动后点击重新连接。":
     "Automatic reconnect stopped after repeated failures; your local deck is safe — start the service and click Reconnect.",
+  "本地服务已断开，请先重新连接": "Local service disconnected — reconnect first",
+  "本地服务已断开，草稿与批注选择已保留；请点击「重新连接」后再发送。":
+    "Local service disconnected. Your draft and selected comments are preserved — click Reconnect before sending.",
+  "正在重新连接本地服务，草稿与批注选择已保留；连接恢复后再发送。":
+    "Reconnecting to the local service. Your draft and selected comments are preserved — send again once the connection is back.",
+  "正在重新连接本地服务…": "Reconnecting to the local service…",
+  "AI 修改未能安全收尾，已在重新连接后释放保护":
+    "The AI edit could not finish cleanly; protection was released after reconnecting",
 };

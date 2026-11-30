@@ -4,7 +4,7 @@ import * as chartRuntime from "@open-slidestudio/pptd-v2";
 import { configureChartRuntime } from "../public/chart-paint-layout.js";
 import { JSDOM } from "jsdom";
 import { paintRadarSvg, radarGeometry } from "../public/chart-paint-radar.js";
-import { paintDoughnutSvg } from "../public/chart-paint-doughnut.js";
+import { paintDoughnutSvg, sliceInk } from "../public/chart-paint-doughnut.js";
 import { paintStackedBarsSvg } from "../public/chart-paint-stacked.js";
 
 // The stacked painter reads the shared percent text from the injected chart runtime.
@@ -260,7 +260,7 @@ test("stacked combo draws line-kind series as polylines on the bar scale", () =>
 });
 
 test("doughnut slices are annular sectors with a 50 percent hole and share-based spans", () => {
-  const plot = { x: 10, y: 10, w: 240, h: 200 };
+  const plot = { x: 10, y: 10, w: 300, h: 200 };
   const markup = paintDoughnutSvg({
     plot,
     categories: ["A", "B", "C"],
@@ -276,7 +276,8 @@ test("doughnut slices are annular sectors with a 50 percent hole and share-based
   assert.equal(slices.length, 3);
   const cx = plot.x + plot.w / 2;
   const cy = plot.y + plot.h / 2;
-  const outerRadius = Math.min(plot.w, plot.h) / 2;
+  // Outside labels keep room above and below the ring for the radial leader elbow.
+  const outerRadius = plot.h / 2 - 10;
   /** @param {number} x @param {number} y */
   const angleOf = (x, y) => (Math.atan2(y - cy, x - cx) * 180) / Math.PI;
   const shares = [0.25, 0.5, 0.25];
@@ -295,6 +296,80 @@ test("doughnut slices are annular sectors with a 50 percent hole and share-based
   });
   assert.match(host.textContent, /A 25%/);
   assert.match(host.textContent, /B 50%/);
+  assert.equal(host.querySelectorAll("polyline").length, 3, "each outside label retains its slice leader");
+  for (const label of host.querySelectorAll("text")) {
+    assert.ok(Math.abs(Number(label.getAttribute("x")) - cx) > outerRadius, "outside the slice fills");
+  }
+});
+
+test("doughnut leaders leave the ring radially and never re-enter it", () => {
+  const plot = { x: 0, y: 0, w: 430, h: 270 };
+  const host = mount(
+    paintDoughnutSvg({
+      plot,
+      categories: ["XL-Grid 5000 液冷大储", "XL-Cube 261 工商业柜", "XL-Home Pro 户储", "StarEMS 订阅与运维"],
+      values: [13.21, 5.48, 3.86, 2.38],
+      paints: ["#0F4C5C", "#5B8E99", "#E07A2F", "#1E7B4F"],
+      ink: INK,
+      showLabels: true,
+      fonts: FONTS,
+    }),
+  );
+  const cx = plot.w / 2;
+  const cy = plot.h / 2;
+  const leaders = [...host.querySelectorAll("polyline[data-chart-leader]")];
+  assert.equal(leaders.length, 4, "a medium doughnut keeps outside labels");
+  const outer = Math.hypot(...points(must(leaders[0]))[0].map((v, i) => v - (i ? cy : cx)));
+  for (const leader of leaders) {
+    const [start, elbow, ...rest] = points(leader);
+    // The first leg is radial: the elbow is on the ray from the centre through the start.
+    const cross = (start[0] - cx) * (elbow[1] - cy) - (start[1] - cy) * (elbow[0] - cx);
+    near(cross, 0, "radial first leg", 0.5);
+    for (const vertex of [elbow, ...rest]) {
+      assert.ok(Math.hypot(vertex[0] - cx, vertex[1] - cy) > outer + 4, "leader stays outside the ring");
+    }
+    // Later legs are axis-aligned, so between two outside vertices none crosses the ring.
+    rest.reduce((previous, vertex) => {
+      assert.ok(previous[0] === vertex[0] || previous[1] === vertex[1], "horizontal or vertical leg");
+      return vertex;
+    }, elbow);
+  }
+  // Leaders paint before every label.
+  const nodes = [...host.querySelectorAll("polyline, text")];
+  assert.ok(nodes.findIndex((node) => node.tagName === "text") > nodes.findLastIndex((n) => n.tagName === "polyline"));
+  for (const label of host.querySelectorAll("text")) {
+    assert.match(String(label.getAttribute("style")), /paint-order:stroke/);
+  }
+});
+
+test("a narrow doughnut shows percentages only, with slice-contrast ink and no stickers", () => {
+  const host = mount(
+    paintDoughnutSvg({
+      plot: { x: 10, y: 10, w: 120, h: 120 },
+      categories: ["A long category name", "Another long category name", "Light", "Sliver"],
+      values: [30, 60, 25, 0.5],
+      paints: ["#1F2937", "#14355C", "#F3F4F6", "#E07A2F"],
+      ink: INK,
+      showLabels: true,
+      fonts: FONTS,
+    }),
+  );
+  assert.equal(host.querySelectorAll("rect").length, 0, "no opaque label backing");
+  const labels = [...host.querySelectorAll("text")];
+  assert.deepEqual(labels.map((label) => label.textContent).sort(), ["22%", "26%", "52%"], "sliver label dropped");
+  const fillOf = (/** @type {string} */ text) =>
+    labels.find((label) => label.textContent === text)?.getAttribute("fill");
+  assert.equal(fillOf("52%"), "#FFFFFF", "white ink on a dark slice");
+  assert.equal(fillOf("22%"), "#1F2937", "dark ink on a light slice");
+  assert.doesNotMatch(host.textContent ?? "", /category/, "the legend carries category names");
+});
+
+test("slice ink picks the higher true WCAG contrast of white and #1F2937", () => {
+  // On #767676 white is 4.54:1 and #1F2937 only 3.23:1; a pure-black estimate would wrongly pick the dark ink.
+  assert.equal(sliceInk("#767676"), "#FFFFFF");
+  assert.equal(sliceInk("#A5A5A5"), "#1F2937");
+  assert.equal(sliceInk("#F3F4F6"), "#1F2937");
+  assert.equal(sliceInk("#14355C"), "#FFFFFF");
 });
 
 test("gradient series fill references a linear gradient in defs with stop opacity", () => {
@@ -369,4 +444,33 @@ test("radial gradients and string fills are handled", () => {
 test("area fills use a colour alpha suffix for solid colours and opacity for gradients", () => {
   assert.equal(areaFillAttributes("#D97757", "55"), 'fill="#D9775755"');
   assert.equal(areaFillAttributes("url(#chart-grad-abc)", "33"), 'fill="url(#chart-grad-abc)" fill-opacity="0.2"');
+});
+
+test("radar and stacked painters keep finite coordinates on a ±Number.MAX_VALUE scale", () => {
+  const plot = { x: 40, y: 20, w: 300, h: 200 };
+  for (const edge of [1e308, Number.MAX_VALUE]) {
+    const scale = { min: -edge, max: edge, ticks: [-edge, 0, edge], tickDecimals: 0 };
+    const common = { plot, scale, ink: INK, gridColor: GRID, fonts: FONTS, formatTick: String, valueText: String };
+    const radar = paintRadarSvg({
+      ...common,
+      categories: ["A", "B", "C"],
+      series: [{ name: "s", values: [-edge, 0, edge], paint: "#D97757" }],
+      showLabels: false,
+    });
+    const stacked = paintStackedBarsSvg({
+      ...common,
+      orientation: "vertical",
+      grouping: "stacked",
+      categories: ["Q1", "Q2"],
+      series: [{ name: "a", values: [-edge, edge], kind: "bar" }],
+      focusRow: -1,
+      showLabels: false,
+      categoryY: 240,
+      paint: () => "#D97757",
+    });
+    assert.doesNotMatch(radar, /NaN|Infinity/, `radar on ±${edge}`);
+    assert.doesNotMatch(stacked, /NaN|Infinity/, `stacked on ±${edge}`);
+    const bar = must(mount(stacked).querySelector(`rect[data-chart-segment][data-category="1"]`));
+    assert.ok(Math.abs(Number(bar.getAttribute("height")) - plot.h / 2) <= TOLERANCE, "+max reaches the top");
+  }
 });

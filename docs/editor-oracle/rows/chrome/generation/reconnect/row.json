@@ -1,0 +1,49 @@
+{
+  "id": "chrome.generation.reconnect",
+  "version": 1,
+  "status": "verified",
+  "surface": "chrome.global",
+  "title": "手动重新连接本地服务",
+  "description": "Manually reconnect the editor generation session after automatic disconnect retries stop, cancelling any hung poll and handing keyboard focus to the composer or status region.",
+  "kimiUi": {
+    "controlLabel": "重新连接",
+    "location": "offline warning card footer at the end of the generation timeline",
+    "appearsWhen": "connectionState is offline after automatic reconnect budget is exhausted"
+  },
+  "preconditions": {
+    "fixtureId": "okp-yu7-ppt",
+    "pageIndex": 0,
+    "selection": {
+      "kind": "none"
+    }
+  },
+  "action": {
+    "type": "button",
+    "steps": [
+      "Exhaust automatic disconnect retries to enter offline state",
+      "Click Reconnect (or press Enter/Space with keyboard focus)",
+      "Abort any prior hung poll, reset retry budget, and sync live session state"
+    ]
+  },
+  "evidence": {
+    "screenshots": { "before": "", "after": "" },
+    "pptd": { "summary": "local deck stays untouched; session resyncs when service recovers" }
+  },
+  "expectedNative": {
+    "mustChangeDocument": false,
+    "commandHint": "reconnectGenerationSession"
+  },
+  "test": {
+    "id": "EO-CHROME-GENERATION-RECONNECT",
+    "automated": true,
+    "selfTestChecklist": [
+      "reconnect resets failure budget, aborts prior hung poll, syncs live state, and hands off keyboard focus"
+    ]
+  },
+  "oracle": {
+    "source": "derived",
+    "capturedAt": "2026-11-30T00:00:00.000Z",
+    "agent": "native-1-1"
+  },
+  "updatedAt": "2026-11-30T00:00:00.000Z"
+}

@@ -295,7 +295,9 @@ describe("export-native: dual-axis combos honour their grouping in the final cha
     assert.match(valueAxisById(combo!, primaryId), /<c:max val="100"\/>/);
     const secondary = valueAxisById(combo!, secondaryId);
     assert.match(secondary, /<c:min val="0"\/>/);
-    assert.match(secondary, /<c:max val="20"\/>/);
+    // Five primary intervals (0..100 by 20), so the secondary axis takes five as well: 0..25 by 5.
+    assert.match(secondary, /<c:max val="25"\/>/);
+    assert.match(secondary, /<c:majorUnit val="5"\/>/);
   });
 
   it("keeps the secondary axis of a percent-stacked combo in plain numbers", async () => {
@@ -313,7 +315,7 @@ describe("export-native: dual-axis combos honour their grouping in the final cha
       "the shared bar axis reads shares",
     );
     const secondary = valueAxisById(combo!, secondaryId);
-    assert.match(secondary, /<c:max val="20"\/>/);
+    assert.match(secondary, /<c:max val="25"\/>/);
     assert.doesNotMatch(secondary, /formatCode="0%"/, "the line axis shows the line's values");
   });
 });

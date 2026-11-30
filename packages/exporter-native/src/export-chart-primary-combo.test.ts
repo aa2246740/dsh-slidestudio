@@ -13,6 +13,7 @@ import {
   type Page,
 } from "@open-slidestudio/pptd-v2";
 import { exportProjectToPptx, type Degradation } from "./export-pptd.js";
+import { assertPlotAxes } from "./export-chart-xml.js";
 
 const cols = ["类别", "甲", "乙", "丙", "丁"];
 const rows: (number | string)[][] = [
@@ -145,6 +146,8 @@ describe("export-native: a clustered bar + line chart on the primary axis keeps 
     assert.deepEqual(seriesBlocks(line).map(seriesName), ["乙"]);
     const [barCat, barVal] = axisIds(bar);
     const [lineCat, lineVal] = axisIds(line);
+    assert.equal(axisIds(bar).length, 2);
+    assert.equal(axisIds(line).length, 2);
     assert.equal(barCat, lineCat, "one category axis");
     assert.equal(barVal, lineVal, "one value axis");
     assert.equal(count(exported.chart, "<c:valAx>"), 1, "no secondary value axis");
@@ -277,6 +280,51 @@ describe("export-native: a clustered bar + line chart on the primary axis keeps 
     const lines = await exportChart(chart("lines", [series("line", "乙"), series("line", "丙")]));
     assert.equal(count(lines.chart, "<c:barChart>"), 0);
     assert.equal(count(lines.chart, "<c:lineChart>"), 1);
+    for (const [exported, kind] of [
+      [columns, "bar"],
+      [lines, "line"],
+    ] as const) {
+      const declared = [...exported.chart.matchAll(/<c:(?:catAx|valAx)>\s*<c:axId val="(\d+)"\/>/g)];
+      assert.deepEqual(
+        axisIds(group(exported.chart, kind)),
+        declared.map((axis) => axis[1]),
+      );
+    }
+  });
+
+  it("writes a separate paired category and value axis for each side of a combo", async () => {
+    const data = {
+      cols,
+      rows: [
+        ["一月", 12, 2.4],
+        ["二月", 10, 1.3],
+      ],
+    };
+    const exported = await exportChart(
+      chart("dual-axis", [series("bar", "甲"), series("line", "乙", { axis: "secondary" })], {}, data),
+    );
+    const bar = axisIds(group(exported.chart, "bar"));
+    const line = axisIds(group(exported.chart, "line"));
+    assert.equal(new Set([...bar, ...line]).size, 4);
+    const categoryAxes = [...exported.chart.matchAll(/<c:catAx>[\s\S]*?<\/c:catAx>/g)];
+    const valueAxes = [...exported.chart.matchAll(/<c:valAx>[\s\S]*?<\/c:valAx>/g)];
+    for (const [index, pair] of [bar, line].entries()) {
+      assert.deepEqual(pair, [axisIds(categoryAxes[index]![0])[0], axisIds(valueAxes[index]![0])[0]]);
+      assert.match(categoryAxes[index]![0], new RegExp(`<c:crossAx val="${pair[1]}"/>`));
+      assert.match(valueAxes[index]![0], new RegExp(`<c:crossAx val="${pair[0]}"/>`));
+      assert.match(valueAxes[index]![0], /<c:numFmt formatCode="#,##0\.0" sourceLinked="0"\/>/);
+    }
+    assert.match(valueAxes[0]![0], /<c:majorUnit val="2\.5"\/>/);
+    assert.match(valueAxes[1]![0], /<c:majorUnit val="0\.5"\/>/);
+    assert.throws(
+      () =>
+        assertPlotAxes(exported.chart.replace("</c:lineChart>", '<c:axId val="2094734556"/></c:lineChart>'), "dual"),
+      /references undeclared axis 2094734556/,
+    );
+    assert.throws(
+      () => assertPlotAxes(exported.chart.replace("</c:lineChart>", `<c:axId val="${bar[0]}"/></c:lineChart>`), "dual"),
+      /requires a paired category and value axis/,
+    );
   });
 
   it("keeps a horizontal bar chart with a second series horizontal", async () => {

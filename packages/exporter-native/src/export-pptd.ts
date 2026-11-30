@@ -36,6 +36,7 @@ import {
   CHART_FONT_FACE,
   CHART_TEXT_PX,
   chartChrome,
+  chartNumberFormatCode,
   chartZeroHiddenFormatCode,
   isDarkChartSurface,
   type Rect,
@@ -303,6 +304,7 @@ function patchImageSrcRect(xml: string, objectName: string, crop: ImageSrcRectPa
 type PostProcessPatches = {
   /** Applied before gradients: a custom path replaces the placeholder geometry first. */
   customGeometries?: CustomGeometryPatch[];
+  roundedRects?: RoundRectPatch[];
   gradients?: GradientPatch[];
   srcRects?: ImageSrcRectPatch[];
   /** Picture clips and shape image fills, applied after srcRects so clipped pictures keep their crop. */
@@ -325,36 +327,17 @@ type PostProcessPatches = {
 };
 
 async function postProcessPptx(buffer: Buffer, patches: PostProcessPatches): Promise<Buffer> {
-  const customGeometries = patches.customGeometries ?? [];
-  const gradients = patches.gradients ?? [];
-  const srcRects = patches.srcRects ?? [];
   const charts = patches.charts ?? [];
-  const imageClips = patches.imageClips ?? [];
-  const noStrokes = patches.noStrokes ?? [];
-  const shadows = patches.shadows ?? [];
-  const backgrounds = patches.backgrounds ?? [];
-  const pageNumbers = patches.pageNumbers ?? [];
   // Every slide part goes through patchSlideXml, patched or not, so no picture keeps its path.
   const { default: JSZipCtor } = await import("jszip");
   const zip = await JSZipCtor.loadAsync(buffer);
-  const bySlide = new Map<
-    number,
-    {
-      customGeometries: CustomGeometryPatch[];
-      gradients: GradientPatch[];
-      srcRects: ImageSrcRectPatch[];
-      imageClips: SlideImageClipPatch[];
-      noStrokes: NoStrokePatch[];
-      shadows: ShadowPatch[];
-      backgrounds: BackgroundPatch[];
-      pageNumbers: PageNumberPatch[];
-    }
-  >();
+  const bySlide = new Map<number, SlidePatchBucket>();
   const bucket = (slideIndex: number) => {
     let entry = bySlide.get(slideIndex);
     if (!entry) {
       entry = {
         customGeometries: [],
+        roundedRects: [],
         gradients: [],
         srcRects: [],
         imageClips: [],
@@ -367,16 +350,7 @@ async function postProcessPptx(buffer: Buffer, patches: PostProcessPatches): Pro
     }
     return entry;
   };
-  groupSlidePatches(bucket, {
-    customGeometries,
-    gradients,
-    srcRects,
-    imageClips,
-    noStrokes,
-    shadows,
-    backgrounds,
-    pageNumbers,
-  });
+  groupSlidePatches(bucket, patches);
   for (const [slideIndex, slidePatches] of bySlide) {
     const rel = `ppt/slides/slide${slideIndex + 1}.xml`;
     const file = zip.file(rel);
@@ -387,6 +361,7 @@ async function postProcessPptx(buffer: Buffer, patches: PostProcessPatches): Pro
     for (const patch of slidePatches.customGeometries) {
       xml = patchCustomGeometry(xml, patch);
     }
+    xml = patchRoundRectAdjustments(xml, slidePatches.roundedRects);
     for (const patch of slidePatches.gradients) {
       xml = patchShapeGradient(xml, patch.objectName, patch.fill);
     }
@@ -421,6 +396,7 @@ async function postProcessPptx(buffer: Buffer, patches: PostProcessPatches): Pro
 
 type SlidePatchBucket = {
   customGeometries: CustomGeometryPatch[];
+  roundedRects: RoundRectPatch[];
   gradients: GradientPatch[];
   srcRects: ImageSrcRectPatch[];
   imageClips: SlideImageClipPatch[];
@@ -430,15 +406,16 @@ type SlidePatchBucket = {
   pageNumbers: PageNumberPatch[];
 };
 
-function groupSlidePatches(bucket: (slideIndex: number) => SlidePatchBucket, patches: SlidePatchBucket): void {
-  for (const patch of patches.customGeometries) bucket(patch.slideIndex).customGeometries.push(patch);
-  for (const patch of patches.gradients) bucket(patch.slideIndex).gradients.push(patch);
-  for (const patch of patches.srcRects) bucket(patch.slideIndex).srcRects.push(patch);
-  for (const patch of patches.imageClips) bucket(patch.slideIndex).imageClips.push(patch);
-  for (const patch of patches.noStrokes) bucket(patch.slideIndex).noStrokes.push(patch);
-  for (const patch of patches.shadows) bucket(patch.slideIndex).shadows.push(patch);
-  for (const patch of patches.backgrounds) bucket(patch.slideIndex).backgrounds.push(patch);
-  for (const patch of patches.pageNumbers) bucket(patch.slideIndex).pageNumbers.push(patch);
+function groupSlidePatches(bucket: (slideIndex: number) => SlidePatchBucket, patches: PostProcessPatches): void {
+  for (const patch of patches.customGeometries ?? []) bucket(patch.slideIndex).customGeometries.push(patch);
+  for (const patch of patches.roundedRects ?? []) bucket(patch.slideIndex).roundedRects.push(patch);
+  for (const patch of patches.gradients ?? []) bucket(patch.slideIndex).gradients.push(patch);
+  for (const patch of patches.srcRects ?? []) bucket(patch.slideIndex).srcRects.push(patch);
+  for (const patch of patches.imageClips ?? []) bucket(patch.slideIndex).imageClips.push(patch);
+  for (const patch of patches.noStrokes ?? []) bucket(patch.slideIndex).noStrokes.push(patch);
+  for (const patch of patches.shadows ?? []) bucket(patch.slideIndex).shadows.push(patch);
+  for (const patch of patches.backgrounds ?? []) bucket(patch.slideIndex).backgrounds.push(patch);
+  for (const patch of patches.pageNumbers ?? []) bucket(patch.slideIndex).pageNumbers.push(patch);
 }
 
 async function patchUntouchedSlides(zip: JSZip, bySlide: Map<number, SlidePatchBucket>): Promise<void> {
@@ -559,6 +536,34 @@ function mapText(
   slide.addText(st.text, opts);
 }
 
+type RoundRectPatch = { slideIndex: number; objectName: string; adjustment: number };
+
+function patchRoundRectAdjustments(xml: string, patches: readonly RoundRectPatch[]): string {
+  if (!patches.length) return xml;
+  const byName = new Map(patches.map((patch) => [encodeXmlName(patch.objectName), patch.adjustment]));
+  return xml.replace(/<p:sp>[\s\S]*?<\/p:sp>/g, (block) => {
+    const name = block.match(/<p:cNvPr\b[^>]*\bname="([^"]*)"/)?.[1];
+    const adjustment = name === undefined ? undefined : byName.get(name);
+    if (adjustment === undefined) return block;
+    return block.replace(
+      /(<a:prstGeom prst="roundRect">)<a:avLst(?:\s*\/>|>[\s\S]*?<\/a:avLst>)/,
+      `$1<a:avLst><a:gd name="adj" fmla="val ${adjustment}"/></a:avLst>`,
+    );
+  });
+}
+
+/**
+ * Doughnut point labels carry a backing in OOXML (Office forbids `dLblPos` on a doughnut, so a label
+ * may land over a slice). The backing is the chart surface and the ink contrasts with it, so a dark
+ * slide keeps a dark, quiet label plate instead of a white sticker.
+ */
+export function doughnutLabelColors(pptxType: string, surface: string): { fill: string; ink: string } | undefined {
+  if (pptxType !== "doughnut") return undefined;
+  const dark = isDarkChartSurface(surface);
+  const hex = /#([0-9a-f]{6})\b/i.exec(surface)?.[1]?.toUpperCase();
+  return { fill: hex ?? (dark ? "0F172A" : "FFFFFF"), ink: dark ? "F8FAFC" : "1F2937" };
+}
+
 /** Adds the shape to the slide. Returns false when nothing visible is drawn, so no shape exists. */
 function mapShape(
   slide: PptxGenJS.Slide,
@@ -571,6 +576,7 @@ function mapShape(
   slideIndex: number,
   gradientPatches: GradientPatch[],
   customPatches: CustomGeometryPatch[],
+  roundedRects: RoundRectPatch[],
   strokePatches: NoStrokePatch[],
 ): boolean {
   const [x, y, w, h] = el.bounds;
@@ -614,6 +620,15 @@ function mapShape(
     gradientPatches.push({ slideIndex, objectName: el.elementId, fill });
   }
   if (path) customPatches.push({ slideIndex, objectName: el.elementId, path });
+  const adjustment = el.adjustments?.[0];
+  if (type === "roundRect" && adjustment !== undefined && Number.isFinite(adjustment)) {
+    // pptxgenjs's rectRadius option omits an explicit zero. Write the stored guide directly.
+    roundedRects.push({
+      slideIndex,
+      objectName: el.elementId,
+      adjustment: Math.round(Math.max(0, Math.min(adjustment, 50000))),
+    });
+  }
   return true;
 }
 
@@ -833,6 +848,7 @@ function mapChart(
       seriesNames: mapped.series.map((s) => s.name),
       fontFace: CHART_FONT_FACE,
       pie: sliced,
+      doughnut: doughnutLabelColors(mapped.pptxType, surface),
       radar: mapped.pptxType === "radar",
       labels: mapped.showValue,
       barHorizontal: mapped.barDir === "bar",
@@ -866,7 +882,7 @@ function mapChart(
       legendPos: ({ top: "t", bottom: "b", left: "l", right: "r" } as const)[mapped.legend.position],
       showValue: mapped.showValue,
       dataLabelFormatCode: mapped.dataLabelFormatCode,
-      dataLabelColor: ink,
+      dataLabelColor: patch.doughnut?.ink ?? ink,
       dataLabelFontFace: CHART_FONT_FACE,
       dataLabelFontSize: labelPt,
       chartColors: mapped.colors.map(hexNoHash),
@@ -888,8 +904,7 @@ function mapChart(
       valAxisTitleFontFace: CHART_FONT_FACE,
       valAxisTitleFontSize: axisTitlePt,
       valGridLine: { color: grid, size: HAIRLINE_PT },
-      valAxisLabelFormatCode:
-        "#,##0" + (mapped.scale.tickDecimals > 0 ? `.${"0".repeat(mapped.scale.tickDecimals)}` : ""),
+      valAxisLabelFormatCode: chartNumberFormatCode(mapped.scale.tickDecimals),
       valAxisMinVal: mapped.scale.min,
       valAxisMaxVal: mapped.scale.max,
       valAxisMajorUnit: mapped.scale.step,
@@ -1046,7 +1061,7 @@ function mapChart(
         valAxisLineSize: HAIRLINE_PT,
         valGridLine: { style: "none" },
         // Plain numbers. The top-level percent format of a percent-stacked bar must not reach it.
-        valAxisLabelFormatCode: "General",
+        valAxisLabelFormatCode: chartNumberFormatCode(secondaryScale.tickDecimals),
         valAxisLabelFontSize: tickPt,
         valAxisLabelFontFace: CHART_FONT_FACE,
         showValAxisTitle: Boolean(el.axis?.secondaryY),
@@ -1472,6 +1487,7 @@ export async function exportProjectToPptx(
   ];
   const gradientPatches: GradientPatch[] = [];
   const customGeometryPatches: CustomGeometryPatch[] = [];
+  const roundRectPatches: RoundRectPatch[] = [];
   const srcRectPatches: ImageSrcRectPatch[] = [];
   const imageClipPatches: SlideImageClipPatch[] = [];
   const strokePatches: NoStrokePatch[] = [];
@@ -1572,6 +1588,7 @@ export async function exportProjectToPptx(
               slideIndex,
               gradientPatches,
               customGeometryPatches,
+              roundRectPatches,
               strokePatches,
             );
             // The picture patch needs the shape's p:sp, so it exists only where mapShape drew one.
@@ -1680,6 +1697,7 @@ export async function exportProjectToPptx(
 
   let raw = await postProcessPptx((await pptx.write({ outputType: "nodebuffer" })) as Buffer, {
     customGeometries: customGeometryPatches,
+    roundedRects: roundRectPatches,
     gradients: gradientPatches,
     srcRects: srcRectPatches,
     imageClips: imageClipPatches,

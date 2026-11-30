@@ -81,6 +81,8 @@ export default defineConfig([
       "dsh-slidestudio/src/client/**/*.{ts,tsx}",
       "dsh-slidestudio/scripts/**/*.mjs",
       "apps/native-web/src/**/*.test.mjs",
+      // Shared Playwright helpers whose callbacks run in the page.
+      "apps/native-web/src/testlib/**/*.mjs",
       "scripts/**/*.mjs",
       "scripts/**/public/**/*.js",
     ],

@@ -361,6 +361,13 @@ const comboSeries = [
   { type: "line", name: "Trend", axis: "secondary", encode: { x: "Quarter", y: "Trend" } },
 ];
 
+/** Baseline y of a secondary-axis tick, at its grid line. @param {Element} host @param {string} text */
+function secondaryTickY(host, text) {
+  const node = [...host.querySelectorAll("[data-chart-secondary-tick]")].find((item) => item.textContent === text);
+  assert.ok(node, `secondary tick ${text}`);
+  return Number(node.getAttribute("y")) - 3;
+}
+
 test("a stacked combo stacks its two primary bars and plots the line on the secondary axis", () => {
   const host = mount(
     paintChartSvg(chart({ chartGrouping: "stacked", chartData: comboData, chartSeries: comboSeries }), context),
@@ -379,10 +386,11 @@ test("a stacked combo stacks its two primary bars and plots the line on the seco
   near(q1b.bottom, y(60), "Q1 B starts where A ends");
   near(q1b.top, y(90), "Q1 B ends at the stacked total");
   near(segmentEdges(host, 1, 1).top, y(60), "Q2 B ends at the stacked total 60");
-  // The line uses the secondary scale, 0 to 20 here: 20 reaches the top and 10 sits halfway up.
+  // The line uses the secondary scale, 0 to 25 by 5 (five intervals like the primary axis).
   const pts = pointsOf(must(host.querySelector("polyline")));
-  near(pts[0][1], top, "line 20 reaches the top of the secondary scale");
-  near(pts[1][1], (zero + top) / 2, "line 10 sits halfway up the secondary scale");
+  near(secondaryTickY(host, "25"), top, "the secondary top shares the primary top gridline");
+  near(pts[0][1], secondaryTickY(host, "20"), "line 20 sits on the secondary 20 gridline");
+  near(pts[1][1], secondaryTickY(host, "10"), "line 10 sits on the secondary 10 gridline");
 });
 
 test("a percent-stacked combo shares its primary bars of the total and keeps the secondary line", () => {
@@ -407,7 +415,8 @@ test("a percent-stacked combo shares its primary bars of the total and keeps the
   assert.match(host.textContent, /67%/);
   assert.match(host.textContent, /33%/);
   const pts = pointsOf(must(host.querySelector("polyline")));
-  near(pts[0][1], top, "line 20 reaches the top of the secondary scale");
+  near(secondaryTickY(host, "25"), top, "the secondary top shares the primary top gridline");
+  near(pts[0][1], secondaryTickY(host, "20"), "line 20 sits on the secondary 20 gridline");
 });
 
 test("a gradient series fill emits defs inside the chart SVG and references them", () => {

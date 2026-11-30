@@ -11,6 +11,8 @@ const REPO_ROOT = path.resolve(fileURLToPath(new URL(".", import.meta.url)), "..
 const { resolvePlaywrightRuntimeFile } = await import("../../../scripts/lib/playwright-runtime-path.mjs");
 const runtimeInfo = resolvePlaywrightRuntimeFile(process.env, { repoRoot: REPO_ROOT, homeDir: os.homedir() });
 const PAGE_STUB = [{ pageId: "01_cover", visualReview: "pass" }];
+/** The editor's per-request poll deadline (GENERATION_POLL_TIMEOUT_MS). */
+const POLL_DEADLINE_MS = 10_000;
 
 /** @returns {Promise<number>} */
 function pickFreePort() {
@@ -24,16 +26,28 @@ function pickFreePort() {
   });
 }
 
-/** @param {any} page @param {number} capMs */
-async function accelerateLongTimers(page, capMs) {
-  await page.addInitScript((/** @type {number} */ limit) => {
-    const nativeTimeout = window.setTimeout.bind(window);
-    const wrapped = /** @type {typeof window.setTimeout} */ (
-      /** @param {TimerHandler} fn @param {number} [ms] @param {any[]} rest */
-      (fn, ms, ...rest) => nativeTimeout(fn, typeof ms === "number" && ms >= 1000 ? Math.min(ms, limit) : ms, ...rest)
-    );
-    window.setTimeout = wrapped;
-  }, capMs);
+/**
+ * Shorten retry/backoff timers. `keepMs` lists delays left untouched: the 10 s per-request poll deadline is kept in
+ * tests that count failed requests, so a slow (not failed) reply never turns into an uncounted timeout.
+ * @param {any} page @param {number} capMs @param {number[]} [keepMs]
+ */
+async function accelerateLongTimers(page, capMs, keepMs = []) {
+  await page.addInitScript(
+    (/** @type {{limit: number, keep: number[]}} */ { limit, keep }) => {
+      const nativeTimeout = window.setTimeout.bind(window);
+      const wrapped = /** @type {typeof window.setTimeout} */ (
+        /** @param {TimerHandler} fn @param {number} [ms] @param {any[]} rest */
+        (fn, ms, ...rest) =>
+          nativeTimeout(
+            fn,
+            typeof ms === "number" && ms >= 1000 && !keep.includes(ms) ? Math.min(ms, limit) : ms,
+            ...rest,
+          )
+      );
+      window.setTimeout = wrapped;
+    },
+    { limit: capMs, keep: keepMs },
+  );
 }
 
 /** @param {any} page @param {string} baseUrl @param {string} deckPath @param {string} sessionId */
@@ -159,12 +173,18 @@ describe("idle edit poll suppression and bounded disconnect recovery", { skip: !
     const pageErrors = [];
     page.on("pageerror", (/** @type {Error} */ err) => pageErrors.push(err.message));
     try {
-      await accelerateLongTimers(page, 40);
+      await accelerateLongTimers(page, 40, [POLL_DEADLINE_MS]);
       let serverDown = false;
+      let goDownAfterNextState = false;
       let phase = "generating";
-      let stateCalls = 0;
-      await page.route("**/api/generation-activity**", (/** @type {any} */ route) =>
-        route.fulfill({
+      // Every failed poll attempt fails at exactly one counted request: the activity read or the state read.
+      let failedStateCalls = 0;
+      await page.route("**/api/generation-activity**", (/** @type {any} */ route) => {
+        if (serverDown) {
+          failedStateCalls += 1;
+          return route.fulfill({ status: 503, json: { error: "unavailable" } });
+        }
+        return route.fulfill({
           json: {
             ok: true,
             sessionId: "s-offline-cap",
@@ -176,12 +196,16 @@ describe("idle edit poll suppression and bounded disconnect recovery", { skip: !
             stages: [],
             events: [],
           },
-        }),
-      );
-      await page.route("**/slides/state/s-offline-cap", (/** @type {any} */ route) => {
-        stateCalls += 1;
-        if (serverDown) return route.fulfill({ status: 503, json: { error: "unavailable" } });
-        return route.fulfill({
+        });
+      });
+      await page.route("**/slides/state/s-offline-cap", async (/** @type {any} */ route) => {
+        if (serverDown) {
+          failedStateCalls += 1;
+          return route.fulfill({ status: 503, json: { error: "unavailable" } });
+        }
+        // The outage starts at a poll boundary: after a state reply settles, never in the middle of a poll.
+        const goDown = goDownAfterNextState;
+        await route.fulfill({
           json: {
             binding: { dshSessionId: "s-offline-cap", provider: { providerId: "p1", modelId: "m1" } },
             agentStatus: phase === "generating" ? "busy" : "idle",
@@ -194,6 +218,7 @@ describe("idle edit poll suppression and bounded disconnect recovery", { skip: !
             questions: [],
           },
         });
+        if (goDown) serverDown = true;
       });
       await page.route("**/slides/providers", (/** @type {any} */ route) =>
         route.fulfill({ json: { providers: [{ id: "p1", name: "Local", ready: true, models: ["m1"] }] } }),
@@ -202,8 +227,7 @@ describe("idle edit poll suppression and bounded disconnect recovery", { skip: !
 
       await openWorkspaceSession(page, baseUrl, deckDir, "s-offline-cap");
       await waitStatusLabel(page, "生成中");
-      serverDown = true;
-      stateCalls = 0;
+      goDownAfterNextState = true;
 
       const reconnectBtn = page.locator(".generation-status-card.is-warning [data-status-reconnect]");
       await reconnectBtn.waitFor({ state: "visible" });
@@ -215,16 +239,132 @@ describe("idle edit poll suppression and bounded disconnect recovery", { skip: !
       assert.equal(snapshot.title, "无法连接到本地服务");
       assert.equal(snapshot.status, "连接已断开");
       assert.equal(snapshot.thinkHidden, true, "reconnecting spinner must hide once offline");
-      assert.equal(stateCalls, 6, `expected exactly 6 failed poll attempts, saw ${stateCalls}`);
+      assert.equal(failedStateCalls, 6, `expected exactly 6 failed poll attempts, saw ${failedStateCalls}`);
 
       await page.waitForTimeout(350);
-      assert.equal(stateCalls, 6, "auto-polling must stay stopped once offline");
+      assert.equal(failedStateCalls, 6, "auto-polling must stay stopped once offline");
 
       phase = "complete";
       serverDown = false;
       await reconnectBtn.click();
       await waitStatusLabel(page, "已完成");
       assert.equal(await reconnectBtn.isVisible(), false);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await page.close();
+    }
+  });
+  it("settles a comment batch whose rollback failed once Reconnect finds the session idle", async () => {
+    const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
+    /** @type {string[]} */
+    const pageErrors = [];
+    page.on("pageerror", (/** @type {Error} */ err) => pageErrors.push(err.message));
+    try {
+      await accelerateLongTimers(page, 40, [POLL_DEADLINE_MS]);
+      const sessionId = "s-held-batch";
+      let serverDown = false;
+      /** @type {any[]} */
+      const cancels = [];
+      const unavailable = (/** @type {any} */ route) => route.fulfill({ status: 503, json: { error: "unavailable" } });
+      await page.route("**/slides/providers", (/** @type {any} */ route) =>
+        route.fulfill({ json: { providers: [{ id: "p1", name: "Local", ready: true, models: ["m1"] }] } }),
+      );
+      await page.route(`**/slides/sessions/${sessionId}/events`, (/** @type {any} */ route) => route.abort());
+      await page.route("**/api/generation-activity**", (/** @type {any} */ route) =>
+        serverDown
+          ? unavailable(route)
+          : route.fulfill({
+              json: {
+                ok: true,
+                sessionId,
+                brief: "月报",
+                phase: "complete",
+                provider: { providerId: "p1", modelId: "m1" },
+                project: { path: deckDir, title: "Test", pageCount: 1, pagePaths: ["pages/1_cover.page"] },
+                inspection: { pages: PAGE_STUB, composed: true },
+                stages: [],
+                events: [],
+              },
+            }),
+      );
+      await page.route(`**/slides/state/${sessionId}`, (/** @type {any} */ route) =>
+        serverDown
+          ? unavailable(route)
+          : route.fulfill({
+              json: {
+                binding: { dshSessionId: sessionId, provider: { providerId: "p1", modelId: "m1" } },
+                agentStatus: "idle",
+                phase: { kind: "complete" },
+                execution: { sessionId, status: { kind: "delivered" }, recovery: { kind: "none" } },
+                questions: [],
+              },
+            }),
+      );
+      /** @type {string[]} */
+      const statusChecks = [];
+      await page.route("**/api/reviews/ai-lock/**", (/** @type {any} */ route) => {
+        const url = route.request().url();
+        if (url.includes("/batch/cancel")) {
+          cancels.push(route.request().postDataJSON());
+          if (serverDown) return unavailable(route);
+          return route.fulfill({ status: 409, json: { error: "unknown", code: "REVIEW_BATCH_LOCK_UNKNOWN" } });
+        }
+        if (url.includes("/ai-lock/status")) {
+          // An unknown token settles only once the status confirms no durable lock is left on disk.
+          statusChecks.push(new URL(url).searchParams.get("token") || "");
+          return route.fulfill({ json: { active: false, recoverable: false } });
+        }
+        if (url.includes("/renew")) return route.fulfill({ json: { ok: true } });
+        const body = route.request().postDataJSON();
+        const items = body.items.map((/** @type {any} */ item) => ({
+          ...item,
+          pageId: "1_cover",
+          pageRevision: 1,
+          pageSha256: "a".repeat(64),
+          kind: "page",
+        }));
+        return route.fulfill({ json: { ok: true, token: "tok-batch", items, submission: { id: "sub-1" } } });
+      });
+      await page.route("**/api/versions**", (/** @type {any} */ route) =>
+        route.request().method() === "POST"
+          ? route.fulfill({ json: { ok: true, version: { id: "v-pre", label: "V1" } } })
+          : route.fallback(),
+      );
+      // The turn is lost with the service, and the stop that rollback needs cannot be confirmed.
+      await page.route(`**/slides/sessions/${sessionId}/turn`, (/** @type {any} */ route) => {
+        serverDown = true;
+        return unavailable(route);
+      });
+      await page.route(`**/slides/sessions/${sessionId}/stop`, unavailable);
+
+      await openWorkspaceSession(page, baseUrl, deckDir, sessionId);
+      await waitStatusLabel(page, "已完成");
+      await page.locator("#btn-comments").click();
+      await page.locator(`#slide .el[data-id="cover-title"]`).click();
+      await page.locator("#comment-draft").fill("标题改短");
+      await page.keyboard.press("Control+Enter");
+      await page.locator("#work-comment-items .comment-attachment").waitFor();
+      await page.locator("#work-form .composer-send").click();
+
+      const reconnectBtn = page.locator(".generation-status-card.is-warning [data-status-reconnect]");
+      await reconnectBtn.waitFor({ state: "visible" });
+      const notesDisabled = () =>
+        page.evaluate(() =>
+          Boolean(/** @type {HTMLTextAreaElement | null} */ (document.getElementById("notes-text"))?.disabled),
+        );
+      assert.equal(await notesDisabled(), true, "an unconfirmed rollback keeps the tab write-locked while offline");
+      assert.equal(cancels.length, 0, "nothing is settled while the service is unreachable");
+
+      serverDown = false;
+      await reconnectBtn.click();
+      await page.waitForFunction(
+        () => !(/** @type {HTMLTextAreaElement | null} */ (document.getElementById("notes-text"))?.disabled),
+      );
+      assert.equal(cancels.length, 1);
+      assert.equal(cancels[0].token, "tok-batch");
+      assert.equal(cancels[0].project, deckDir);
+      assert.deepEqual(statusChecks, ["tok-batch"], "the unknown-token reply is confirmed against the lock status");
+      assert.equal(typeof cancels[0].error, "string");
       assert.deepEqual(pageErrors, []);
     } finally {
       await page.close();

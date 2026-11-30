@@ -1,6 +1,6 @@
 import type { ChartElement, ChartGrouping } from "./types.js";
 import { columnIndex, finiteNumber } from "./chart-columns.js";
-import { niceScale, type ChartScale } from "./chart-layout.js";
+import { clampDouble, niceScale, type ChartScale } from "./chart-layout.js";
 export type { WaterfallBar, WaterfallChartModel } from "./chart-waterfall.js";
 export { waterfallChartModel } from "./chart-waterfall.js";
 
@@ -122,8 +122,9 @@ function groupedScale(series: CategoricalChartSeries[], grouping: ChartGrouping)
   for (let index = 0; index < categoryCount; index += 1) {
     const cell = (item: CategoricalChartSeries) => item.values[index] ?? 0;
     totals.push(
-      bars.reduce((sum, item) => sum + Math.max(0, cell(item)), 0),
-      bars.reduce((sum, item) => sum + Math.min(0, cell(item)), 0),
+      // Totals saturate at ±Number.MAX_VALUE instead of overflowing to ±Infinity (two 1e308 segments).
+      bars.reduce((sum, item) => clampDouble(sum + Math.max(0, cell(item))), 0),
+      bars.reduce((sum, item) => clampDouble(sum + Math.min(0, cell(item))), 0),
     );
   }
   return niceScale([...totals, ...others.flatMap((item) => item.values)], { includeZero: true });

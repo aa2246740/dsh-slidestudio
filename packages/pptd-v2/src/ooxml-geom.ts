@@ -283,7 +283,8 @@ function resolve(shape: ParsedShape, adj: number[] | undefined): Guides {
   const g = seedGuides(21600, 21600);
   const keys = Object.keys(shape.av);
   keys.forEach((k, i) => {
-    g[k] = adj?.[i] ?? shape.av[k]!;
+    const value = adj?.[i];
+    g[k] = value !== undefined && Number.isFinite(value) ? value : shape.av[k]!;
   });
   for (const gd of shape.gds) g[gd.name] = evalFmla(gd.fmla, g);
   return g;

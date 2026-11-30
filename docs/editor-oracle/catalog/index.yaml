@@ -551,6 +551,11 @@ rows:
     status: verified
     testId: EO-CHROME-GENERATION-STOP
     surface: chrome.global
+  - id: chrome.generation.reconnect
+    path: rows/chrome/generation/reconnect
+    status: verified
+    testId: EO-CHROME-GENERATION-RECONNECT
+    surface: chrome.global
   - id: element.text.toolbar.list.set
     path: rows/element/text/toolbar/list/set
     status: verified

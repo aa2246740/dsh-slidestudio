@@ -65,6 +65,21 @@ export function activeReviewAiLock(root) {
   return lock;
 }
 
+/**
+ * The write gate for manual edits: this process's lease, or an unexpired durable guard another process (or this
+ * server before a restart) left on disk. Renewal and recovery keep using `activeReviewAiLock`, which only sees the
+ * lease this process can renew.
+ * @param {string} root
+ * @returns {Record<string, any> | undefined}
+ */
+export function activeOrDurableReviewAiLock(root) {
+  const memory = activeReviewAiLock(root);
+  if (memory) return memory;
+  const durable = readReviewAiGuardFile(path.resolve(root));
+  if (durable && Number(durable.expiresAt) > Date.now()) return durable;
+  return undefined;
+}
+
 /** @param {unknown} token */
 export function reviewAiLockByToken(token) {
   const expected = typeof token === "string" ? token.trim() : "";

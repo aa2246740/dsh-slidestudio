@@ -275,7 +275,11 @@ function chartsPart(context: TemplateTextContext): TemplateMaterialChunk[] {
       ...unsupportedChartNotes(chart).map((note) => `- ${note}`),
       ...records(chart.series).map((series, seriesIndex) => {
         const name = text(series.name) || `系列 ${seriesIndex + 1}`;
-        return `- 系列「${content(name)}」：类别 ${content(JSON.stringify(series.categories ?? []))}；数值 ${content(JSON.stringify(series.values ?? []))}；数值格式 ${content(text(series.numFmt) || "未声明")}`;
+        const chartType = text(series.chartType);
+        const typeLabel = chartType ? (CHART_TYPE_ZH[chartType] ?? chartType) : "";
+        const axisLabel = series.axis === "secondary" ? "右轴" : series.axis === "primary" ? "左轴" : "";
+        const seriesMeta = [typeLabel, axisLabel].filter(Boolean).join("·");
+        return `- 系列「${content(name)}」${seriesMeta ? `（${content(seriesMeta)}）` : ""}：类别 ${content(JSON.stringify(series.categories ?? []))}；数值 ${content(JSON.stringify(series.values ?? []))}；数值格式 ${content(text(series.numFmt) || "未声明")}`;
       }),
     ];
     const existing = grouped.get(page) ?? [];

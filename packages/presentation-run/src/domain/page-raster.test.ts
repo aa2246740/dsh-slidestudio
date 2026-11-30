@@ -433,6 +433,45 @@ describe("rendered text contrast DOM sampler", () => {
     );
   });
 
+  it("samples the painted mark above an opaque chart wrapper even when SVG pointer input is disabled", async () => {
+    const report = await sample(
+      `
+      <div class="el chart" data-id="chart-slice" style="left:80px;top:80px;width:400px;height:160px;background:white">
+        <svg width="400" height="160" style="pointer-events:none">
+          <path d="M 10 10 H 240 V 90 H 10 Z" fill="#0E2A47"></path>
+          <text x="30" y="55" fill="#626976" font-size="14">Unreadable on slice</text>
+          <rect x="20" y="62" width="180" height="22" fill="#FFFFFF"></rect>
+          <text x="30" y="78" fill="#1F2937" font-size="14">Readable on backing</text>
+        </svg>
+      </div>
+    `,
+      "#FFFFFF",
+    );
+    const issue = report.hardIssues.find((item) => item.kind === "text-contrast" && item.elementId === "chart-slice");
+    assert.ok(issue, JSON.stringify(report.hardIssues));
+    assert.match(JSON.stringify(issue), /path:fill/);
+  });
+
+  it("fails a label covered by a later SVG mark and keeps an earlier mark as its background", async () => {
+    const report = await sample(
+      `
+      <div class="el chart" data-id="chart-occluded" style="left:80px;top:80px;width:400px;height:80px;background:white">
+        <svg width="400" height="80"><text x="30" y="35" fill="#1F2937" font-size="14">Covered by a later bar</text>
+          <rect x="10" y="10" width="260" height="40" fill="#0E2A47"></rect></svg>
+      </div>
+      <div class="el chart" data-id="chart-under" style="left:80px;top:200px;width:400px;height:80px;background:white">
+        <svg width="400" height="80"><rect x="10" y="10" width="260" height="40" fill="#0E2A47"></rect>
+          <text x="30" y="35" fill="#FFFFFF" font-size="14">White on the navy bar</text></svg>
+      </div>
+    `,
+      "#FFFFFF",
+    );
+    const contrastIssue = (id: string) =>
+      report.hardIssues.find((item) => item.kind === "text-contrast" && item.elementId === id);
+    assert.match(JSON.stringify(contrastIssue("chart-occluded")), /occludes-text/, JSON.stringify(report.hardIssues));
+    assert.equal(contrastIssue("chart-under"), undefined, JSON.stringify(report.hardIssues));
+  });
+
   it("blocks a horizontal rule whose rendered clearance above text is unsafe", async () => {
     const report = await sample(
       `
