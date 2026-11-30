@@ -22,4 +22,15 @@ export const GENERATION_STATUS_I18N = {
   整稿结构检查尚未通过: "Deck structure check has not passed yet",
   必需参考资料尚未读完: "Required reference materials have not been fully read",
   页面截图或排版检查尚未通过: "Page screenshots or layout checks have not passed yet",
+  连接已断开: "Disconnected",
+  无法连接到本地服务: "Can't reach the local service",
+  "当前文稿内容已保存在本地；已连续重试多次仍未恢复，自动重连已停止。":
+    "Your deck is saved locally; automatic reconnect stopped after repeated failures.",
+  "已连续重试多次仍无法连接到本地服务，自动重连已停止；已落盘的页面与进度仍受保护。":
+    "Automatic reconnect stopped after repeated failures to reach the local service; saved pages and progress stay protected.",
+  "请确认本地服务（如 dsh web）仍在运行，恢复后点击「重新连接」即可同步最新状态。":
+    "Check that the local service (such as dsh web) is running, then click Reconnect to sync the latest state.",
+  重新连接: "Reconnect",
+  "连续多次重连失败，已停止自动重连；本地文稿未受影响，请确认服务已启动后点击重新连接。":
+    "Automatic reconnect stopped after repeated failures; your local deck is safe — start the service and click Reconnect.",
 };

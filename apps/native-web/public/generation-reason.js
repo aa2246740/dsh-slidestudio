@@ -148,7 +148,9 @@ export function unfinishedGenerationReason(activity, inspection) {
   const hasConcreteBlocker = rawBlockers.some((row) => row?.code && row.code !== "activity_unknown");
   const suppressUnknown =
     hasConcreteBlocker ||
-    (activity?.connectionState !== "disconnected" && ["paused", "failed"].includes(text(activity?.phase)));
+    (activity?.connectionState !== "disconnected" &&
+      activity?.connectionState !== "offline" &&
+      ["paused", "failed"].includes(text(activity?.phase)));
   const blockers = suppressUnknown ? rawBlockers.filter((row) => row?.code !== "activity_unknown") : rawBlockers;
   const messages = [];
   const pageCountFor = /** @param {string | undefined} code */ (code) =>
@@ -381,6 +383,25 @@ function resolveCardStatusText(presentation, rateLimitWait, title, isNonGenerate
   return rateLimitWait ? t("模型暂时限流，等待自动重试") : title;
 }
 
+/** @param {string} effectivePhase */
+function buildOfflineCardModel(effectivePhase) {
+  const settled = PILL_PHASES.has(effectivePhase);
+  return {
+    variant: "card",
+    tone: "warning",
+    badge: t("连接已断开"),
+    title: t("无法连接到本地服务"),
+    summary: settled
+      ? t("当前文稿内容已保存在本地；已连续重试多次仍未恢复，自动重连已停止。")
+      : t("已连续重试多次仍无法连接到本地服务，自动重连已停止；已落盘的页面与进度仍受保护。"),
+    hint: t("请确认本地服务（如 dsh web）仍在运行，恢复后点击「重新连接」即可同步最新状态。"),
+    rawDetail: "",
+    recoveryKind: "reconnect",
+    rateLimitWait: null,
+    statusText: t("连接已断开"),
+  };
+}
+
 /**
  * Build a unified presentation model for terminal pills, fault cards, and wait cards.
  * @param {Record<string, any>} activity
@@ -391,6 +412,7 @@ export function buildTerminalCardModel(activity = {}, presentation = null, optio
   const opts = options || {};
   const now = Number.isFinite(Number(opts.now)) ? Number(opts.now) : Date.now();
   const effectivePhase = text(opts.phase || activity.phase);
+  if (activity?.connectionState === "offline") return buildOfflineCardModel(effectivePhase);
   const { inspection, count, missingReferenceCount } = resolveCardCount(activity, opts);
   if (PILL_PHASES.has(effectivePhase)) return buildPillModel(effectivePhase, count, text(opts.duration));
   const rateLimitWait = activeRateLimitWait(activity, now);
