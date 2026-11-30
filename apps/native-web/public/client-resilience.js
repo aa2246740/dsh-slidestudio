@@ -101,6 +101,8 @@ export function safePaint(fn, arg, log = console) {
   }
 }
 
+export const MAX_DISCONNECT_POLL_ATTEMPTS = 6;
+
 /**
  * The activity shown while the generation state cannot be read: the last known
  * activity, marked disconnected, with a reassuring error detail.
@@ -116,6 +118,33 @@ export function disconnectedActivity(current) {
       detail: t("生成状态暂时不可用；编辑仍受保护，正在重连并等待本次会话的最终状态。"),
     },
   };
+}
+
+/**
+ * The activity shown once automatic reconnect retries are exhausted: keeps the
+ * last known activity, marks the connection offline, and stops auto-polling.
+ * @template {Dict} T
+ * @param {T | null} current
+ * @returns {Omit<T, "connectionState" | "error"> & { connectionState: "offline", error: { code: "connection-offline", detail: string } }}
+ */
+export function offlineActivity(current) {
+  return {
+    ...(current ?? /** @type {T} */ ({})),
+    connectionState: "offline",
+    error: {
+      code: "connection-offline",
+      detail: t("连续多次重连失败，已停止自动重连；本地文稿未受影响，请确认服务已启动后点击重新连接。"),
+    },
+  };
+}
+
+/**
+ * Whether a failed activity poll should schedule another automatic retry.
+ * @param {number} failures 1-based consecutive failure count
+ * @param {number} [maxAttempts]
+ */
+export function shouldRetryDisconnectedPoll(failures, maxAttempts = MAX_DISCONNECT_POLL_ATTEMPTS) {
+  return Number.isFinite(failures) && failures > 0 && failures < maxAttempts;
 }
 
 /** Exponential poll backoff: 1.2 s, 2.4 s … capped at 10 s. @param {number} attempt 1-based */

@@ -192,10 +192,16 @@ function generationAwaitingUserExport(execution, activityOrState) {
   );
 }
 
+const SETTLED_NON_RESUMABLE_PHASES = new Set(["complete", "edited", "discussion"]);
+
 /** @param {any} execution @param {any} [activityOrState] */
 function executionCanResume(execution, activityOrState) {
   const statusKind = text(execution.status?.kind);
   if (statusKind === "delivered") return false;
+  const mode = text(activityOrState?.conversation?.mode);
+  if (mode === "edit" || mode === "discuss") return false;
+  const phase = text(activityOrState?.phase?.kind || activityOrState?.phase);
+  if (SETTLED_NON_RESUMABLE_PHASES.has(phase) && execution?.fault == null && !activityOrState?.error) return false;
   if (generationAwaitingUserExport(execution, activityOrState)) return false;
   const recoveryKind = text(execution.recovery?.kind);
   if (recoveryKind === "continue") return true;

@@ -7751,6 +7751,13 @@ function createGenerationStatusNode() {
   stopBtn.textContent = t("停止等待");
   stopBtn.hidden = true;
   stopBtn.addEventListener("click", () => { void stopLiveGeneration(); });
+  const reconnectBtn = document.createElement("button");
+  reconnectBtn.type = "button";
+  reconnectBtn.className = "generation-status-secondary";
+  reconnectBtn.dataset.statusReconnect = "";
+  reconnectBtn.textContent = t("重新连接");
+  reconnectBtn.hidden = true;
+  reconnectBtn.addEventListener("click", () => { reconnectGenerationSession(); });
   const resumeBtn = document.createElement("button");
   resumeBtn.type = "button";
   resumeBtn.id = "editor-generation-resume";
@@ -7758,7 +7765,7 @@ function createGenerationStatusNode() {
   resumeBtn.textContent = t("继续完成生成");
   resumeBtn.hidden = true;
   resumeBtn.addEventListener("click", () => { void resumeGeneration(); });
-  footer.append(switchBtn, stopBtn, resumeBtn);
+  footer.append(switchBtn, stopBtn, reconnectBtn, resumeBtn);
 
   card.append(head, detail, hint, technical, footer);
   fragment.append(pill, card);
@@ -7776,6 +7783,9 @@ function generationResumeButtonLabel(row, isResolve) {
 /** @param {any} row */
 function generationStatusActionFlags(row) {
   const model = row.cardModel;
+  if (model.recoveryKind === "reconnect") {
+    return { isWait: false, isResolve: false, isReconnect: true, showSwitch: false, showResume: false };
+  }
   const isWait = model.tone === "wait" || model.recoveryKind === "wait-or-stop";
   const isResolve = model.recoveryKind === "resolve";
   const isCancelled = Boolean(row.isCancelled);
@@ -7784,7 +7794,7 @@ function generationStatusActionFlags(row) {
     ? !isCancelled
     : isWait || (!isCancelled && (isResolve || model.tone === "error" || model.tone === "warning"));
   const showResume = !isWait && !isDiscussOrEdit && Boolean(row.resumeActionable || (isResolve && row.canResolveIdle));
-  return { isWait, isResolve, showSwitch, showResume };
+  return { isWait, isResolve, isReconnect: false, showSwitch, showResume };
 }
 
 /** @param {Element} card @param {any} row */
@@ -7792,10 +7802,11 @@ function updateGenerationStatusActions(card, row) {
   const footer = /** @type {HTMLElement | null} */ (card.querySelector("#generation-resume-row"));
   const switchBtn = /** @type {HTMLButtonElement | null} */ (card.querySelector("[data-status-switch]"));
   const stopBtn = /** @type {HTMLButtonElement | null} */ (card.querySelector("[data-status-stop]"));
+  const reconnectBtn = /** @type {HTMLButtonElement | null} */ (card.querySelector("[data-status-reconnect]"));
   const resumeBtn = /** @type {HTMLButtonElement | null} */ (card.querySelector("#editor-generation-resume"));
-  if (!footer || !switchBtn || !stopBtn || !resumeBtn) return;
+  if (!footer || !switchBtn || !stopBtn || !reconnectBtn || !resumeBtn) return;
 
-  const { isWait, isResolve, showSwitch, showResume } = generationStatusActionFlags(row);
+  const { isWait, isResolve, isReconnect, showSwitch, showResume } = generationStatusActionFlags(row);
 
   switchBtn.hidden = !showSwitch;
   switchBtn.textContent = t("切换模型");
@@ -7805,13 +7816,17 @@ function updateGenerationStatusActions(card, row) {
   stopBtn.disabled = Boolean(row.stopPending);
   stopBtn.textContent = row.stopPending ? t("正在停止…") : t("停止等待");
 
+  reconnectBtn.hidden = !isReconnect;
+  reconnectBtn.disabled = false;
+  reconnectBtn.textContent = t("重新连接");
+
   resumeBtn.hidden = !showResume;
   if (showResume) {
     const waitForSwitch = isResolve && !row.hasModelSwitch;
     resumeBtn.disabled = Boolean(row.resumePending || row.resumeUncertain || waitForSwitch);
     resumeBtn.textContent = generationResumeButtonLabel(row, isResolve);
   }
-  footer.hidden = !showSwitch && !isWait && !showResume;
+  footer.hidden = !showSwitch && !isWait && !isReconnect && !showResume;
 }
 
 function updateGenerationStatusNode(item, row) {
@@ -8337,10 +8352,18 @@ function resolveGenerationStatusText({ aiReviewTurnActive: reviewActive, phase, 
  */
 function shouldAppendGenerationTurnEnd({ cardModel, locked, hasReviewReceipt, hasWorkspaceReceipt, processRows, hasFinalReply }) {
   if (!cardModel) return false;
-  if (cardModel.tone === "wait") return true;
+  if (cardModel.tone === "wait" || cardModel.recoveryKind === "reconnect") return true;
   if (locked || hasReviewReceipt || hasWorkspaceReceipt) return false;
   if (cardModel.variant === "card") return true;
   return processRows.length > 0 && !hasFinalReply;
+}
+
+/** @param {any} current */
+function connectionFlags(current) {
+  const state = current?.connectionState;
+  const disconnected = state === "disconnected";
+  const offline = state === "offline";
+  return { disconnected, offline, disconnectedSession: (disconnected || offline) && Boolean(liveGenerationSessionId()) };
 }
 
 /**
@@ -8367,7 +8390,7 @@ function paintEditorGeneration(activity) {
   const thread = $("work-thread");
   const empty = $("work-empty");
   const emptyIsOnlyThreadContent = Boolean(thread && empty && thread.children.length === 1 && thread.firstElementChild === empty);
-  const disconnectedSession = current.connectionState === "disconnected" && Boolean(liveGenerationSessionId());
+  const { disconnected, offline, disconnectedSession } = connectionFlags(current);
   if (!aiReviewTurnActive && !liveMode && !disconnectedSession && !current.sessionId && events.length === 0) {
     clearGenerationWaitTimer();
     box.hidden = true;
@@ -8390,9 +8413,8 @@ function paintEditorGeneration(activity) {
     return;
   }
   const phase = current.phase || (liveMode ? "awaiting-project" : "idle");
-  const disconnected = current.connectionState === "disconnected";
-  const active = generationIsActive(current);
-  const locked = workAgentSubmitPending || assistantTurnPending || current.phase === "discussing" || aiReviewTurnActive || generationInteractionLocked(current);
+  const active = !offline && generationIsActive(current);
+  const locked = !offline && (workAgentSubmitPending || assistantTurnPending || current.phase === "discussing" || aiReviewTurnActive || generationInteractionLocked(current));
   const discussion = current.conversation?.mode === "discuss";
   const editing = current.conversation?.mode === "edit";
   if (!aiReviewTurnActive && !discussion && !editing && phase === "paused" && generationPreviousPhase && generationPreviousPhase !== "paused") {
@@ -8692,7 +8714,7 @@ function scheduleNextGenerationPoll(activity) {
   }
   if (generationIsActive(activity) || assistantTurnPending || readPendingWorkspaceEdit() || hasActiveRateLimitWait(activity)) {
     generationPollTimer = window.setTimeout(pollGenerationActivity, generationLiveOpen() ? 4000 : 260);
-  } else if (generationResumeCandidate(activity)) {
+  } else if (generationResumeCandidate(activity) && lastGenerationState?.agentStatus !== "idle") {
     // A paused or failed partial run may become resumable after its current
     // Host turn settles; keep watching without holding the editor lock.
     generationPollTimer = window.setTimeout(pollGenerationActivity, 4000);
@@ -9033,9 +9055,10 @@ resilience.bindVisibilityRecovery({
   shouldResume: () =>
     Boolean(
       liveGenerationSessionId() &&
+        generationActivity?.connectionState !== "offline" &&
         (generationIsActive() ||
           assistantTurnPending ||
-          generationResumeCandidate(generationActivity) ||
+          (generationResumeCandidate(generationActivity) && lastGenerationState?.agentStatus !== "idle") ||
           readPendingWorkspaceEdit()),
     ),
   reconnect: () => {
@@ -9043,6 +9066,11 @@ resilience.bindVisibilityRecovery({
     connectGenerationLive();
   },
   poll: () => void pollGenerationActivity(),
+});
+window.addEventListener("online", () => {
+  if (generationActivity?.connectionState === "offline" && liveGenerationSessionId()) {
+    reconnectGenerationSession();
+  }
 });
 
 /** Paint the merged live rows on the next frame (one pending frame at most). */
@@ -9097,6 +9125,31 @@ function connectGenerationLive() {
   });
 }
 
+function reconnectGenerationSession() {
+  clearTimeout(generationPollTimer);
+  generationPollFailures = 0;
+  generationActivity = resilience.disconnectedActivity(generationActivity);
+  resilience.safePaint(paintEditorGeneration, generationActivity);
+  void pollGenerationActivity();
+}
+
+/** @param {unknown} error */
+function handleGenerationPollFailure(error) {
+  console.warn("Generation activity refresh failed:", error instanceof Error ? error.message : String(error));
+  generationPollFailures += 1;
+  if (resilience.shouldRetryDisconnectedPoll(generationPollFailures)) {
+    generationActivity = resilience.disconnectedActivity(generationActivity);
+    // A throwing paint must not break the retry chain scheduled below.
+    resilience.safePaint(paintEditorGeneration, generationActivity);
+    generationPollTimer = window.setTimeout(pollGenerationActivity, resilience.pollBackoffDelay(generationPollFailures));
+    return;
+  }
+  closeGenerationLive();
+  assistantTurnPending = false;
+  generationActivity = resilience.offlineActivity(generationActivity);
+  resilience.safePaint(paintEditorGeneration, generationActivity);
+}
+
 async function pollGenerationActivity() {
   clearTimeout(generationPollTimer);
   if (new URLSearchParams(location.search).get("render") === "1") return;
@@ -9132,12 +9185,7 @@ async function pollGenerationActivity() {
     scheduleNextGenerationPoll(generationActivity);
   } catch (error) {
     if (pollSeq !== generationPollSeq) return;
-    console.warn("Generation activity refresh failed:", error instanceof Error ? error.message : String(error));
-    generationPollFailures += 1;
-    generationActivity = resilience.disconnectedActivity(generationActivity);
-    // A throwing paint must not break the retry chain scheduled below.
-    resilience.safePaint(paintEditorGeneration, generationActivity);
-    generationPollTimer = window.setTimeout(pollGenerationActivity, resilience.pollBackoffDelay(generationPollFailures));
+    handleGenerationPollFailure(error);
   }
 }
 

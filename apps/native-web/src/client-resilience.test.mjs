@@ -12,11 +12,14 @@ import {
   fetchJsonOrDiscard,
   fetchWithTimeout,
   isTerminalIdleEvent,
+  MAX_DISCONNECT_POLL_ATTEMPTS,
+  offlineActivity,
   pollBackoffDelay,
   reviewTurnTimeouts,
   safePaint,
   safeRandomUUID,
   settleResidualThinking,
+  shouldRetryDisconnectedPoll,
   transientAiReviewStateError,
 } from "../public/client-resilience.js";
 
@@ -105,6 +108,23 @@ describe("client resilience: ids and timeouts", () => {
     assert.equal(next.connectionState, "disconnected");
     assert.match(next.error.detail, /正在重连/);
     assert.equal(disconnectedActivity(null).connectionState, "disconnected");
+  });
+
+  it("bounds disconnect retries and transitions cleanly to offlineActivity", () => {
+    assert.equal(MAX_DISCONNECT_POLL_ATTEMPTS, 6);
+    assert.deepEqual(
+      [0, 1, 2, 5, 6, 7, Number.NaN].map((n) => shouldRetryDisconnectedPoll(n)),
+      [false, true, true, true, false, false, false],
+    );
+    assert.equal(shouldRetryDisconnectedPoll(2, 3), true);
+    assert.equal(shouldRetryDisconnectedPoll(3, 3), false);
+    const offline = offlineActivity({ phase: "edited", sessionId: "s-1" });
+    assert.equal(offline.phase, "edited");
+    assert.equal(offline.sessionId, "s-1");
+    assert.equal(offline.connectionState, "offline");
+    assert.equal(offline.error.code, "connection-offline");
+    assert.match(offline.error.detail, /已停止自动重连/);
+    assert.equal(offlineActivity(null).connectionState, "offline");
   });
 });
 

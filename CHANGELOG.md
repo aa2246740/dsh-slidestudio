@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.4 — 2026-11-30
+
+- Idle post-edit poll suppression (`@open-slidestudio/native-web`): updates `executionCanResume` in `generation-process.js` so completed post-generation edits (`phase === "edited"`, `conversation.mode === "edit"`), discussions (`discussion` / `discuss`), and fault-free completed decks are no longer classified as resumable generation candidates when `deck.composed` is stale after single-page `edit_elements`, and stops `scheduleNextGenerationPoll` from polling every 4 seconds once an idle Host turn has settled.
+- Bounded disconnect retries and offline recovery card (`@open-slidestudio/native-web`): caps consecutive poll failures at `MAX_DISCONNECT_POLL_ATTEMPTS` (6 attempts, ~28 s exponential backoff) in `client-resilience.js` and `app.js`, closes the broken `EventSource`, clears the pulsing `"连接中断，正在重连…"` status, and renders a static `"无法连接到本地服务"` warning card with a manual `"重新连接"` action (and automatic retry on browser `online`) plus full English i18n copy in `generation-status-i18n.js`.
+
 ## 0.3.3 — 2026-11-27
 
 - Full multi-format attachment materialization in Hub and Editor (`@open-slidestudio/dsh-slides-host`): replaces the legacy `utf8-full-v1`-only receipt gate in `verifiedAttachment` and `routes.ts` with full `@open-slidestudio/slides-tools` material verification (`verifySessionMaterials`), project materialization (`writeSessionMaterials` / `materializeSessionAttachments`), and `<reference_materials>` delivery across `POST /slides/sessions`, follow-up turns, and busy steers. DOCX, XLSX, PDF, PPTX, images, and >48k text uploads now pass end-to-end instead of failing with HTTP 400, small UTF-8 text/CSV uploads also materialize into `_agent/materials/manifest.json` so `list_materials` / `read_material` / `query_material` and provenance checks work accurately, discussion mode gains read-only material tools, and disk-summary cold starts list materialized reference files.
