@@ -180,6 +180,54 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const STALE_CHART_PARSERS: ReadonlySet<string> = new Set(["pptx-ooxml-v2", "docx-ooxml-v1", "xlsx-ooxml-v1"]);
+
+function ooxmlDerivativeCharts(material: ReturnType<typeof verifyMaterial>): readonly Record<string, unknown>[] {
+  if (material.parser === "pptx-ooxml-v2") {
+    const template = isRecord(material.derivative["deck-template"]) ? material.derivative["deck-template"] : undefined;
+    const detail = isRecord(template?.templateDetail) ? template.templateDetail : undefined;
+    const charts = Array.isArray(detail?.charts)
+      ? detail.charts
+      : Array.isArray(template?.charts)
+        ? template.charts
+        : [];
+    return charts.filter(isRecord);
+  }
+  const holder =
+    material.parser === "docx-ooxml-v1"
+      ? material.derivative.document
+      : material.parser === "xlsx-ooxml-v1"
+        ? material.derivative.table
+        : undefined;
+  return isRecord(holder) && Array.isArray(holder.charts) ? holder.charts.filter(isRecord) : [];
+}
+
+/**
+ * Fail closed when an older pre-v0.3.5 OOXML derivative (revision missing or < 2)
+ * contains chart series with values but empty categories — the exact signature of
+ * an unparsed `multiLvlStrRef` cache miss.
+ */
+function assertFreshOoxmlCharts(material: ReturnType<typeof verifyMaterial>, requestedPart: string): void {
+  if (requestedPart !== "charts" || !STALE_CHART_PARSERS.has(material.parser)) return;
+  const parserMeta = isRecord(material.derivative.parser) ? material.derivative.parser : undefined;
+  const revision = typeof parserMeta?.revision === "number" ? parserMeta.revision : 0;
+  if (Number.isFinite(revision) && revision >= 2) return;
+  const hasMissingCategories = ooxmlDerivativeCharts(material).some((chart) => {
+    const seriesList = Array.isArray(chart.series) ? chart.series.filter(isRecord) : [];
+    return seriesList.some(
+      (series) =>
+        Array.isArray(series.values) &&
+        series.values.length > 0 &&
+        (!Array.isArray(series.categories) || series.categories.length === 0),
+    );
+  });
+  if (hasMissingCategories) {
+    throw new MaterialPackError(
+      `资料「${material.name}」由旧版本解析，内嵌图表类别缺失；请重新上传该原件以刷新解析结果后再读取 charts。`,
+    );
+  }
+}
+
 export function readMaterialResult(
   root: string,
   context: RunToolContext,
@@ -187,13 +235,15 @@ export function readMaterialResult(
 ): ToolExecution {
   const materialId = String(args.materialId ?? "").trim();
   const material = verifyMaterial(root, materialId);
+  const requestedPart = typeof args.part === "string" ? args.part.trim() : "";
+  assertFreshOoxmlCharts(material, requestedPart);
   const offset = Number(args.offset);
   const limit = args.limit === undefined ? undefined : Number(args.limit);
   // Same model rule as list_materials: only a model that accepts images is told it can view a picture.
   const modelAcceptsImages = inspectProjectCapabilities(root).vision.modelAcceptsImages === true;
   const chunk = readMaterialChunk({
     material,
-    ...(typeof args.part === "string" && args.part.trim() ? { part: args.part } : {}),
+    ...(requestedPart ? { part: requestedPart } : {}),
     ...(Number.isSafeInteger(offset) && offset >= 0 ? { offset } : {}),
     ...(limit !== undefined && Number.isSafeInteger(limit) ? { limit } : {}),
     modelAcceptsImages,

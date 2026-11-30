@@ -89,6 +89,32 @@
     return typeof value === "number" && Number.isFinite(value) && value >= 0;
   }
 
+  /** @param {Record<string, unknown>} source */
+  function roundRectPath(source) {
+    if (source.shapeName !== "roundRect" || !Array.isArray(source.bounds)) return undefined;
+    const bounds = viewBoxInput(source.bounds.slice(2, 4));
+    if (!bounds) return undefined;
+    const [w, h] = bounds;
+    const adj = Array.isArray(source.adjustments) ? source.adjustments[0] : undefined;
+    const guide = Array.isArray(source.adjustHandles) ? source.adjustHandles[0] : undefined;
+    // The interpreter's square handle is the clamped DrawingML guide in percent
+    // units. Scale it by the short side, then map each circular arc to the preset viewBox.
+    const percent =
+      typeof adj === "number" && Number.isFinite(adj)
+        ? Math.max(0, Math.min(adj, 50000)) / 1000
+        : isRecord(guide) && finiteNonNegative(guide.x)
+          ? Number(guide.x)
+          : 16.667;
+    const rx = (percent * Math.min(w, h)) / w;
+    const ry = (percent * Math.min(w, h)) / h;
+    if (rx === 0) return "M 0 0 H 100 V 100 H 0 Z";
+    const arc = `A ${rx} ${ry} 0 0 1`;
+    return (
+      `M ${rx} 0 H ${100 - rx} ${arc} 100 ${ry} V ${100 - ry} ${arc} ${100 - rx} 100 ` +
+      `H ${rx} ${arc} 0 ${100 - ry} V ${ry} ${arc} ${rx} 0 Z`
+    );
+  }
+
   /**
    * The outline style: colour and width, each optional. Null when present but malformed.
    * @param {unknown} border
@@ -118,7 +144,7 @@
     const imageFill = imageFillInput(source.imageFill);
     if (viewBox === null || border === null || imageFill === null) return null;
     return {
-      pathD: typeof source.pathD === "string" ? source.pathD : undefined,
+      pathD: roundRectPath(source) ?? (typeof source.pathD === "string" ? source.pathD : undefined),
       pathStroke: typeof source.pathStroke === "string" ? source.pathStroke : undefined,
       fillCss: typeof source.fillCss === "string" ? source.fillCss : undefined,
       viewBox,
@@ -291,5 +317,16 @@
       : "";
     return `<svg class="shape-paint"${shadow} viewBox="0 0 ${box[0]} ${box[1]}" width="100%" height="100%" overflow="visible" preserveAspectRatio="none">${paint.defs}${shapePaths(el, paint.fill)}</svg>`;
   }
+  /**
+   * Horizontal scale from an adjust handle's DrawingML percent to its percent of the shape width. A
+   * roundRect corner guide (0..50000) is relative to the short side, so on a wide box the handle sits
+   * at `adj / 1000 * min(w, h) / w` percent of the width, right on the corner tangent. Other presets: 1.
+   * @param {string | undefined} shapeName @param {number} w @param {number} h
+   */
+  function adjustHandleScaleX(shapeName, w, h) {
+    if (shapeName !== "roundRect" || !(w > 0) || !(h > 0)) return 1;
+    return Math.min(w, h) / Math.max(1, w);
+  }
   root.shapePaintMarkup = shapePaintMarkup;
+  root.adjustHandleScaleX = adjustHandleScaleX;
 })(typeof globalThis !== "undefined" ? globalThis : window);

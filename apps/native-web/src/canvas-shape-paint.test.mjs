@@ -55,6 +55,56 @@ test("a plain rectangle casts its shadow from the box while other outlines keep 
   });
 });
 
+test("roundRect corners are circular in tall and wide boxes and use the live adjustment", () => {
+  const staleHandle = { kind: /** @type {const} */ ("xy"), x: 16.667, y: 0 };
+  for (const [w, h] of [
+    [188, 262],
+    [904, 58],
+  ]) {
+    const markup = shapeSvgMarkup(
+      {
+        ...SHAPE,
+        shapeName: "roundRect",
+        bounds: [0, 0, w, h],
+        adjustments: [25000],
+        adjustHandles: [staleHandle],
+      },
+      String,
+    );
+    const arc = markup?.match(/A ([\d.]+) ([\d.]+) 0 0 1/);
+    assert.ok(arc);
+    assert.ok(Math.abs((Number(arc[1]) * w) / 100 - Math.min(w, h) / 4) < 1e-9);
+    assert.ok(Math.abs((Number(arc[2]) * h) / 100 - Math.min(w, h) / 4) < 1e-9);
+  }
+  assert.match(
+    String(shapeSvgMarkup({ ...SHAPE, shapeName: "roundRect", adjustments: [0] }, String)),
+    /d="M 0 0 H 100 V 100 H 0 Z"/,
+  );
+});
+
+test("roundRect adjust handles scale by the short side so the diamond sits on the corner tangent", () => {
+  const scale = globalThis.adjustHandleScaleX;
+  // The interpreter reports the handle at adj / 1000 percent; the canvas multiplies by this scale.
+  const leftPx = (/** @type {number} */ w, /** @type {number} */ h, /** @type {number} */ adj) =>
+    ((adj / 1000) * scale("roundRect", w, h) * w) / 100;
+  const cases = [
+    [904, 58],
+    [188, 262],
+    [120, 120],
+  ];
+  for (const [w, h] of cases) {
+    const short = Math.min(w, h);
+    assert.ok(Math.abs(leftPx(w, h, 16667) - short * 0.16667) < 1e-6, `${w}x${h} corner tangent`);
+    // The drag inverts the scale: a pointer at the tangent maps back to the same guide value.
+    const lx = leftPx(w, h, 16667) / w;
+    assert.ok(Math.abs((lx / scale("roundRect", w, h)) * 100000 - 16667) < 1e-6, `${w}x${h} inverse`);
+  }
+  assert.ok(Math.abs(leftPx(904, 58, 16667) - 9.667) < 0.01, "wide pill: ~9.7px, not ~150px");
+  assert.equal(scale("roundRect", 188, 262), 1, "tall: the width is the short side");
+  assert.equal(scale("rect", 904, 58), 1, "other presets keep width percent");
+  assert.equal(scale("roundRect", 0, 58), 1, "degenerate bounds do not divide by zero");
+});
+
 test("a picture fill resolves its project file through the editor's media URL", () => {
   const markup = shapeSvgMarkup(
     { ...SHAPE, shapeName: "ellipse", imageFill: { src: "media/photo.png", mode: "stretch" } },

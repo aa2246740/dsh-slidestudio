@@ -57,6 +57,10 @@ export type DeliveryMaterialProvenance = Readonly<{
   kind: MaterialKind;
   chunksRead: number;
   chunkCount: number | null;
+  /** Table materials only (emitted when charts chunks were read): distinct row windows read. */
+  rowWindowsRead?: number;
+  /** Table materials only (emitted when charts chunks were read): distinct charts chunks read. */
+  chartChunksRead?: number;
   pagesCovered: string | null;
   lowTextPages: readonly number[];
   /** Subset of lowTextPages whose embedded images cover the page (「主要是图片」). */
@@ -77,6 +81,7 @@ export type DeliveryPageDetection = Readonly<{
     source: readonly string[];
     sourcePages?: readonly number[];
   }> | null;
+  chartCategoryMismatch?: true;
   chartSubstitutions?: readonly ChartSubstitutionDetail[];
 }>;
 
@@ -267,6 +272,7 @@ function pageEntries(root: string, fact: DeckComposedFact, ledger: RunLedgerV1):
     const figures =
       detectedFact && revision !== undefined && detectedFact.revision === revision ? detectedFact : undefined;
     const chartSubstitutions = figures ? chartSubstitutionsForPage(figures.matches) : [];
+    const chartCategoryMismatch = Boolean(figures?.matches.some((match) => match.chart?.categoriesMatch === false));
     const detected: DeliveryPageDetection | null =
       figures && figures.matches.length
         ? {
@@ -277,6 +283,7 @@ function pageEntries(root: string, fact: DeckComposedFact, ledger: RunLedgerV1):
               (left, right) => left - right,
             ),
             periodMismatch: periodMismatchOf(figures),
+            ...(chartCategoryMismatch ? { chartCategoryMismatch: true as const } : {}),
             ...(chartSubstitutions.length ? { chartSubstitutions } : {}),
           }
         : null;
@@ -319,7 +326,10 @@ function summaryEntries(provenance: DeliveryProvenance): readonly SummaryEntry[]
       : "";
     if (page.detected) {
       flush();
-      const mismatch = page.detected.periodMismatch ? "，期间不同" : "";
+      const mismatch = [
+        page.detected.periodMismatch ? "，期间不同" : "",
+        page.detected.chartCategoryMismatch ? "，图表类别不同" : "",
+      ].join("");
       const zeroSource = page.detected.sourcePages.includes(0);
       const source = zeroSource ? "资料正文" : `第 ${page.detected.sourcePages.join("、")} 页`;
       const substitutionNote = chartSubstitutionNote(page.detected.chartSubstitutions ?? []);

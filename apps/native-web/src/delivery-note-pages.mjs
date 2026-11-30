@@ -32,6 +32,7 @@ function detectionDetail(detection) {
   const pagePeriod = text(mismatch.page);
   const sourcePeriods = array(mismatch.source).map(text).filter(Boolean);
   if (pagePeriod && sourcePeriods.length) bits.push(`资料期间 ${sourcePeriods.join("、")}`, `本页写的是 ${pagePeriod}`);
+  if (detection.chartCategoryMismatch === true) bits.push("图表类别与源图不同");
   const sourcePages = array(detection.sourcePages)
     .map(countField)
     .filter((page) => page > 0);

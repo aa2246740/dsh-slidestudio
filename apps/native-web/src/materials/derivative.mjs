@@ -24,6 +24,19 @@ export const PARSER_IDS = {
   thmx: "thmx-theme-v1",
 };
 
+/**
+ * Current parser contract revision per parser id. Bumping a parser's revision
+ * invalidates older cached derivatives on re-upload (for example pre-v0.3.5
+ * OOXML chart caches missing multiLvlStrRef categories and axis metadata)
+ * without changing the public `parser.id` contract.
+ * @type {Record<string, number>}
+ */
+export const PARSER_REVISIONS = {
+  [PARSER_IDS.pptx]: 2,
+  [PARSER_IDS.docx]: 2,
+  [PARSER_IDS.xlsx]: 2,
+};
+
 /** Outcomes the user cannot fix by retrying the same file. */
 const UNSUPPORTED_CODES = new Set([
   "unsupported-type",
@@ -50,7 +63,7 @@ export function failureStatus(code) {
  * @typedef {{schema: string, materialId: string, kind: string|null,
  *   source: {name: string, bytes: number, sha256: string, declaredMime: string|null,
  *     detectedMime: string|null, extension: string, extensionMismatch: boolean},
- *   parser: {id: string|null, engine: string, durationMs: number},
+ *   parser: {id: string|null, revision?: number, engine: string, durationMs: number},
  *   status: "ok"|"partial"|"failed"|"unsupported",
  *   truncated: {applied: boolean, reason?: string, limits?: object},
  *   warnings: {code: string, message: string}[],
@@ -94,12 +107,13 @@ export function buildDerivative({
   summary,
   payload,
 }) {
+  const revision = parserId && Object.hasOwn(PARSER_REVISIONS, parserId) ? PARSER_REVISIONS[parserId] : undefined;
   return {
     schema: DERIVATIVE_SCHEMA,
     materialId,
     kind,
     source,
-    parser: { id: parserId, engine, durationMs },
+    parser: { id: parserId, ...(revision !== undefined ? { revision } : {}), engine, durationMs },
     status,
     truncated,
     warnings,

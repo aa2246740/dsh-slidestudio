@@ -294,8 +294,9 @@ describe("delivery provenance", () => {
         quotedCount: 3,
         sourcePages: [9],
         periodMismatch: { page: "2031年5月", source: ["2031年4月"] },
+        chartCategoryMismatch: true,
       });
-      assert.match(before.summary, /资料第 9 页一致，期间不同/);
+      assert.match(before.summary, /资料第 9 页一致，期间不同，图表类别不同/);
       const declared = (sourcePage: number) => ({
         basis: "material",
         materials: [{ materialId: "synthetic-template", pages: String(sourcePage) }],
@@ -331,12 +332,14 @@ describe("delivery provenance", () => {
           detected: {
             sourcePages: number[];
             periodMismatch: unknown;
+            chartCategoryMismatch?: true;
             chartSubstitutions?: unknown[];
           } | null;
         }[];
       };
       assert.deepEqual(delivered.pages[0]?.detected?.sourcePages, [9]);
       assert.equal(delivered.pages[0]?.detected?.periodMismatch, null);
+      assert.equal(delivered.pages[0]?.detected?.chartCategoryMismatch, undefined);
       assert.equal(delivered.pages[0]?.detected?.chartSubstitutions, undefined);
       assert.deepEqual(delivered.pages[1]?.detected?.chartSubstitutions, [
         { sourcePage: 12, sourceType: "radar", targetType: "bar" },

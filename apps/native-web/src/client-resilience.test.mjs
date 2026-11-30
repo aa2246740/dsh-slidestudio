@@ -10,6 +10,7 @@ import {
   discardUnreadBody,
   editorTabId,
   fetchJsonOrDiscard,
+  fetchJsonWithTimeout,
   fetchWithTimeout,
   isTerminalIdleEvent,
   MAX_DISCONNECT_POLL_ATTEMPTS,
@@ -336,6 +337,88 @@ describe("client resilience: fetch timeouts and unread bodies", () => {
     const used = new Response("x");
     await used.text();
     await discardUnreadBody(used);
+  });
+
+  it("fetchJsonWithTimeout bounds stalled response headers, stalled JSON bodies, and caller cancellation", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const hungHeaders = fetchJsonWithTimeout(
+      "/hung-headers",
+      {},
+      { timeoutMs: 2000, fetchImpl: /** @type {typeof fetch} */ (() => new Promise(() => {})) },
+    );
+    t.mock.timers.tick(2000);
+    await assert.rejects(hungHeaders, (error) => /** @type {Error} */ (error).name === "TimeoutError");
+
+    const hungBody = fetchJsonWithTimeout(
+      "/hung-body",
+      {},
+      {
+        timeoutMs: 2000,
+        fetchImpl: /** @type {typeof fetch} */ (
+          async () =>
+            /** @type {any} */ ({ ok: true, status: 200, statusText: "OK", json: () => new Promise(() => {}) })
+        ),
+      },
+    );
+    await Promise.resolve();
+    t.mock.timers.tick(2000);
+    await assert.rejects(hungBody, (error) => /** @type {Error} */ (error).name === "TimeoutError");
+
+    const cancel = new AbortController();
+    const cancelledBody = fetchJsonWithTimeout(
+      "/cancel-body",
+      { signal: cancel.signal },
+      {
+        timeoutMs: 10_000,
+        fetchImpl: /** @type {typeof fetch} */ (
+          async () =>
+            /** @type {any} */ ({ ok: true, status: 200, statusText: "OK", json: () => new Promise(() => {}) })
+        ),
+      },
+    );
+    await Promise.resolve();
+    cancel.abort(new Error("manual reconnect"));
+    await assert.rejects(cancelledBody, /manual reconnect/);
+
+    const errRes = streamResponse(503, JSON.stringify({ error: "busy" }));
+    const parsedErr = await fetchJsonWithTimeout(
+      "/err",
+      {},
+      { fetchImpl: async () => errRes.response, readErrorJson: false },
+    );
+    assert.deepEqual(parsedErr, { ok: false, status: 503, statusText: "", data: null });
+    assert.equal(errRes.cancel.mock.callCount(), 1);
+  });
+
+  it("fetchJsonWithTimeout rejects a hung 503 error body with TimeoutError instead of settling it", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const errorResponse = (/** @type {() => Promise<unknown>} */ json) =>
+      /** @type {typeof fetch} */ (
+        async () =>
+          /** @type {any} */ ({
+            ok: false,
+            status: 503,
+            statusText: "Service Unavailable",
+            headers: new Headers({ "content-type": "application/json" }),
+            json,
+          })
+      );
+    const hung = fetchJsonWithTimeout(
+      "/hung-503",
+      {},
+      { timeoutMs: 2000, readErrorJson: true, fetchImpl: errorResponse(() => new Promise(() => {})) },
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    t.mock.timers.tick(2000);
+    await assert.rejects(hung, (error) => /** @type {Error} */ (error).name === "TimeoutError");
+
+    const malformed = await fetchJsonWithTimeout(
+      "/bad-503",
+      {},
+      { readErrorJson: true, fetchImpl: errorResponse(() => Promise.reject(new SyntaxError("bad json"))) },
+    );
+    assert.deepEqual(malformed, { ok: false, status: 503, statusText: "Service Unavailable", data: null });
   });
 
   it("a throwing loader is retried rather than cached", async () => {

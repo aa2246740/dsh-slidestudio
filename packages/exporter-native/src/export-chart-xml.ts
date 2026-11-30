@@ -27,6 +27,8 @@ export type ChartPatch = {
   plotLayout?: { x: number; y: number; w: number; h: number };
   barHorizontal?: boolean;
   pie?: boolean;
+  /** Doughnut point labels: a backing matching the chart surface and the ink read against it (hex, no `#`). */
+  doughnut?: { fill: string; ink: string };
   radar?: boolean;
   /** `false` when the element hides its data labels: every label show flag is cleared in the XML. */
   labels?: boolean;
@@ -177,6 +179,63 @@ function patchDataLabelPositions(xml: string): string {
     .replace(/<c:lineChart>[\s\S]*?<\/c:lineChart>/g, (block) => setPos(block, "t"));
 }
 
+function patchDoughnutLabelBacking(xml: string, fill: string): string {
+  const backing = `<c:spPr><a:solidFill><a:srgbClr val="${fill}"/></a:solidFill></c:spPr>`;
+  // Office forbids dLblPos on a doughnut chart. Keep the labels editable and
+  // readable wherever Office puts them, with a fill on each native point label.
+  return xml.replace(/<c:dLbl>[\s\S]*?<\/c:dLbl>/g, (label) => label.replace("<c:spPr/>", backing));
+}
+
+const AXIS_ID = /<c:axId\s+val="(\d+)"\s*\/>/g;
+const PLOT_GROUP = /<c:(\w+Chart)>[\s\S]*?<\/c:\1>/g;
+const TWO_AXIS_PLOTS = new Set(["barChart", "lineChart", "areaChart", "radarChart"]);
+
+function declaredChartAxes(plotArea: string) {
+  const axes = new Map<string, { kind: string; crosses?: string }>();
+  for (const [, kind, body] of plotArea.matchAll(/<c:(catAx|valAx|dateAx|serAx)>([\s\S]*?)<\/c:\1>/g)) {
+    const id = body?.match(/<c:axId\s+val="(\d+)"\s*\/>/)?.[1];
+    if (id && kind) axes.set(id, { kind, crosses: body?.match(/<c:crossAx\s+val="(\d+)"\s*\/>/)?.[1] });
+  }
+  return axes;
+}
+
+function patchPlotAxes(xml: string): string {
+  return xml.replace(/<c:plotArea>[\s\S]*?<\/c:plotArea>/g, (plotArea) => {
+    const axes = declaredChartAxes(plotArea);
+    return plotArea.replace(PLOT_GROUP, (group, kind: string) => {
+      if (!TWO_AXIS_PLOTS.has(kind)) return group;
+      const ids = Array.from(group.matchAll(AXIS_ID), (match) => match[1]);
+      const categoryId = ids.find((id) => {
+        const axis = id && axes.get(id);
+        return axis && (axis.kind === "catAx" || axis.kind === "dateAx");
+      });
+      const valueId = categoryId ? axes.get(categoryId)?.crosses : undefined;
+      if (!valueId || axes.get(valueId)?.kind !== "valAx" || !ids.includes(valueId)) return group;
+      // Retain the declared pair for this group and strip pptxgenjs's 3D
+      // series-axis reference, even when a different group declares one.
+      const pair = new Set([categoryId, valueId]);
+      return group.replace(AXIS_ID, (entry, id: string) => (pair.delete(id) ? entry : ""));
+    });
+  });
+}
+
+export function assertPlotAxes(xml: string, part: string): void {
+  for (const [plotArea] of xml.matchAll(/<c:plotArea>[\s\S]*?<\/c:plotArea>/g)) {
+    const axes = declaredChartAxes(plotArea);
+    for (const [group, kind] of plotArea.matchAll(PLOT_GROUP)) {
+      const ids = Array.from(group.matchAll(AXIS_ID), (match) => match[1]!);
+      const missing = ids.find((id) => !axes.has(id));
+      if (missing) throw new Error(`native exporter: ${part} ${kind} references undeclared axis ${missing}`);
+      if (!kind || !TWO_AXIS_PLOTS.has(kind)) continue;
+      const categoryId = ids.find((id) => ["catAx", "dateAx"].includes(axes.get(id)?.kind ?? ""));
+      const valueId = ids.find((id) => axes.get(id)?.kind === "valAx");
+      if (ids.length !== 2 || !categoryId || !valueId || axes.get(categoryId)?.crosses !== valueId) {
+        throw new Error(`native exporter: ${part} ${kind} requires a paired category and value axis`);
+      }
+    }
+  }
+}
+
 /** Apply every chart patch to `ppt/charts/chart*.xml`, in slide order. */
 export async function patchChartXml(zip: JSZip, charts: ChartPatch[]): Promise<void> {
   if (!charts.length) return;
@@ -217,9 +276,12 @@ export async function patchChartXml(zip: JSZip, charts: ChartPatch[]): Promise<v
     xml = patchLegendLayout(xml, patch);
     xml = patchDataLabelPositions(xml);
     if (patch.pie) xml = patchPieSeparator(xml);
+    if (patch.doughnut && patch.labels !== false) xml = patchDoughnutLabelBacking(xml, patch.doughnut.fill);
     if (patch.labels === false) xml = patchHiddenLabels(xml);
     if (patch.radar) xml = patchRadarSeries(xml);
     if (patch.barHorizontal) xml = patchHorizontalBarCrossing(xml);
+    xml = patchPlotAxes(xml);
+    assertPlotAxes(xml, rel);
     zip.file(rel, xml);
   }
 }

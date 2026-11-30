@@ -25,6 +25,27 @@ function panelUnder(solidCss: string | undefined, overrides: Record<string, unkn
 }
 
 describe("chart semantics", () => {
+  it("saturates stacked totals of two 1e308 segments at a finite axis", () => {
+    const chart = {
+      grouping: "stacked",
+      data: {
+        cols: ["季度", "A", "B"],
+        rows: [
+          ["Q1", 1e308, 1e308],
+          ["Q2", -1e308, -1e308],
+        ],
+      },
+      series: [
+        { type: "bar", name: "A", encode: { x: "季度", y: "A" } },
+        { type: "bar", name: "B", encode: { x: "季度", y: "B" } },
+      ],
+    } as Pick<ChartElement, "data" | "series" | "grouping">;
+    const { scale } = categoricalChartModel(chart);
+    assert.ok([scale.min, scale.max, scale.step, ...scale.ticks].every(Number.isFinite), JSON.stringify(scale));
+    assert.equal(scale.max, Number.MAX_VALUE);
+    assert.equal(scale.min, -Number.MAX_VALUE);
+  });
+
   it("honors reversed bar encodings as a horizontal chart", () => {
     const chart = {
       data: {

@@ -222,6 +222,8 @@ let shiftPointerClaimId = "";
 let dragClickClaimId = "";
 let generationPollTimer = 0;
 let generationPollSeq = 0;
+/** @type {AbortController | null} */
+let generationPollController = null;
 let generationWaitTimer = 0;
 let generationWaitTargetAt = 0;
 let generationActivity = null;
@@ -231,10 +233,51 @@ let generationLiveBuffer = null;
 let generationLivePaint = 0;
 let generationLiveThoughtKey = null;
 let generationRenderedRevision = "";
+/** Bumped by every canvas open, so only the newest open may repaint; a late reply is dropped. */
+let liveProjectOpenSeq = 0;
+/**
+ * Bumped only by a write that replaces the canvas with what it committed to disk (a version restore, a command).
+ * A committed write is superseded by a newer write, never by a read that happened to return first.
+ */
+let canvasWriteSeq = 0;
+/**
+ * The server commit clock of the model on the canvas (see project-commit-clock.mjs): the server process epoch and
+ * the project's disk commit sequence. Replies are ordered by it before any local load or write ticket.
+ */
+let adoptedServerEpoch = "";
+let adoptedCommitSeq = -1;
+/** The project the adopted commit clock belongs to; another project starts a fresh clock. */
+let adoptedCommitProject = "";
+/**
+ * Server epochs this page has seen replaced by a restarted service. A late reply from a retired process predates
+ * every commit of its successor, so it never lands. Cleared when the clock moves to another project.
+ */
+const retiredServerEpochs = new Set();
+/**
+ * True while a version restore is in flight. A single restore owns the preview until it settles: the preview is not
+ * left or switched, no second restore or snapshot starts, and the version menu offers nothing.
+ */
+let historyRestorePending = false;
+/** Bumped when a restore starts: a version preview requested before it never lands, even after it settled. */
+let historyRestoreGeneration = 0;
+/**
+ * A project whose held batch lock was just settled but whose disk edits have not reached the canvas yet. Slow polls
+ * keep reopening it until an open started after the unlock succeeds (`pendingPostUnlockSyncSeq` is the last open
+ * issued before the unlock).
+ */
+let pendingPostUnlockSyncProject = "";
+let pendingPostUnlockSyncSeq = 0;
 let generationPollFailures = 0;
 let aiReviewTurnActive = false;
 let aiReviewLiveLabel = "";
 let activeCommentReviewControl = null;
+/**
+ * A comment batch whose rollback failed keeps this tab write-locked. The lock is recorded so a later reconnect
+ * can settle it with the server once no turn is running. @type {{token: string, project: string, sessionId: string} | null}
+ */
+let heldCommentReviewLock = null;
+let heldCommentReviewLockSettling = false;
+let versionsRequestSeq = 0;
 let activeWorkspaceReviewControl = null;
 let aiReviewBaselineTurn = null;
 let generationPreviousPhase = "";
@@ -881,7 +924,8 @@ createEditorLeaseClient({ project: currentProjectPath, tabId: resilience.editorT
 /** Last disk revision the server confirmed — sent as baseRevision on edits. */
 let lastDiskRevision = "";
 
-async function api(path, opts) {
+/** @param {string} path */
+function buildNativeApiUrl(path) {
   // Every editor call carries its project so concurrent browsers/tabs keep
   // separate live sessions server-side instead of racing one global project.
   let target = nativeApi(path);
@@ -896,9 +940,46 @@ async function api(path, opts) {
   } catch {
     // fall through with the original target
   }
+  return target;
+}
+
+/** Editor writes that must never leave while the connection is down (clean-up writes such as cancel/renew stay open). */
+const CONNECTED_POST_PATHS = new Set([
+  "/api/versions",
+  "/api/versions/restore",
+  "/api/reviews/ai-lock",
+  "/api/reviews/ai-lock/batch",
+  "/api/reviews/ai-lock/batch/apply",
+]);
+
+/** @param {string} path @param {any} opts */
+function apiWriteNeedsConnection(path, opts) {
+  const method = String(opts?.method || "GET").toUpperCase();
+  const route = String(path).split("?")[0];
+  if (method === "PATCH") return route === "/api/reviews";
+  if (method !== "POST" || !CONNECTED_POST_PATHS.has(route)) return false;
+  // Only the AI rollback restore may run while disconnected; a manual restore waits for the connection.
+  return !(route === "/api/versions/restore" && opts?.allowWhileDisconnected === true);
+}
+
+/**
+ * Replies whose revision the caller adopts itself, and only while still current: canvas model loads, and editor
+ * commands (a late read-only command must never move the edit base back). @param {string} path
+ */
+function isCanvasModelLoadPath(path) {
+  return ["/api/open", "/api/model", "/api/versions/restore", "/api/command"].includes(String(path).split("?")[0]);
+}
+
+/** @param {string} path @param {any} [opts] `allowWhileDisconnected` lets a safe rollback restore through */
+async function api(path, opts) {
+  const init = { ...opts };
+  delete init.allowWhileDisconnected;
+  // Checked right before the request leaves, after every await of the caller: a write never outlives the connection.
+  if (apiWriteNeedsConnection(path, opts)) assertConnectedForWrite();
+  const target = buildNativeApiUrl(path);
   const res = await fetch(target, {
     headers: { "Content-Type": "application/json" },
-    ...opts,
+    ...init,
   });
   const ct = res.headers.get("content-type") || "";
   if (ct.includes("application/json")) {
@@ -922,7 +1003,8 @@ async function api(path, opts) {
         // ignore malformed bodies
       }
     }
-    if (typeof data?.revision === "string" && data.revision) {
+    // A canvas model load adopts its revision only while it is the newest load (see beginCanvasModelLoad).
+    if (typeof data?.revision === "string" && data.revision && !isCanvasModelLoadPath(path)) {
       lastDiskRevision = data.revision;
     }
     if (!res.ok) {
@@ -1057,10 +1139,8 @@ async function remorphShapeLive(el, adj) {
     replaceShapeSvg(node, { ...el, adjustments: adj, pathD: data.pathD, pathStroke: data.pathStroke });
     if (Array.isArray(data.handles)) {
       data.handles.forEach((h, i) => {
-        const d = node.querySelector(`[data-handle="adj:${i}"]`);
-        if (!d) return;
-        d.style.left = `${h.x}%`;
-        d.style.top = `${h.y}%`;
+        const d = /** @type {HTMLElement | null} */ (node.querySelector(`[data-handle="adj:${i}"]`));
+        if (d) placeAdjHandle(d, el, h);
       });
     }
   } catch {
@@ -1125,13 +1205,57 @@ function attachHandles(node, el) {
   node.append(rot);
 }
 
+/** Width scale of a shape's adjust handles: a roundRect guide is relative to the short side. @param {any} el */
+function adjHandleScaleX(el) {
+  const [, , w, h] = el?.bounds || [0, 0, 0, 0];
+  return globalThis.adjustHandleScaleX?.(el?.shapeName, w, h) ?? 1;
+}
+
+/** Place a handle diamond at the interpreter's handle point (percent units). @param {HTMLElement} d @param {any} el @param {{x: number, y: number}} h */
+function placeAdjHandle(d, el, h) {
+  d.style.left = `${h.x * adjHandleScaleX(el)}%`;
+  d.style.top = `${h.y}%`;
+}
+
+/** @param {number} n @param {number | undefined} lo @param {number | undefined} hi */
+function clampAdj(n, lo, hi) {
+  let v = n;
+  if (typeof lo === "number") v = Math.max(lo, v);
+  if (typeof hi === "number") v = Math.min(hi, v);
+  return v;
+}
+
+/**
+ * The adjustments and diamond position for a handle dragged to (lx, ly), fractions of the shape box.
+ * A scaled handle (roundRect) inverts the short-side scale and its diamond sits at the clamped corner tangent.
+ * @param {any} drag @param {number} lx @param {number} ly
+ */
+function adjDragTarget(drag, lx, ly) {
+  const h = drag.handle;
+  const next = [...(drag.adjustments || [])];
+  const scaleX = drag.adjScaleX || 1;
+  const pos = { left: lx * 100, top: ly * 100 };
+  if (h.kind === "polar" && h.adjIndexAng != null) {
+    let ang = (Math.atan2(ly - 0.5, lx - 0.5) * 180) / Math.PI;
+    if (ang < 0) ang += 360;
+    next[h.adjIndexAng] = clampAdj(ang * 60000, h.minAng, h.maxAng);
+    return { next, ...pos };
+  }
+  if (h.adjIndexX != null) next[h.adjIndexX] = clampAdj((lx / scaleX) * 100000, h.minX, h.maxX);
+  if (h.adjIndexY != null) next[h.adjIndexY] = clampAdj(ly * 100000, h.minY, h.maxY);
+  if (scaleX !== 1 && h.adjIndexX != null) {
+    pos.left = (next[h.adjIndexX] / 1000) * scaleX;
+    pos.top = h.y;
+  }
+  return { next, ...pos };
+}
+
 function attachAdjHandles(node, el) {
   (el.adjustHandles || []).forEach((h, i) => {
     const d = document.createElement("i");
     d.className = "handle handle-adj";
     d.dataset.handle = `adj:${i}`;
-    d.style.left = `${h.x}%`;
-    d.style.top = `${h.y}%`;
+    placeAdjHandle(d, el, h);
     d.title = t("形状调整点");
     d.addEventListener("pointerdown", (ev) => startDrag(ev, el, `adj:${i}`));
     node.append(d);
@@ -1405,6 +1529,7 @@ function startDrag(ev, el, mode, opts = {}) {
     bounds: [...el.bounds],
     rotation: el.rotation || 0,
     handle: mode.startsWith("adj:") ? (el.adjustHandles || [])[Number(mode.slice(4))] : null,
+    adjScaleX: adjHandleScaleX(el),
     adjustments: el.adjustments ? [...el.adjustments] : [],
     threshold: Number(opts.threshold) || 0,
     moved: false,
@@ -1455,27 +1580,12 @@ function onDrag(ev) {
     const rect = node.getBoundingClientRect();
     const lx = (ev.clientX - rect.left) / Math.max(1, rect.width);
     const ly = (ev.clientY - rect.top) / Math.max(1, rect.height);
-    const next = [...(drag.adjustments || [])];
-    const h = drag.handle;
-    const clamp = (n, lo, hi) => {
-      let v = n;
-      if (typeof lo === "number") v = Math.max(lo, v);
-      if (typeof hi === "number") v = Math.min(hi, v);
-      return v;
-    };
-    if (h.kind === "polar" && h.adjIndexAng != null) {
-      let ang = (Math.atan2(ly - 0.5, lx - 0.5) * 180) / Math.PI;
-      if (ang < 0) ang += 360;
-      next[h.adjIndexAng] = clamp(ang * 60000, h.minAng, h.maxAng);
-    } else {
-      if (h.adjIndexX != null) next[h.adjIndexX] = clamp(lx * 100000, h.minX, h.maxX);
-      if (h.adjIndexY != null) next[h.adjIndexY] = clamp(ly * 100000, h.minY, h.maxY);
-    }
+    const { next, left, top } = adjDragTarget(drag, lx, ly);
     drag.nextAdj = next;
     const diamond = node.querySelector(`[data-handle="${drag.mode}"]`);
     if (diamond) {
-      diamond.style.left = `${lx * 100}%`;
-      diamond.style.top = `${ly * 100}%`;
+      diamond.style.left = `${left}%`;
+      diamond.style.top = `${top}%`;
     }
     const liveEl = model?.elements?.find((e) => e.id === drag.id);
     if (liveEl) remorphShapeLive(liveEl, next);
@@ -3525,6 +3635,47 @@ window.addEventListener("unhandledrejection", (event) => {
   }
 });
 
+/**
+ * Another writer (agent run or another tab) moved the deck: pull the fresh model so this tab shows what its next
+ * command would edit. This is a read, so it only lands while no newer load or write superseded it.
+ */
+async function refreshModelAfterCommandConflict() {
+  try {
+    const openSeq = beginCanvasModelLoad();
+    const fresh = await api("/api/model");
+    if (fresh?.model && admitCanvasReply(fresh, () => isCurrentCanvasModelLoad(openSeq))) {
+      adoptDiskRevision(fresh.revision);
+      model = fresh.model;
+      if (fresh.thumbs) thumbs = fresh.thumbs;
+      render();
+    }
+  } catch {
+    /* refresh is best-effort */
+  }
+}
+
+/** Commands that never write the deck, for a server that predates the `mutated` reply flag. */
+const READ_ONLY_EDITOR_COMMANDS = new Set(["notes", "copySelected", "layoutEnter", "layoutExit", "layoutSelect"]);
+
+/**
+ * Adopt a /api/command reply. A command that committed to disk (the server's `mutated`) is a write and supersedes
+ * every load and earlier write; a read-only command lands only while its load ticket is still the newest.
+ * @param {string} cmd @param {any} data @param {number} readSeq @param {Set<string>} liveSafe
+ * @returns {boolean} whether the canvas took the reply
+ */
+function adoptCommandReply(cmd, data, readSeq, liveSafe) {
+  const isDiskWrite = typeof data?.mutated === "boolean"
+    ? data.mutated
+    : !liveSafe.has(cmd) && !READ_ONLY_EDITOR_COMMANDS.has(cmd);
+  // The server commit clock decides first: a reply from an older disk commit never lands, even a write's.
+  if (!admitCanvasReply(data, () => isDiskWrite || isCurrentCanvasModelLoad(readSeq))) return false;
+  if (isDiskWrite) beginCanvasWrite();
+  adoptDiskRevision(data.revision);
+  model = data.model;
+  if (data.thumbs) thumbs = data.thumbs;
+  return true;
+}
+
 async function runCommand(cmd, payload = {}) {
   if (previewVersion) return;
   const settleBefore = new Set([
@@ -3575,26 +3726,17 @@ async function runCommand(cmd, payload = {}) {
       requestPayload = { bounds: next };
     }
     const undone = cmd === "undo" ? undoneLayoutMark(model) : null;
+    // A read-only command (select, zoom, page rail...) is a read: it holds a load ticket, never a write ticket.
+    const readSeq = beginCanvasModelLoad();
     const data = await api("/api/command", {
       method: "POST",
       body: JSON.stringify({ cmd, baseRevision: lastDiskRevision || undefined, ...requestPayload }),
     }).catch(async (e) => {
-      if (e?.status === 409) {
-        // Another writer (agent run or another tab) moved the deck; pull the
-        // fresh model so this tab shows what its next command would edit.
-        try {
-          const fresh = await api("/api/model");
-          if (fresh?.model) {
-            model = fresh.model;
-            if (fresh.thumbs) thumbs = fresh.thumbs;
-            render();
-          }
-        } catch { /* refresh is best-effort */ }
-      }
+      if (e?.status === 409) await refreshModelAfterCommandConflict();
       throw e;
     });
-    model = data.model;
-    if (data.thumbs) thumbs = data.thumbs;
+    // A late read-only reply never repaints over a restore or a newer load that already reached the canvas.
+    if (!adoptCommandReply(cmd, data, readSeq, liveSafe)) return data;
     if (undone) layoutMode.afterUndo(undone, model);
     const selectedTarget = payload.elementId
       ? [payload.elementId]
@@ -3985,18 +4127,39 @@ function versionUiLabel(version) {
   return /^v[1-9]\d*$/i.test(id) ? id.toUpperCase() : String(version?.label || id || t("版本"));
 }
 
-async function refreshVersions() {
-  const data = await api("/api/versions");
+/** The version menu button: the previewed version, else the current number. @param {number} currentNumber */
+function paintVersionsButton(currentNumber) {
+  const btn = $("btn-versions");
+  if (!btn) return;
+  btn.textContent = previewVersion ? `${versionUiLabel(previewVersion)} ▾` : `V${currentNumber} ▾`;
+}
+
+/**
+ * GET /api/versions under the poll deadline, so a hung read times out instead of freezing the caller.
+ * @param {AbortSignal | undefined} signal
+ */
+async function fetchVersionList(signal) {
+  const res = await resilience.fetchJsonWithTimeout(
+    buildNativeApiUrl("/api/versions"),
+    { signal, headers: { "Content-Type": "application/json" } },
+    { timeoutMs: resilience.GENERATION_POLL_TIMEOUT_MS, readErrorJson: true },
+  );
+  if (!res.ok) throw new Error(editorApiErrorMessage(res.status, res.data, res.statusText));
+  return res.data;
+}
+
+/** @param {{ signal?: AbortSignal }} [options] */
+async function refreshVersions({ signal } = {}) {
+  const seq = ++versionsRequestSeq;
+  const data = await fetchVersionList(signal);
+  // An older reply that lands late must not put an earlier version list back (V2 -> V1).
+  if (seq !== versionsRequestSeq) return;
   versions = data.versions || [];
   const currentVersionId = String(data.currentVersionId || "");
   const latestStored = versions[versions.length - 1];
   const currentIsStored = Boolean(latestStored && latestStored.id === currentVersionId);
   const currentNumber = Math.max(1, versions.length + (currentIsStored ? 0 : 1));
-  const btn = $("btn-versions");
-  if (btn) {
-    const previewLabel = versionUiLabel(previewVersion);
-    btn.textContent = previewVersion ? `${previewLabel} ▾` : `V${currentNumber} ▾`;
-  }
+  paintVersionsButton(currentNumber);
   const list = $("versions-list");
   if (!list) return;
   list.innerHTML = "";
@@ -4021,11 +4184,14 @@ async function refreshVersions() {
     current.className = "version-row is-current";
     current.setAttribute("role", "menuitem");
     current.dataset.control = "chrome.history.versions.open";
+    // A restore in flight owns the preview; leaving it to the current draft waits for the restore to settle.
+    current.disabled = historyRestorePending;
     appendCover(current, thumbs?.[0]);
     const meta = document.createElement("div");
     meta.innerHTML = t(`<strong>V{p0} · 当前稿</strong><br><small>正在编辑</small> <span class="version-tag is-current">最新</span>`, { p0: currentNumber });
     current.append(meta);
     current.addEventListener("click", () => {
+      if (historyRestorePending) return;
       exitHistoryPreview();
       $("version-menu").hidden = true;
     });
@@ -4041,6 +4207,8 @@ async function refreshVersions() {
     row.setAttribute("role", "menuitem");
     row.dataset.versionId = String(v.id || "");
     if (latest) row.classList.add("is-current");
+    // While a restore is in flight no row may open another preview or leave the restoring one.
+    row.disabled = historyRestorePending;
     if (previewVersion?.id === v.id) row.classList.add("is-active");
     const when = v.createdAt ? relTime(v.createdAt) : t("刚刚");
     const note = String(v.note || "");
@@ -4064,6 +4232,7 @@ async function refreshVersions() {
       ? "chrome.history.versions.open"
       : "chrome.history.versions.preview";
     row.addEventListener("click", async () => {
+      if (historyRestorePending) return;
       if (latest) {
         exitHistoryPreview();
         $("version-menu").hidden = true;
@@ -4077,11 +4246,25 @@ async function refreshVersions() {
     });
     list.append(row);
   }
+  syncVersionMenuRestoreLock();
+}
+
+/** Disable every version menu entry and the snapshot button while a restore is in flight; re-enable them after. */
+function syncVersionMenuRestoreLock() {
+  const rows = /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll("#versions-list .version-row"));
+  for (const row of rows) row.disabled = historyRestorePending;
+  const save = /** @type {HTMLButtonElement | null} */ ($("version-save"));
+  if (save) save.disabled = historyRestorePending;
 }
 
 async function enterHistoryPreview(v) {
+  // Single flight: a restore in flight owns the preview, so no other version may replace it.
+  if (historyRestorePending) return;
+  const restoreGeneration = historyRestoreGeneration;
   await settlePendingEdits();
   const data = await api(`/api/versions/${encodeURIComponent(v.id)}`);
+  // A preview requested before a restore started must not land on top of it or re-enable its restore button.
+  if (historyRestorePending || restoreGeneration !== historyRestoreGeneration) return;
   if (!previewVersion) {
     historyReturnToChat = !$("work-chat")?.hidden;
     historyReturnFocus = document.activeElement;
@@ -4097,7 +4280,7 @@ async function enterHistoryPreview(v) {
   const label = versionUiLabel(previewVersion);
   $("history-readonly").textContent = t(`只读 · {p0}{p1}`, { p0: label, p1: original ? " 原始版本" : "" });
   $("history-restore").textContent = t(`↺ 恢复 {p0}`, { p0: label });
-  $("history-restore").disabled = false;
+  $("history-restore").disabled = historyRestorePending;
   await refreshVersions();
   render();
   // Expose the history bar only after the canvas and chrome have switched to
@@ -4107,16 +4290,19 @@ async function enterHistoryPreview(v) {
 }
 
 function exitHistoryPreview() {
+  // A restore in flight owns the preview until it settles (its own completion leaves the preview).
+  if (historyRestorePending) return;
   previewVersion = null;
   previewModel = null;
   previewThumbs = null;
   $("history-bar").hidden = true;
+  $("history-back").disabled = false;
   $("notes-text").value = model?.notes || "";
   render();
   if (historyReturnToChat) showWorkChat({ focusComposer: false });
   if (historyReturnFocus?.isConnected) historyReturnFocus.focus({ preventScroll: true });
   historyReturnToChat = false; historyReturnFocus = null;
-  refreshVersions();
+  void refreshVersions().catch(logVersionRefreshFailure);
 }
 
 $("btn-versions").addEventListener("click", async (ev) => {
@@ -4133,6 +4319,10 @@ $("btn-versions").addEventListener("click", async (ev) => {
 });
 $("version-save").addEventListener("click", async (ev) => {
   ev.stopPropagation();
+  // A restore in flight owns the version history; a snapshot waits until it settles.
+  if (historyRestorePending) return;
+  // A snapshot is a write: while the local service is unreachable nothing is posted.
+  if (guardDisconnectedOrOfflineWrite()) return;
   try {
     await settlePendingEdits();
     await api("/api/versions", { method: "POST", body: JSON.stringify({}) });
@@ -4143,23 +4333,41 @@ $("version-save").addEventListener("click", async (ev) => {
 });
 $("history-restore").addEventListener("click", async () => {
   const restore = $("history-restore");
-  if (!previewVersion || restore.disabled) return;
+  if (!previewVersion || restore.disabled || historyRestorePending) return;
+  // Keep the preview and its restore target while the local service is unreachable.
+  if (guardDisconnectedOrOfflineWrite()) return;
   const versionId = previewVersion.id;
   restore.disabled = true;
+  // Leaving the preview mid-restore would let an edit race the restore; exitHistoryPreview re-enables it.
+  $("history-back").disabled = true;
+  historyRestorePending = true;
+  historyRestoreGeneration += 1;
+  // Single flight: close the version menu and lock its entries so no other preview, restore or snapshot starts.
+  $("version-menu").hidden = true;
+  $("btn-versions")?.setAttribute("aria-expanded", "false");
+  syncVersionMenuRestoreLock();
   try {
+    const writeSeq = beginCanvasWrite();
     const data = await api("/api/versions/restore", {
       method: "POST",
       body: JSON.stringify({ id: versionId }),
     });
-    model = data.model;
-    if (data.thumbs) thumbs = data.thumbs;
-    versions = data.versions || versions;
+    // The restore is on disk: the server commit clock orders it against every other write and read.
+    if (admitCanvasReply(data, () => isCurrentCanvasWrite(writeSeq))) {
+      adoptRestoredVersion(data);
+      if (data.thumbs) thumbs = data.thumbs;
+    }
+    historyRestorePending = false;
     exitHistoryPreview();
   } catch (error) {
     // Keep the immutable preview and its restore target in place so a
     // transient persistence error can be retried without losing context.
     restore.disabled = false;
+    $("history-back").disabled = false;
     showToast(t(`恢复版本失败：{p0}`, { p0: error instanceof Error ? error.message : String(error) }), 6000);
+  } finally {
+    historyRestorePending = false;
+    syncVersionMenuRestoreLock();
   }
 });
 $("history-back").addEventListener("click", () => exitHistoryPreview());
@@ -5267,6 +5475,9 @@ function outgoingCommentPayload(comment, rebindScope) {
  * @param {{ pagePath: string, rebindScope: ReviewCommentRecord | null }} options
  */
 async function patchReviewComment(outgoing, comment, { pagePath, rebindScope }) {
+  // Defense in depth: no review write leaves while the local service is unreachable.
+  const blocked = connectionWriteBlock();
+  if (blocked) throw new Error(blocked);
   /** @param {ReviewCommentRecord} payload */
   const sendPatch = (payload) =>
     fetch(nativeApi("/api/reviews"), {
@@ -5645,6 +5856,8 @@ function makeCommentCard(c) {
   const message = missing ? t("原对象已变化，请在画布上重新标记。") : c.aiStatus === 'running' ? t("AI 正在修改…") : c.aiStatus === 'failed' ? t("修改未完成，可以在对话中重新发送。") : '';
   status.hidden = !message; status.textContent = message;
   card.querySelector('[data-act=save]').addEventListener('click', async event => {
+    // Offline or reconnecting: keep the card open and its draft; nothing is patched.
+    if (guardDisconnectedOrOfflineWrite()) return;
     const button = event.currentTarget; button.disabled = true;
     try {
       await saveCommentTextDraft(entry);
@@ -5745,11 +5958,14 @@ function applyCommentUpdate(entry, updated) {
 async function removeCommentAttachment(entry) {
   const c = entry.comment;
   if (c._resolvePending || c.aiStatus === 'running' || aiReviewTurnActive) return;
+  if (guardDisconnectedOrOfflineWrite()) return;
   const key = commentSelectionKey(entry.pagePath, c.id);
   c._resolvePending = true;
   renderCommentBatchChip();
   try {
     await commentSaveTail;
+    // The connection may have dropped while an earlier save was in flight: the comment stays unresolved.
+    if (guardDisconnectedOrOfflineWrite()) return;
     const result = await api('/api/reviews', { method: 'PATCH', body: JSON.stringify({project: currentProjectPath(), pagePath: entry.pagePath, comment: commentPatch(c, {resolved: true})}) });
     applyCommentUpdate(entry, result.comment);
     commentTextDrafts.delete(key);
@@ -5760,6 +5976,7 @@ async function removeCommentAttachment(entry) {
     undo.type = 'button'; undo.className = 'comment-undo'; undo.textContent = t("撤销");
     undo.dataset.control = 'chrome.comments.select';
     undo.addEventListener('click', async () => {
+      if (guardDisconnectedOrOfflineWrite()) return;
       undo.disabled = true;
       try {
         const restored = await api('/api/reviews', { method: 'PATCH', body: JSON.stringify({project: currentProjectPath(), pagePath: entry.pagePath, comment: commentPatch(c, {resolved: false})}) });
@@ -5810,6 +6027,9 @@ function saveCommentTextDraft(entry) {
     if (!commentTextDrafts.has(key)) return;
     const text = commentTextDrafts.get(key).trim();
     if (!text) throw new Error(t("批注内容不能为空，请补全后再发送。"));
+    // The draft stays in commentTextDrafts: an offline or reconnecting editor never patches it.
+    const blocked = connectionWriteBlock();
+    if (blocked) throw new Error(blocked);
     const result = await api("/api/reviews", {
       method: "PATCH",
       body: JSON.stringify({ project: currentProjectPath(), pagePath: entry.pagePath,
@@ -5860,6 +6080,7 @@ function acknowledgeCommentTurn(message, submission, entries, draftToClear) {
 }
 
 async function retryCommentSubmission(submission) {
+  if (guardDisconnectedOrOfflineWrite()) return;
   if (commentSubmitPending || generationInteractionLocked() || aiReviewTurnActive) return;
   try {
     const data = await api("/api/reviews?all=1&project=" + encodeURIComponent(currentProjectPath()));
@@ -6611,6 +6832,9 @@ function buildCommentDraftRecord(text, ids) {
 
 $("comment-add")?.addEventListener("click", async () => {
   const addButton = $("comment-add");
+  if (addButton?.dataset.busy === "1" || aiReviewTurnActive || generationInteractionLocked() || previewVersion) return;
+  // Refused before the record is queued, so the draft and its targets stay exactly as typed.
+  if (guardDisconnectedOrOfflineWrite()) return;
   const draft = $("comment-draft");
   const text = draft?.value.trim() || "";
   if (!text) {
@@ -6812,9 +7036,9 @@ async function runGenerateFlow(brief, design, category, opts = {}) {
     }
     document.querySelector(".stage-wrap")?.classList.remove("is-generating");
     localStorage.removeItem("oss.generate.resume");
+    const openSeq = beginCanvasModelLoad();
     const data = await api("/api/model");
-    model = data.model;
-    thumbs = data.thumbs || thumbs;
+    adoptCanvasModelLoad(openSeq, data);
     render();
     await refreshVersions();
     const sayEl = document.createElement("p");
@@ -7750,10 +7974,15 @@ function createGenerationStatusNode() {
   stopBtn.dataset.statusStop = "";
   stopBtn.textContent = t("停止等待");
   stopBtn.hidden = true;
-  stopBtn.addEventListener("click", () => { void stopLiveGeneration(); });
+  stopBtn.addEventListener("click", () => {
+    // Nothing to stop without a connection: the wait card must never post /stop while reconnecting or offline.
+    if (guardDisconnectedOrOfflineWrite()) return;
+    void stopLiveGeneration();
+  });
   const reconnectBtn = document.createElement("button");
   reconnectBtn.type = "button";
   reconnectBtn.className = "generation-status-secondary";
+  reconnectBtn.dataset.control = "chrome.generation.reconnect";
   reconnectBtn.dataset.statusReconnect = "";
   reconnectBtn.textContent = t("重新连接");
   reconnectBtn.hidden = true;
@@ -7813,7 +8042,7 @@ function updateGenerationStatusActions(card, row) {
   switchBtn.disabled = false;
 
   stopBtn.hidden = !isWait;
-  stopBtn.disabled = Boolean(row.stopPending);
+  stopBtn.disabled = Boolean(row.stopPending || row.disconnectedOrOffline);
   stopBtn.textContent = row.stopPending ? t("正在停止…") : t("停止等待");
 
   reconnectBtn.hidden = !isReconnect;
@@ -7823,7 +8052,7 @@ function updateGenerationStatusActions(card, row) {
   resumeBtn.hidden = !showResume;
   if (showResume) {
     const waitForSwitch = isResolve && !row.hasModelSwitch;
-    resumeBtn.disabled = Boolean(row.resumePending || row.resumeUncertain || waitForSwitch);
+    resumeBtn.disabled = Boolean(row.resumePending || row.resumeUncertain || waitForSwitch || row.disconnectedOrOffline);
     resumeBtn.textContent = generationResumeButtonLabel(row, isResolve);
   }
   footer.hidden = !showSwitch && !isWait && !isReconnect && !showResume;
@@ -7886,6 +8115,8 @@ function createGenerationProcessNode(row) {
     item.append(button);
   } else if (row.kind === "question") {
     item.__question = mountAssistantQuestion(item, row.question, async (action, answer) => {
+      // A refusal keeps the card pending with its drafted answer.
+      assertConnectedForWrite();
       const response = await fetch(`/slides/sessions/${encodeURIComponent(liveGenerationSessionId())}/questions/${encodeURIComponent(row.question.id)}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, answer }),
       });
@@ -8205,7 +8436,9 @@ function paintWorkspaceEditReceipts(rows) {
         const retry = document.createElement("button");
         retry.type = "button"; retry.textContent = t("重试");
         retry.dataset.control = "chrome.workspace.assistant.send";
-        retry.addEventListener("click", () => void dispatchAssistantRequest(receipt.requestText, receipt));
+        retry.addEventListener("click", () => {
+          if (!guardDisconnectedOrOfflineWrite()) void dispatchAssistantRequest(receipt.requestText, receipt);
+        });
         if (!receipt.uncertain) footer.append(retry);
       } else {
         const before = document.createElement("button");
@@ -8332,6 +8565,7 @@ function generationDurationLabel(rows) {
  * }} opts
  */
 function resolveGenerationStatusText({ aiReviewTurnActive: reviewActive, phase, discussion, editing, disconnected, active, activeStageLabel, cardModel }) {
+  if (cardModel?.recoveryKind === "reconnect") return cardModel.statusText || t("连接已断开");
   if (reviewActive) return t("正在修改并校验");
   if (cardModel?.statusText) return cardModel.statusText;
   if (phase === "edited") return t("已修改");
@@ -8342,6 +8576,102 @@ function resolveGenerationStatusText({ aiReviewTurnActive: reviewActive, phase, 
   if (phase === "failed") return discussion ? t("回复未完成") : editing ? t("修改未完成") : t("生成失败");
   if (disconnected) return t("连接中断，正在重连");
   return active ? activeStageLabel || t("生成中") : t("正在连接");
+}
+
+/** @param {any} activity */
+function isGenerationOffline(activity = generationActivity) {
+  return activity?.connectionState === "offline";
+}
+
+/** @param {any} activity */
+function isGenerationDisconnected(activity = generationActivity) {
+  return activity?.connectionState === "disconnected";
+}
+
+/** @param {any} activity */
+function isGenerationDisconnectedOrOffline(activity = generationActivity) {
+  return isGenerationOffline(activity) || isGenerationDisconnected(activity);
+}
+
+/**
+ * Why a write cannot leave now, or "" when it can. Offline needs a manual Reconnect; while disconnected the
+ * editor is still reconnecting on its own. Either way nothing is posted and the draft is kept.
+ * @param {any} activity
+ */
+function connectionWriteBlock(activity = generationActivity) {
+  if (isGenerationOffline(activity)) return t("本地服务已断开，草稿与批注选择已保留；请点击「重新连接」后再发送。");
+  if (isGenerationDisconnected(activity)) return t("正在重新连接本地服务，草稿与批注选择已保留；连接恢复后再发送。");
+  return "";
+}
+
+/**
+ * Adopt a bare /api/generation-activity read. A 200 from it never proves the connection is back: while the
+ * authoritative poll (pollGenerationActivity) holds "disconnected" or "offline", that state and its error are kept,
+ * so a write checked right after this read is still refused. @param {any} activity @returns {any} the adopted activity
+ */
+function adoptActivityPreservingConnection(activity) {
+  const current = generationActivity;
+  generationActivity = activity && isGenerationDisconnectedOrOffline(current)
+    ? { ...activity, connectionState: current.connectionState, error: current.error }
+    : activity;
+  return generationActivity;
+}
+
+/** Refuse a write that is about to leave while the connection is down: throws the refusal, so no request is sent. */
+function assertConnectedForWrite() {
+  const blocked = connectionWriteBlock();
+  if (!blocked) return;
+  const error = /** @type {Error & { code?: string }} */ (new Error(blocked));
+  error.code = "CONNECTION_WRITE_BLOCKED";
+  throw error;
+}
+
+/** Toast and refuse a write while the connection is down. @returns {string} the refusal, "" when the write may go */
+function guardDisconnectedOrOfflineWrite() {
+  const blocked = connectionWriteBlock();
+  if (blocked) showToast(blocked, 6000);
+  return blocked;
+}
+
+/** @param {any} activity */
+function isComposerStopLocked(activity = generationActivity) {
+  // Without a connection there is nothing to stop: an empty composer must never post /stop.
+  if (isGenerationOffline(activity) || isGenerationDisconnected(activity)) return false;
+  return Boolean(
+    workAgentSubmitPending ||
+      assistantTurnPending ||
+      activity?.phase === "discussing" ||
+      aiReviewTurnActive ||
+      generationInteractionLocked(activity),
+  );
+}
+
+/** @param {any} sendButton @param {any} activity @param {boolean} pendingQuestion */
+function syncComposerSendButton(sendButton, activity = generationActivity, pendingQuestion = false) {
+  if (!sendButton) return;
+  const offline = isGenerationOffline(activity);
+  const locked = isComposerStopLocked(activity);
+  const composerBrief = $("work-brief")?.value.trim() || "";
+  const stopping = !offline && locked && !composerBrief && !generationStopPending;
+  sendButton.disabled = Boolean(generationStopPending || workAgentSubmitPending);
+  sendButton.classList.toggle("is-stopping", stopping);
+  sendButton.title = offline
+    ? t("本地服务已断开，请先重新连接")
+    : isGenerationDisconnected(activity)
+      ? t("正在重新连接本地服务…")
+      : pendingQuestion && composerBrief
+      ? t("回答问题")
+      : locked
+        ? composerBrief
+          ? t("发送补充")
+          : t("停止生成")
+        : selectedCommentEntries().length
+          ? t(`发送 {p0} 条批注`, { p0: selectedCommentEntries().length })
+          : t("发送消息");
+  sendButton.setAttribute("aria-label", sendButton.title);
+  // The composer square is the ONE stop entry (generation and review turns
+  // alike), so it carries the existing stop control id while it stops.
+  sendButton.dataset.control = stopping ? "chrome.workspace.stop" : "chrome.workspace.assistant.send";
 }
 
 /**
@@ -8414,7 +8744,7 @@ function paintEditorGeneration(activity) {
   }
   const phase = current.phase || (liveMode ? "awaiting-project" : "idle");
   const active = !offline && generationIsActive(current);
-  const locked = !offline && (workAgentSubmitPending || assistantTurnPending || current.phase === "discussing" || aiReviewTurnActive || generationInteractionLocked(current));
+  const locked = isComposerStopLocked(current) || aiReviewTurnActive;
   const discussion = current.conversation?.mode === "discuss";
   const editing = current.conversation?.mode === "edit";
   if (!aiReviewTurnActive && !discussion && !editing && phase === "paused" && generationPreviousPhase && generationPreviousPhase !== "paused") {
@@ -8481,7 +8811,7 @@ function paintEditorGeneration(activity) {
   }
   processRows = compact;
   const duration = generationDurationLabel(processRows);
-  const cardModel = aiReviewTurnActive
+  const cardModel = aiReviewTurnActive && !offline
     ? null
     : generationTerminalCardModel(current, { now: Date.now(), pageCount, duration, phase });
   const isWaitCard = cardModel?.tone === "wait";
@@ -8550,6 +8880,7 @@ function paintEditorGeneration(activity) {
       resumePending: samePending,
       resumeUncertain: sameUncertain,
       stopPending: generationStopPending,
+      disconnectedOrOffline: isGenerationDisconnectedOrOffline(current),
       hasModelSwitch: Boolean(assistantModelSelection()),
       canResolveIdle,
       isCancelled: phase === "cancelled" || phase === "canceled",
@@ -8568,7 +8899,7 @@ function paintEditorGeneration(activity) {
   const currentAction = lastReadable && (lastReadable.kind === "thought" || lastReadable.kind === "reasoning") && lastReadable.status === "running"
     ? t("模型正在思考")
     : lastReadable?.displayTitle || lastReadable?.title || "";
-  const showThinkStatus = (locked || disconnected) && !isWaitCard;
+  const showThinkStatus = !offline && (locked || disconnected) && !isWaitCard;
   paintThinkStatus(
     resolveThinkStatusLabel({
       showThinkStatus,
@@ -8584,27 +8915,15 @@ function paintEditorGeneration(activity) {
   // expanded and following; it collapses when a newer one arrives or the
   // session settles. Open state is therefore computed per paint, above the
   // per-row updates, so the latest card is open when its first real prefix arrives.
-  const liveNow = locked || active;
+  const liveNow = !offline && (locked || active);
   generationLiveThoughtKey = liveNow
     ? [...processRows].reverse().find((row) => row.kind === "thought" || row.kind === "reasoning")?.key ?? null
     : null;
-  reconcileGenerationProcess(processRows, locked || active);
+  reconcileGenerationProcess(processRows, liveNow);
   empty?.toggleAttribute("hidden", locked || disconnected || processRows.length > 0 || !emptyIsOnlyThreadContent);
   const form = $("work-form");
   if (form) form.hidden = false;
-  const sendButton = document.querySelector("#work-form .composer-send");
-  const composerBrief = $("work-brief")?.value.trim() || "";
-  if (sendButton) {
-    const stopping = locked && !composerBrief && !generationStopPending;
-    sendButton.disabled = Boolean(generationStopPending || workAgentSubmitPending);
-    sendButton.classList.toggle("is-stopping", stopping);
-    sendButton.title = pendingQuestion && composerBrief ? t("回答问题") : locked ? (composerBrief ? t("发送补充") : t("停止生成")) : selectedCommentEntries().length ? t(`发送 {p0} 条批注`, { p0: selectedCommentEntries().length }) : t("发送消息");
-    sendButton.setAttribute("aria-label", sendButton.title);
-    // The composer square is the ONE stop entry (generation and review turns
-    // alike), so it carries the existing stop control id while it stops.
-    if (stopping) sendButton.dataset.control = "chrome.workspace.stop";
-    else sendButton.dataset.control = "chrome.workspace.assistant.send";
-  }
+  syncComposerSendButton(document.querySelector("#work-form .composer-send"), current, pendingQuestion);
   const briefInput = $("work-brief");
   if (briefInput) {
     briefInput.disabled = false;
@@ -8621,27 +8940,184 @@ function paintEditorGeneration(activity) {
   void paintAssistantModel(current);
 }
 
-async function refreshLiveGeneratedProject(activity, force = false) {
-  if (aiReviewTurnActive || !activity?.sessionId || (!force && !liveGenerationRoute() && activity.conversation?.mode !== "generate")) return;
+/** The inspection signature a live refresh compares with the canvas. @param {any} activity */
+function liveProjectRevision(activity) {
   const pages = Array.isArray(activity.inspection?.pages) ? activity.inspection.pages : [];
-  const revision = JSON.stringify({
+  return JSON.stringify({
     title: activity.project?.title || "",
     path: activity.project?.path || "",
     pageCount: Number(activity.project?.pageCount) || pages.length,
     pagePaths: Array.isArray(activity.project?.pagePaths) ? activity.project.pagePaths : [],
     pages: pages.map((page) => [page.pageId, page.revision, page.pageSha256]),
   });
-  if (!revision || revision === generationRenderedRevision) return;
+}
+
+/**
+ * Start one read-only canvas model load. Every read (open, model read) takes a ticket before its request leaves; only
+ * the newest ticket may adopt its reply, so an older reply can never overwrite a newer model. A write that commits
+ * to disk (restore, command) also supersedes every read, see beginCanvasWrite. @returns {number}
+ */
+function beginCanvasModelLoad() {
+  liveProjectOpenSeq += 1;
+  return liveProjectOpenSeq;
+}
+
+/** Whether no newer load started since this ticket was taken. @param {number} openSeq */
+function isCurrentCanvasModelLoad(openSeq) {
+  return openSeq === liveProjectOpenSeq;
+}
+
+/**
+ * Adopt a load's reply (revision, model, thumbnails) only while it is the newest load.
+ * @param {number} openSeq @param {any} data @returns {boolean} whether the canvas took the reply
+ */
+function adoptCanvasModelLoad(openSeq, data) {
+  if (!admitCanvasReply(data, () => isCurrentCanvasModelLoad(openSeq))) return false;
+  adoptDiskRevision(data?.revision);
+  model = data.model;
+  thumbs = data.thumbs || thumbs;
+  return true;
+}
+
+/** A model adopted now (a local command, a restore) supersedes every load still in flight. */
+function supersedeLiveProjectOpens() {
+  beginCanvasModelLoad();
+}
+
+/** The project the commit clock is scoped to: the editor's project for this page's lifetime. */
+function commitClockProject() {
+  return new URLSearchParams(location.search).get("project") || "";
+}
+
+/**
+ * Order a reply by the server commit clock against the model on the canvas. A new server epoch (a restarted
+ * service) or another project starts over. @param {any} data
+ * @returns {"newer" | "older" | "same" | null} null when the reply carries no clock (an older server or a stub)
+ */
+function commitClockOrder(data) {
+  if (typeof data?.serverEpoch !== "string" || !data.serverEpoch || typeof data.commitSeq !== "number") return null;
+  if (commitClockProject() !== adoptedCommitProject) return "newer";
+  // A late reply from a process that a restarted service already replaced never overwrites its successor's canvas.
+  if (retiredServerEpochs.has(data.serverEpoch)) return "older";
+  if (data.serverEpoch !== adoptedServerEpoch) return "newer";
+  if (data.commitSeq > adoptedCommitSeq) return "newer";
+  return data.commitSeq < adoptedCommitSeq ? "older" : "same";
+}
+
+/**
+ * Whether a reply may own the canvas. A reply from an older disk commit never lands, whatever its local ticket; a
+ * reply from a newer commit always does and supersedes every load still in flight. A reply at the commit already
+ * on the canvas (or without a clock) keeps the caller's local load/write ordering.
+ * @param {any} data @param {() => boolean} isCurrent the caller's local ticket check @returns {boolean}
+ */
+function admitCanvasReply(data, isCurrent) {
+  const order = commitClockOrder(data);
+  if (order === "older") return false;
+  if (order !== "newer") return isCurrent();
+  const project = commitClockProject();
+  if (project !== adoptedCommitProject) retiredServerEpochs.clear();
+  else if (adoptedServerEpoch && adoptedServerEpoch !== data.serverEpoch) retiredServerEpochs.add(adoptedServerEpoch);
+  adoptedServerEpoch = data.serverEpoch;
+  adoptedCommitSeq = data.commitSeq;
+  adoptedCommitProject = project;
+  supersedeLiveProjectOpens();
+  return true;
+}
+
+/**
+ * Start (or adopt) a write that replaces the canvas with what it committed to disk: it supersedes every load and
+ * every earlier write still in flight. Reads keep their own tickets (beginCanvasModelLoad). @returns {number}
+ */
+function beginCanvasWrite() {
+  canvasWriteSeq += 1;
+  supersedeLiveProjectOpens();
+  return canvasWriteSeq;
+}
+
+/** Whether no newer canvas write started since this ticket was taken. @param {number} writeSeq */
+function isCurrentCanvasWrite(writeSeq) {
+  return writeSeq === canvasWriteSeq;
+}
+
+/**
+ * Adopt a restored version as the canvas: no older live open or owed post-unlock sync may repaint over it.
+ * @param {any} data the /api/versions/restore reply
+ */
+function adoptRestoredVersion(data) {
+  supersedeLiveProjectOpens();
+  pendingPostUnlockSyncProject = "";
+  adoptDiskRevision(data.revision);
+  generationRenderedRevision = "";
+  model = data.model;
+  versions = data.versions || versions;
+}
+
+/** True while the current project still owes the canvas its post-unlock disk sync; a switched project drops it. */
+function postUnlockSyncPending() {
+  if (pendingPostUnlockSyncProject && pendingPostUnlockSyncProject !== currentProjectPath()) {
+    pendingPostUnlockSyncProject = "";
+  }
+  return Boolean(pendingPostUnlockSyncProject);
+}
+
+/** An open issued after the unlock that reached the canvas settles the post-unlock sync. @param {number} openSeq */
+function settlePostUnlockSync(openSeq) {
+  if (pendingPostUnlockSyncProject && openSeq > pendingPostUnlockSyncSeq) pendingPostUnlockSyncProject = "";
+}
+
+/**
+ * Reopen the project when its inspection moved. Resolves true when the canvas shows the activity's revision, false
+ * when the refresh was skipped or a newer open or poll superseded this reply (it never repaints then).
+ * @param {any} activity @param {boolean} [force] @param {number | null} [pollSeq]
+ * @returns {Promise<boolean>}
+ */
+async function refreshLiveGeneratedProject(activity, force = false, pollSeq = null) {
+  if (aiReviewTurnActive || !activity?.sessionId || (!force && !liveGenerationRoute() && activity.conversation?.mode !== "generate")) return false;
+  const revision = liveProjectRevision(activity);
+  if (revision === generationRenderedRevision) return true;
   const project = new URLSearchParams(location.search).get("project") || activity.project?.path;
-  const data = await api("/api/open", {
-    method: "POST",
-    body: JSON.stringify({ path: project, page: model?.pageIndex ?? 0 }),
-  });
+  const openSeq = beginCanvasModelLoad();
+  const data = await openLiveProject(project, pollSeq);
+  // A newer open or poll owns the canvas: a late reply must not move the revision, model or thumbnails back.
+  if (pollSeq !== null && pollSeq !== generationPollSeq) return false;
+  if (!admitCanvasReply(data, () => isCurrentCanvasModelLoad(openSeq))) return false;
+  adoptDiskRevision(data.revision);
+  noteProjectViewed(project);
   model = data.model;
   thumbs = data.thumbs || thumbs;
   generationRenderedRevision = revision;
+  settlePostUnlockSync(openSeq);
   render();
-  await refreshVersions();
+  // The canvas already shows the new revision; a slow or failed version list must not stall the poll chain.
+  await refreshVersions({ signal: pollSeq === null ? undefined : generationPollController?.signal }).catch(
+    logVersionRefreshFailure,
+  );
+  return true;
+}
+
+/** @param {unknown} error */
+function logVersionRefreshFailure(error) {
+  console.warn("Version list refresh failed:", error instanceof Error ? error.message : String(error));
+}
+
+/**
+ * POST /api/open for a live refresh under the poll's deadline, so a hung open times out into the poll's
+ * failure path instead of freezing the polling chain. It shares the poll's abort signal.
+ * @param {string} project @param {number | null} pollSeq
+ */
+async function openLiveProject(project, pollSeq) {
+  const res = await resilience.fetchJsonWithTimeout(
+    buildNativeApiUrl("/api/open"),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: project, page: model?.pageIndex ?? 0 }),
+      signal: pollSeq === null ? undefined : generationPollController?.signal,
+    },
+    { timeoutMs: resilience.GENERATION_POLL_TIMEOUT_MS, readErrorJson: true },
+  );
+  if (!res.ok) throw new Error(editorApiErrorMessage(res.status, res.data, res.statusText));
+  return res.data;
 }
 
 function mergeGenerationLiveState(activity, state) {
@@ -8706,6 +9182,35 @@ function hasActiveRateLimitWait(activity) {
   );
 }
 
+/** @param {any} activity */
+function generationHostBusy(activity = generationActivity) {
+  const status = activity?.agentStatus || lastGenerationState?.agentStatus || "";
+  return Boolean(status && status !== "idle");
+}
+
+/** @param {any} activity */
+function shouldObserveGenerationSlowPoll(activity = generationActivity) {
+  if (!activity?.sessionId) return false;
+  // A batch lock left held by a failed rollback keeps polling until a reconnect settles it.
+  if (heldCommentReviewLock) return true;
+  // A settled lock whose disk edits have not reached the canvas keeps polling until a reopen succeeds.
+  if (postUnlockSyncPending()) return true;
+  if (generationResumeUncertainSessionId && generationResumeUncertainSessionId === activity.sessionId) return true;
+  if (generationHostBusy(activity)) return true;
+  return Boolean(generationResumeCandidate(activity) && lastGenerationState?.agentStatus !== "idle");
+}
+
+/** @param {any} activity */
+function shouldObserveGenerationActivity(activity = generationActivity) {
+  return Boolean(
+    generationIsActive(activity) ||
+      assistantTurnPending ||
+      readPendingWorkspaceEdit() ||
+      hasActiveRateLimitWait(activity) ||
+      shouldObserveGenerationSlowPoll(activity),
+  );
+}
+
 function scheduleNextGenerationPoll(activity) {
   if (generationResumePending) return;
   if (generationResumeUncertainSessionId && generationResumeUncertainSessionId === activity?.sessionId) {
@@ -8714,9 +9219,10 @@ function scheduleNextGenerationPoll(activity) {
   }
   if (generationIsActive(activity) || assistantTurnPending || readPendingWorkspaceEdit() || hasActiveRateLimitWait(activity)) {
     generationPollTimer = window.setTimeout(pollGenerationActivity, generationLiveOpen() ? 4000 : 260);
-  } else if (generationResumeCandidate(activity) && lastGenerationState?.agentStatus !== "idle") {
-    // A paused or failed partial run may become resumable after its current
-    // Host turn settles; keep watching without holding the editor lock.
+  } else if (shouldObserveGenerationSlowPoll(activity)) {
+    // A busy external turn (including paused + wait-or-stop) or unsettled
+    // resumable run may become resumable once Host reaches idle; keep observing
+    // without holding the editor lock.
     generationPollTimer = window.setTimeout(pollGenerationActivity, 4000);
   }
 }
@@ -8815,15 +9321,19 @@ function generationResumeTickTerminal(state, activity, sessionId) {
   return stateTerminal && activityTerminal;
 }
 
-/** @param {any} activity @param {boolean} [force] */
-async function safeRefreshLiveGeneratedProject(activity, force = false) {
+/**
+ * @param {any} activity @param {boolean} [force] @param {number | null} [pollSeq]
+ * @returns {Promise<boolean>} true when the canvas shows the activity's revision
+ */
+async function safeRefreshLiveGeneratedProject(activity, force = false, pollSeq = null) {
   try {
-    await refreshLiveGeneratedProject(activity, force);
+    return await refreshLiveGeneratedProject(activity, force, pollSeq);
   } catch (refreshError) {
     console.warn(
       "Live project refresh failed:",
       refreshError instanceof Error ? refreshError.message : String(refreshError),
     );
+    return false;
   }
 }
 
@@ -8930,6 +9440,8 @@ async function dispatchResumeTurn(sessionId, turnBody) {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), 30_000);
   try {
+    // Refused before it leaves: a known non-dispatch, never an uncertain resume.
+    assertConnectedForWrite();
     const response = await fetch(`/slides/sessions/${encodeURIComponent(sessionId)}/turn`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -8986,6 +9498,8 @@ async function handleResumeError(sessionId, baselineSignature, error, requestOut
 }
 
 async function resumeGeneration() {
+  // Continue posts /turn: never while reconnecting or offline; the steer draft stays in the composer.
+  if (guardDisconnectedOrOfflineWrite()) return;
   const activity = generationActivity;
   const routeSessionId = liveGenerationSessionId();
   const sessionId = String(activity?.sessionId || lastGenerationState?.binding?.dshSessionId || routeSessionId || "");
@@ -9045,7 +9559,13 @@ function closeGenerationLive() {
   cancelAnimationFrame(generationLivePaint);
   generationLivePaint = 0;
 }
+function abortActiveGenerationPoll() {
+  if (!generationPollController) return;
+  generationPollController.abort();
+  generationPollController = null;
+}
 window.addEventListener("pagehide", () => {
+  abortActiveGenerationPoll();
   closeGenerationLive();
   clearGenerationWaitTimer();
 });
@@ -9055,11 +9575,8 @@ resilience.bindVisibilityRecovery({
   shouldResume: () =>
     Boolean(
       liveGenerationSessionId() &&
-        generationActivity?.connectionState !== "offline" &&
-        (generationIsActive() ||
-          assistantTurnPending ||
-          (generationResumeCandidate(generationActivity) && lastGenerationState?.agentStatus !== "idle") ||
-          readPendingWorkspaceEdit()),
+        !isGenerationOffline(generationActivity) &&
+        shouldObserveGenerationActivity(generationActivity),
     ),
   reconnect: () => {
     closeGenerationLive();
@@ -9125,12 +9642,69 @@ function connectGenerationLive() {
   });
 }
 
+function handoffFocusAfterReconnect() {
+  const brief = $("work-brief");
+  if (brief && !brief.hidden && !brief.disabled) {
+    brief.focus({ preventScroll: true });
+    return;
+  }
+  const status = $("editor-generation-status");
+  if (status) {
+    status.tabIndex = -1;
+    status.focus({ preventScroll: true });
+  }
+}
+
 function reconnectGenerationSession() {
+  const fromReconnectButton = Boolean(document.activeElement?.matches?.("[data-status-reconnect]"));
   clearTimeout(generationPollTimer);
+  abortActiveGenerationPoll();
   generationPollFailures = 0;
   generationActivity = resilience.disconnectedActivity(generationActivity);
   resilience.safePaint(paintEditorGeneration, generationActivity);
+  if (fromReconnectButton) handoffFocusAfterReconnect();
   void pollGenerationActivity();
+}
+
+/**
+ * Fetch activity under a bounded per-request timeout so a hung socket or stalled
+ * body stream counts toward the retry budget instead of stalling silently forever.
+ * @param {AbortSignal} signal
+ */
+async function fetchGenerationActivitySnapshot(signal) {
+  const activityRes = await resilience.fetchJsonWithTimeout(
+    buildNativeApiUrl(generationActivityUrl()),
+    { signal, headers: { "Content-Type": "application/json" } },
+    { timeoutMs: resilience.GENERATION_POLL_TIMEOUT_MS, readErrorJson: true },
+  );
+  if (!activityRes.ok) {
+    const error = /** @type {Error & { status?: number }} */ (
+      new Error(editorApiErrorMessage(activityRes.status, activityRes.data, activityRes.statusText))
+    );
+    error.status = activityRes.status;
+    throw error;
+  }
+  return activityRes.data;
+}
+
+/**
+ * Fetch live Host session state under the same bounded per-request timeout.
+ * @param {string | undefined} sessionId @param {AbortSignal} signal
+ */
+async function fetchGenerationStateSnapshot(sessionId, signal) {
+  if (!sessionId) return null;
+  const stateRes = await resilience.fetchJsonWithTimeout(
+    `/slides/state/${encodeURIComponent(sessionId)}`,
+    { signal },
+    { timeoutMs: resilience.GENERATION_POLL_TIMEOUT_MS },
+  );
+  if (!stateRes.ok) throw new Error(t("无法确认助手状态"));
+  return stateRes.data;
+}
+
+/** Only the newest response may move the edit base revision. @param {unknown} revision */
+function adoptDiskRevision(revision) {
+  if (typeof revision === "string" && revision) lastDiskRevision = revision;
 }
 
 /** @param {unknown} error */
@@ -9150,25 +9724,38 @@ function handleGenerationPollFailure(error) {
   resilience.safePaint(paintEditorGeneration, generationActivity);
 }
 
+/**
+ * The poll's canvas refresh. A post-unlock sync still owed by this project forces a reopen even when the inspection
+ * did not move, so a failed first reopen is retried by each slow poll. @param {number} pollSeq
+ */
+async function refreshPolledProject(pollSeq) {
+  const syncOwed = postUnlockSyncPending();
+  if (syncOwed) generationRenderedRevision = "";
+  const synced = await safeRefreshLiveGeneratedProject(generationActivity, syncOwed, pollSeq);
+  if (syncOwed && synced) resilience.safePaint(paintEditorGeneration, generationActivity);
+}
+
 async function pollGenerationActivity() {
   clearTimeout(generationPollTimer);
   if (new URLSearchParams(location.search).get("render") === "1") return;
   // While a Create launch is still binding, there is no session of ours yet;
   // polling now would paint whichever session the server ran last.
   if (new URLSearchParams(location.search).has("launch")) return;
+  abortActiveGenerationPoll();
   const pollSeq = ++generationPollSeq;
+  const controller = new AbortController();
+  generationPollController = controller;
   try {
     connectGenerationLive();
-    let activity = await api(generationActivityUrl());
+    let activity = await fetchGenerationActivitySnapshot(controller.signal);
     if (pollSeq !== generationPollSeq) return;
+    adoptDiskRevision(activity?.revision);
+    // Recover pending edits before fetching /slides/state so a missing session (404) still archives orphaned edits.
     void resumePendingWorkspaceEdit(activity);
-    let state = null;
-    if (activity.sessionId) {
-      const response = await fetch(`/slides/state/${encodeURIComponent(activity.sessionId)}`);
-      if (pollSeq !== generationPollSeq) return;
-      if (!response.ok) throw new Error(t("无法确认助手状态"));
-      state = await response.json();
-      if (pollSeq !== generationPollSeq) return;
+    const state = await fetchGenerationStateSnapshot(activity?.sessionId, controller.signal);
+    if (pollSeq !== generationPollSeq) return;
+    void reconcileHeldCommentReviewLock(activity, state);
+    if (state) {
       lastGenerationState = state;
       if (state.agentStatus === "idle") assistantTurnPending = false;
       activity = mergeGenerationLiveState(settledAssistantActivity(activity, state.agentStatus), state);
@@ -9180,12 +9767,14 @@ async function pollGenerationActivity() {
     adoptPolledGenerationActivity(activity);
     renderCommentBatchChip();
     resilience.safePaint(paintEditorGeneration, generationActivity);
-    await safeRefreshLiveGeneratedProject(generationActivity);
+    await refreshPolledProject(pollSeq);
     if (pollSeq !== generationPollSeq) return;
     scheduleNextGenerationPoll(generationActivity);
   } catch (error) {
     if (pollSeq !== generationPollSeq) return;
     handleGenerationPollFailure(error);
+  } finally {
+    if (generationPollController === controller) generationPollController = null;
   }
 }
 
@@ -9243,13 +9832,12 @@ async function refreshAiReviewCanvas(snapshot, previousSnapshot, baselineSnapsho
   const pagePath = target.pagePaths.find((entry) => pageIdFromPath(entry) === pageId) || target.pagePath;
   const pageIndex = Math.max(0, (model?.pagePaths || []).indexOf(pagePath));
   const project = new URLSearchParams(location.search).get("project") || generationActivity?.project?.path;
+  const openSeq = beginCanvasModelLoad();
   const opened = await api("/api/open", {
     method: "POST",
     body: JSON.stringify({ path: project, page: pageIndex }),
   });
-  model = opened.model;
-  thumbs = opened.thumbs || thumbs;
-  render();
+  if (adoptCanvasModelLoad(openSeq, opened)) render();
   const currentPages = pageRevisionSnapshot(snapshot);
   const changedCount = target.targetPageIds.filter((id) => pageRevisionChanged(pageRevisionBaseline(baselineSnapshot, target), currentPages, id)).length;
   updateStage?.(t("DSH Agent 正在修改"), requiresEveryTargetPage(target) ? t(`{p0}/{p1} 页已实时更新`, { p0: changedCount, p1: target.targetPageIds.length }) : target.label);
@@ -9346,8 +9934,7 @@ async function waitForAiReviewTurn(sessionId, before, target, updateStage, contr
           lastProgressAt = Date.now();
         }
         journalSignature = nextJournalSignature;
-        generationActivity = activity;
-        paintEditorGeneration(activity);
+        paintEditorGeneration(adoptActivityPreservingConnection(activity));
       }
     } catch {
       // Session state remains authoritative; a temporary journal read failure
@@ -9404,15 +9991,18 @@ async function waitForAiReviewTurn(sessionId, before, target, updateStage, contr
 
 async function restoreAiReviewSnapshot(versionId, aiLockToken) {
   if (!aiLockToken) throw aiReviewError("AI_RESTORE_LOCK_MISSING", t("AI 版本保护令牌缺失，拒绝恢复版本"));
+  const writeSeq = beginCanvasWrite();
   const data = await api("/api/versions/restore", {
     method: "POST",
     body: JSON.stringify({ id: versionId, lockToken: aiLockToken }),
+    // Rolling back an already-dispatched AI turn is clean-up: it is attempted even while disconnected.
+    allowWhileDisconnected: true,
   });
-  model = data.model;
-  thumbs = data.thumbs || thumbs;
-  versions = data.versions || versions;
-  generationRenderedRevision = "";
-  render();
+  if (admitCanvasReply(data, () => isCurrentCanvasWrite(writeSeq))) {
+    adoptRestoredVersion(data);
+    thumbs = data.thumbs || thumbs;
+    render();
+  }
   await refreshVersions();
 }
 
@@ -9490,7 +10080,7 @@ async function startCommentBatchReview(comments, { brief = "", onAccepted } = {}
   try {
     await commentSaveTail;
     const activity = generationActivity || await api(generationActivityUrl());
-    generationActivity = activity;
+    adoptActivityPreservingConnection(activity);
     captureAiReviewEventBaseline(activity);
     sessionId = activity?.sessionId || new URLSearchParams(location.search).get("session") || "";
     cancelControl.sessionId = sessionId;
@@ -9602,6 +10192,8 @@ async function startCommentBatchReview(comments, { brief = "", onAccepted } = {}
       ...pageBlocks,
     ].filter((line) => line !== null && line !== undefined).join("\n").replace(/^\n+/, "");
 
+    // Gone offline since the lock was taken: nothing was dispatched, so the catch releases the batch lock.
+    assertConnectedForWrite();
     turnMayHaveStarted = true;
     const turnResponse = await fetch(`/slides/sessions/${encodeURIComponent(sessionId)}/turn`, {
       method: "POST",
@@ -9660,13 +10252,13 @@ async function startCommentBatchReview(comments, { brief = "", onAccepted } = {}
     applied = true;
     releaseAiLock = true;
     const project = new URLSearchParams(location.search).get("project") || activity.project?.path;
+    const openSeq = beginCanvasModelLoad();
     const data = await api("/api/open", {
       method: "POST",
       body: JSON.stringify({ path: project, page: model?.pageIndex ?? 0 }),
     });
-    model = data.model;
-    thumbs = data.thumbs || thumbs;
-    render();
+    // A restore or newer open issued meanwhile owns the canvas: this reply must not put the older deck back.
+    if (adoptCanvasModelLoad(openSeq, data)) render();
     await refreshVersions();
     await pollGenerationActivity();
     return { ok: true, applied: lockedItems.length };
@@ -9689,41 +10281,21 @@ async function startCommentBatchReview(comments, { brief = "", onAccepted } = {}
         );
       }
     }
-    // A failure before the turn was dispatched still holds the project lock:
-    // release it (recording the reason) so the comments never stay "running"
-    // and the user can fix and resubmit them.
-    if (!turnMayHaveStarted && aiLockToken) {
+    // A failure before the turn was dispatched, or a rolled-back turn, still holds the project lock: release it
+    // (recording the reason) so the comments never stay "running" and can be fixed and resubmitted. Only a reply
+    // that leaves no lock behind clears the token; otherwise the lease is held and a reconnect retries the cancel.
+    if (aiLockToken && (!turnMayHaveStarted || releaseAiLock)) {
+      // A cancelled turn clears the running flag; any other failure is recorded as retryable with its reason.
+      const cancelled = turnMayHaveStarted && error?.code === "AI_USER_CANCELLED";
       const message = error instanceof Error ? error.message : String(error);
-      await api("/api/reviews/ai-lock/batch/cancel", {
-        method: "POST",
-        body: JSON.stringify({ project: currentProjectPath(), token: aiLockToken, error: message }),
-      }).catch(() => undefined);
-      aiLockToken = "";
-      releaseAiLock = true;
-    }
-    if (releaseAiLock && aiLockToken) {
-      // Keep the comments actionable: a cancelled turn clears the running flag,
-      // a failed one is recorded as retryable with its reason.
-      const cancelled = error?.code === "AI_USER_CANCELLED";
-      const message = error instanceof Error ? error.message : String(error);
-      await api("/api/reviews/ai-lock/batch/cancel", {
-        method: "POST",
-        body: JSON.stringify({
-          project: currentProjectPath(),
-          token: aiLockToken,
-          ...(cancelled ? {} : { error: message }),
-        }),
-      }).catch(() => undefined);
-      aiLockToken = "";
+      if (await settleCommentBatchCancel(aiLockToken, cancelled ? {} : { error: message })) aiLockToken = "";
+      else lease.hold();
     }
     throw error;
   } finally {
     // A held lease keeps this tab write-locked; its renewal still stops here.
     lease.stop();
-    if (lease.held) {
-      renderComments();
-      showToast(t("AI 修改尚未完成安全收尾；本标签继续禁止写入。"), 7000);
-    }
+    noteHeldCommentReviewLock(lease.held, aiLockToken, sessionId);
     if (activeCommentReviewControl === cancelControl) activeCommentReviewControl = null;
     setAiReviewTurnActive(lease.held);
     if (!lease.held) {
@@ -9736,6 +10308,111 @@ async function startCommentBatchReview(comments, { brief = "", onAccepted } = {}
     await pollGenerationActivity();
     void restored;
     void applied;
+  }
+}
+
+/**
+ * A batch that could not roll back keeps its lease: remember its lock so a reconnect can settle it.
+ * @param {boolean} held @param {string} token @param {string} sessionId
+ */
+function noteHeldCommentReviewLock(held, token, sessionId) {
+  if (!held) return;
+  if (token) heldCommentReviewLock = { token, project: currentProjectPath(), sessionId };
+  renderComments();
+  showToast(t("AI 修改尚未完成安全收尾；本标签继续禁止写入。"), 7000);
+}
+
+/**
+ * Release a comment batch lock. True only when the reply leaves no lock behind (see heldLockSettled); a 503, any
+ * other refusal or a network failure resolves false so the caller keeps the lease and its token.
+ * @param {string} token @param {{ error?: string }} payload @returns {Promise<boolean>}
+ */
+async function settleCommentBatchCancel(token, payload) {
+  const project = currentProjectPath();
+  try {
+    const res = await resilience.fetchJsonWithTimeout(
+      buildNativeApiUrl("/api/reviews/ai-lock/batch/cancel"),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project, token, ...payload }),
+      },
+      { timeoutMs: resilience.GENERATION_POLL_TIMEOUT_MS, readErrorJson: true },
+    );
+    return await heldLockSettled(res, project, token);
+  } catch (error) {
+    console.warn("Comment batch lock release failed:", error instanceof Error ? error.message : String(error));
+    return false;
+  }
+}
+
+/**
+ * Whether a cancel reply leaves no lock behind: released now (200) or the project is gone (404). An unknown token
+ * (409 REVIEW_BATCH_LOCK_UNKNOWN) only means this process no longer holds the lease: it is settled only once the
+ * lock status confirms no durable guard is still active on disk.
+ * @param {{ok: boolean, status: number, data: any}} res @param {string} project @param {string} token
+ * @returns {Promise<boolean>}
+ */
+async function heldLockSettled(res, project, token) {
+  if (res.ok || res.status === 404) return true;
+  if (res.status !== 409 || res.data?.code !== "REVIEW_BATCH_LOCK_UNKNOWN") return false;
+  return reviewLockConfirmedInactive(project, token);
+}
+
+/**
+ * True only when the lock status answers that no review lock (in memory or on disk) is active; an active guard, an
+ * error or an unreachable service keeps the tab write-locked. @param {string} project @param {string} token
+ */
+async function reviewLockConfirmedInactive(project, token) {
+  try {
+    const query = `project=${encodeURIComponent(project)}&token=${encodeURIComponent(token)}`;
+    const status = await resilience.fetchJsonWithTimeout(
+      buildNativeApiUrl(`/api/reviews/ai-lock/status?${query}`),
+      {},
+      { timeoutMs: resilience.GENERATION_POLL_TIMEOUT_MS },
+    );
+    return status.ok && status.data?.active === false;
+  } catch (error) {
+    console.warn("Review lock status is unknown:", error instanceof Error ? error.message : String(error));
+    return false;
+  }
+}
+
+/**
+ * Once a reconnect shows the session idle, settle a comment batch lock left held by a failed rollback and lift the
+ * write lock. While the server is unreachable or answers otherwise, the tab stays locked.
+ * @param {any} activity @param {any} state
+ */
+async function reconcileHeldCommentReviewLock(activity, state) {
+  const held = heldCommentReviewLock;
+  if (!held || heldCommentReviewLockSettling || state?.agentStatus !== "idle") return;
+  if (held.project !== currentProjectPath() || (held.sessionId && activity?.sessionId !== held.sessionId)) return;
+  heldCommentReviewLockSettling = true;
+  try {
+    const res = await resilience.fetchJsonWithTimeout(
+      buildNativeApiUrl("/api/reviews/ai-lock/batch/cancel"),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project: held.project, token: held.token, error: t("AI 修改未能安全收尾，已在重新连接后释放保护") }),
+      },
+      { timeoutMs: resilience.GENERATION_POLL_TIMEOUT_MS, readErrorJson: true },
+    );
+    if (!(await heldLockSettled(res, held.project, held.token)) || heldCommentReviewLock !== held) return;
+    // Edits written before the disconnect are on disk: the canvas owes a reopen until one issued from now on
+    // succeeds. A failed or superseded reopen leaves it owed, so the slow poll keeps retrying.
+    pendingPostUnlockSyncProject = held.project;
+    pendingPostUnlockSyncSeq = liveProjectOpenSeq;
+    heldCommentReviewLock = null;
+    setAiReviewTurnActive(false);
+    generationRenderedRevision = "";
+    await safeRefreshLiveGeneratedProject(activity, true);
+    await reloadCommentsFromServer().catch(() => renderComments());
+    resilience.safePaint(paintEditorGeneration, generationActivity);
+  } catch (error) {
+    console.warn("Held review lock is not settled yet:", error instanceof Error ? error.message : String(error));
+  } finally {
+    heldCommentReviewLockSettling = false;
   }
 }
 
@@ -9802,6 +10479,8 @@ async function stopLiveGeneration() {
   generationStopPending = true;
   paintEditorGeneration(generationActivity);
   try {
+    // A user stop needs the connection; only the rollback of a dispatched AI turn may post /stop while disconnected.
+    assertConnectedForWrite();
     await stopAiReviewTurn(sessionId);
     const state = await waitForGenerationIdle(sessionId);
     generationStopPending = false;
@@ -9977,7 +10656,7 @@ async function executeWorkAgentEdit(
     } else {
     updateStage(t("保护修改前版本"), target.label);
     activity = await api(generationActivityUrl());
-    generationActivity = activity;
+    adoptActivityPreservingConnection(activity);
     captureAiReviewEventBaseline(activity);
     sessionId = activity?.sessionId || new URLSearchParams(location.search).get("session") || "";
     if (!sessionId) throw aiReviewError("AI_SESSION_MISSING", t("这份文稿没有可继续对话的 DSH Agent 会话"));
@@ -10061,6 +10740,8 @@ async function executeWorkAgentEdit(
     const instruction = workspaceEditInstruction(target, text);
     persistPendingWorkspaceEdit({project: currentProjectPath(), text, target, snapshotId, snapshotLabel, sessionId, aiLockToken,
       clientRequestId: control.receipt?.clientRequestId, before: {inspection: {pages: before.inspection?.pages || []}}});
+    // Gone offline since the lock was taken: nothing was dispatched, so the lock is released below.
+    assertConnectedForWrite();
     turnMayHaveStarted = true;
     const turnResponse = await fetch(`/slides/sessions/${encodeURIComponent(sessionId)}/turn`, {
       method: "POST",
@@ -10115,13 +10796,12 @@ async function executeWorkAgentEdit(
 
     updateStage(t("重新载入并校验"), target.label);
     const project = new URLSearchParams(location.search).get("project") || activity.project?.path;
+    const openSeq = beginCanvasModelLoad();
     const opened = await api("/api/open", {
       method: "POST",
       body: JSON.stringify({ path: project, page: target.scope === "deck" ? model?.pageIndex ?? target.pageIndex : target.pageIndex }),
     });
-    model = opened.model;
-    thumbs = opened.thumbs || thumbs;
-    render();
+    if (adoptCanvasModelLoad(openSeq, opened)) render();
     await refreshVersions();
     await pollGenerationActivity();
     releaseAiLock = true;
@@ -10168,6 +10848,10 @@ async function executeWorkAgentEdit(
     lease.stop();
     control.aiLockToken = aiLockToken;
     control.settled = true;
+    if (!lease.held) clearPendingWorkspaceEdit(aiLockToken);
+    if (!lease.held && activeWorkspaceReviewControl === control) activeWorkspaceReviewControl = null;
+    setAiReviewTurnActive(lease.held);
+    if (!lease.held) aiReviewLiveLabel = "";
     if (lease.held) {
       showToast(
         lease.uncertain
@@ -10175,11 +10859,8 @@ async function executeWorkAgentEdit(
           : t("Agent 修改尚未安全收尾；本标签继续禁止写入。"),
         7000,
       );
+      void pollGenerationActivity();
     }
-    if (!lease.held) clearPendingWorkspaceEdit(aiLockToken);
-    if (!lease.held && activeWorkspaceReviewControl === control) activeWorkspaceReviewControl = null;
-    setAiReviewTurnActive(lease.held);
-    if (!lease.held) aiReviewLiveLabel = "";
   }
 
   if (failure) throw failure;
@@ -10187,19 +10868,8 @@ async function executeWorkAgentEdit(
 }
 
 $("work-brief")?.addEventListener("input", () => {
-  const locked = assistantTurnPending || aiReviewTurnActive || generationInteractionLocked();
-  const sendButton = document.querySelector("#work-form .composer-send");
-  const hasText = Boolean($("work-brief")?.value.trim());
-  const stoppingNow = locked && !hasText && !generationStopPending;
-  sendButton?.classList.toggle("is-stopping", stoppingNow);
-  if (sendButton) {
-    if (stoppingNow) sendButton.dataset.control = "chrome.workspace.stop";
-    else sendButton.dataset.control = "chrome.workspace.assistant.send";
-  }
-  if (sendButton) {
-    sendButton.title = locked ? (hasText ? t("发送补充") : t("停止生成")) : selectedCommentEntries().length ? t(`发送 {p0} 条批注`, { p0: selectedCommentEntries().length }) : t("发送消息");
-    sendButton.setAttribute("aria-label", sendButton.title);
-  }
+  const pendingQuestion = Boolean(lastGenerationState?.questions?.some((question) => question.status === "pending"));
+  syncComposerSendButton(document.querySelector("#work-form .composer-send"), generationActivity, pendingQuestion);
 });
 
 /** @param {any} roster */
@@ -10351,11 +11021,13 @@ async function submitAssistantConversation(text, intent, receipt) {
   try {
     await settlePendingEdits();
     const activity = await api(generationActivityUrl());
-    generationActivity = activity;
+    adoptActivityPreservingConnection(activity);
     const sessionId = activity.sessionId;
     if (!sessionId) throw new Error(NO_AI_SESSION_MESSAGE);
     const context = (model?.pagePaths || []).map((p, i) => t(`第{p0}页：{p1}`, { p0: i + 1, p1: pageIdFromPath(p) })).join("；");
     const attachments = pendingAgentAttachments.filter((entry) => !entry.consumed);
+    // Checked after every await above: going offline meanwhile leaves this message undispatched.
+    assertConnectedForWrite();
     assistantTurnPending = true;
     paintEditorGeneration(generationActivity);
     dispatched = true;
@@ -10409,6 +11081,7 @@ async function steerLockedGenerationFromComposer() {
   }
   if (!sessionId) return;
   try {
+    assertConnectedForWrite();
     const response = await fetch(`/slides/sessions/${encodeURIComponent(sessionId)}/turn`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -10441,8 +11114,24 @@ function handleLockedReviewSubmit() {
   showToast(t("Agent 正在修改并保护版本；完成或回滚后再发起新的请求。"));
 }
 
+/** A running review, a request still being prepared, or a blocked attachment turns the submit away. @returns {boolean} true when handled */
+function composerBusyGate() {
+  if (aiReviewTurnActive) {
+    handleLockedReviewSubmit();
+    return true;
+  }
+  if (workAgentSubmitPending) {
+    showToast(t("正在准备上一条 Agent 请求。"));
+    return true;
+  }
+  const attachmentBlock = agentAttachments.gate();
+  if (attachmentBlock) showToast(attachmentBlock, 5000);
+  return Boolean(attachmentBlock);
+}
+
 $("work-form")?.addEventListener("submit", async (ev) => {
   ev.preventDefault();
+  if (guardDisconnectedOrOfflineWrite()) return;
   if (await answerPendingQuestionFromComposer()) return;
   if (assistantTurnPending || generationActivity?.phase === "discussing") {
     if (!$("work-brief")?.value.trim()) await stopLiveGeneration();
@@ -10458,19 +11147,7 @@ $("work-form")?.addEventListener("submit", async (ev) => {
     await steerLockedGenerationFromComposer();
     return;
   }
-  if (aiReviewTurnActive) {
-    handleLockedReviewSubmit();
-    return;
-  }
-  if (workAgentSubmitPending) {
-    showToast(t("正在准备上一条 Agent 请求。"));
-    return;
-  }
-  const attachmentBlock = agentAttachments.gate();
-  if (attachmentBlock) {
-    showToast(attachmentBlock, 5000);
-    return;
-  }
+  if (composerBusyGate()) return;
   // A resumable generation turns the shared composer into the steer input:
   // whatever the user typed rides the same verified continue turn.
   if (generationResumeActionable(generationActivity)) {
@@ -10507,6 +11184,7 @@ async function dispatchAssistantRequest(text, existingReceipt) {
     submittedContext = contextKey();
     const sessionId = await resolveAssistantSessionId();
     if (!sessionId) throw new Error(NO_AI_SESSION_MESSAGE);
+    assertConnectedForWrite();
     const response = await fetch("/slides/assistant-intent", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, sessionId, currentPage: (model?.pageIndex || 0) + 1,
@@ -10564,6 +11242,7 @@ async function dispatchAssistantRequest(text, existingReceipt) {
 function bootEditor() {
   if (liveGenerationRoute()) paintEditorGeneration(null);
 
+  const openSeq = beginCanvasModelLoad();
   api("/api/open", {
     method: "POST",
     body: JSON.stringify({
@@ -10572,13 +11251,18 @@ function bootEditor() {
     }),
   })
     .then(async (data) => {
-      model = data.model;
-      if (data.llmConfigured != null) model.llmConfigured = data.llmConfigured;
-      thumbs = data.thumbs;
+      // A newer load already owns the canvas; the boot reply only fills an editor that has no model yet.
+      const admitted = admitCanvasReply(data, () => isCurrentCanvasModelLoad(openSeq));
+      if (admitted || !model) {
+        if (admitted) adoptDiskRevision(data.revision);
+        model = data.model;
+        if (data.llmConfigured != null) model.llmConfigured = data.llmConfigured;
+        thumbs = data.thumbs;
+      }
       render();
       void revealWorkspace();
       await restorePendingAgentAttachments();
-      refreshVersions();
+      void refreshVersions().catch(logVersionRefreshFailure);
       if (genBrief) runGenerateFlow(genBrief, genDesign, genCategory);
       else if (!liveGenerationRoute()) {
         try {
@@ -10587,7 +11271,8 @@ function bootEditor() {
           /* leftover reason must not block open / present */
         }
       }
-      void pollGenerationActivity();
+      // Avoid aborting the boot poll that showWorkChat just started while it is between /api/generation-activity and /slides/state.
+      if (!generationPollController) void pollGenerationActivity();
       if (new URLSearchParams(location.search).get("present") === "1") {
         await command("present", { on: true });
       }

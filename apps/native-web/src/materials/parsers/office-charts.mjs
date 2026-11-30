@@ -7,7 +7,7 @@
  * MAX_OFFICE_CHARTS with a Chinese warning.
  */
 import { attrOf, descendantsOf, parseRels, parseXml, resolvePartPath } from "./ooxml.mjs";
-import { readChart } from "./pptx-charts.mjs";
+import { createChartCellBudget, readChart } from "./pptx-charts.mjs";
 
 export const MAX_OFFICE_CHARTS = 100;
 
@@ -47,12 +47,13 @@ function referencedChartIds(pkg, containerPart) {
  * @param {string} containerPart the part whose drawings embed the charts
  *   (`word/document.xml`, or a drawing part for a workbook sheet)
  * @param {Map<string, import("./ooxml.mjs").PartRelationship>} rels
- * @param {{sheet?: string}} [meta] the worksheet name a workbook chart sits on
+ * @param {{sheet?: string, cellBudget?: import("./pptx-charts.mjs").ChartCellBudget}} [meta] the worksheet name and shared cell budget
  * @returns {{charts: Record<string, unknown>[], warnings: {code: string, message: string}[]}}
  */
 export function readOfficeCharts(pkg, containerPart, rels, meta = {}) {
   const candidates = [...rels.entries()].filter(([, rel]) => rel.type === CHART_REL && !rel.external);
   if (!candidates.length) return { charts: [], warnings: [] };
+  const cellBudget = meta.cellBudget ?? createChartCellBudget();
   const referenced = referencedChartIds(pkg, containerPart);
   /** @type {Record<string, unknown>[]} */
   const charts = [];
@@ -84,6 +85,7 @@ export function readOfficeCharts(pkg, containerPart, rels, meta = {}) {
       external,
       theme: EMPTY_THEME,
       map: {},
+      cellBudget,
     });
     charts.push(meta.sheet ? { ...record, sheet: meta.sheet } : record);
   }
@@ -123,9 +125,10 @@ function referencedDrawingIds(pkg, sheetPart) {
  * @param {string} sheetPart
  * @param {Map<string, import("./ooxml.mjs").PartRelationship>} sheetRels
  * @param {string} sheetName
+ * @param {import("./pptx-charts.mjs").ChartCellBudget} [cellBudget]
  * @returns {{charts: Record<string, unknown>[], warnings: {code: string, message: string}[]}}
  */
-export function readSheetCharts(pkg, sheetPart, sheetRels, sheetName) {
+export function readSheetCharts(pkg, sheetPart, sheetRels, sheetName, cellBudget) {
   const referenced = referencedDrawingIds(pkg, sheetPart);
   for (const [relationshipId, rel] of sheetRels) {
     if (rel.type !== "drawing" || rel.external) continue;
@@ -133,7 +136,7 @@ export function readSheetCharts(pkg, sheetPart, sheetRels, sheetName) {
     const drawingPart = resolvePartPath(sheetPart, rel.target);
     const drawingText = pkg.text(drawingPart);
     if (!drawingText) continue;
-    return readOfficeCharts(pkg, drawingPart, parseRels(pkg, drawingPart), { sheet: sheetName });
+    return readOfficeCharts(pkg, drawingPart, parseRels(pkg, drawingPart), { sheet: sheetName, cellBudget });
   }
   return { charts: [], warnings: [] };
 }

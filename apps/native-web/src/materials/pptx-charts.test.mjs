@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { parseXml } from "./parsers/ooxml.mjs";
-import { readChart } from "./parsers/pptx-charts.mjs";
+import { createChartCellBudget, MAX_CACHE_POINTS, MAX_CHART_TEXT_BYTES, readChart } from "./parsers/pptx-charts.mjs";
+import { MaterialRejection } from "./zip-guard.mjs";
 import { runParseJob } from "./parse-worker.mjs";
 import { buildPptx } from "../testlib/pptx-fixture.mjs";
 import {
@@ -13,23 +14,17 @@ import {
 const A = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const C = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 
-/**
- * @param {string} plotArea
- */
-function chartRoot(plotArea) {
-  return parseXml(chartXml(plotArea), "ppt/charts/chart1.xml");
+/** @param {string} plotArea @param {string} [chartHeader] */
+function chartRoot(plotArea, chartHeader = "") {
+  return parseXml(chartXml(plotArea, chartHeader), "ppt/charts/chart1.xml");
 }
 
-/**
- * @param {any} plotArea
- */
-function chartXml(plotArea) {
-  return `<c:chartSpace xmlns:c="${C}" xmlns:a="${A}"><c:chart><c:plotArea>${plotArea}</c:plotArea></c:chart></c:chartSpace>`;
+/** @param {any} plotArea @param {string} [chartHeader] */
+function chartXml(plotArea, chartHeader = "") {
+  return `<c:chartSpace xmlns:c="${C}" xmlns:a="${A}"><c:chart>${chartHeader}<c:plotArea>${plotArea}</c:plotArea></c:chart></c:chartSpace>`;
 }
 
-/**
- * @param {string} plotArea
- */
+/** @param {string} plotArea */
 async function parsedChart(plotArea) {
   const files = unzipSync(buildPptx());
   const r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -57,11 +52,7 @@ async function parsedChart(plotArea) {
   files["ppt/charts/chart1.xml"] = strToU8(chartXml(plotArea));
   // The "deck-template" section is open JSON that the assertions walk dynamically.
   const derivative = /** @type {import("./derivative.mjs").Derivative & {[section: string]: any}} */ (
-    await runParseJob({
-      materialId: "synthetic-chart",
-      name: "synthetic-chart.pptx",
-      bytes: zipSync(files),
-    })
+    await runParseJob({ materialId: "synthetic-chart", name: "synthetic-chart.pptx", bytes: zipSync(files) })
   );
   assert.equal(derivative.parser.id, "pptx-ooxml-v2");
   assert.equal(derivative.status, "ok");
@@ -71,12 +62,7 @@ async function parsedChart(plotArea) {
   return result;
 }
 
-/**
- * @param {number} index
- * @param {number} order
- * @param {string} name
- * @param {any[]} values
- */
+/** @param {number} index @param {number} order @param {string} name @param {any[]} values */
 function literalSeries(index, order, name, values, paint = "") {
   return (
     `<c:ser><c:idx val="${index}"/><c:order val="${order}"/><c:tx><c:v>${name}</c:v></c:tx>` +
@@ -91,16 +77,12 @@ function literalSeries(index, order, name, values, paint = "") {
   );
 }
 
-/**
- * @param {string} type
- */
+/** @param {string} type */
 function chartGroup(type, contents = "") {
   return `<c:${type}>${contents}</c:${type}>`;
 }
 
-/**
- * @param {{ nodeType: number; nodeName: string; nodeValue: string | null; textContent: string | null; firstChild: import("./parsers/ooxml.mjs").DomNode | null; nextSibling: import("./parsers/ooxml.mjs").DomNode | null; parentNode: import("./parsers/ooxml.mjs").DomNode | null; attributes: import("./parsers/ooxml.mjs").DomAttributes | null; }} root
- */
+/** @param {import("./parsers/ooxml.mjs").DomNode} root */
 function chart(root, overrides = {}) {
   return readChart(root, {
     chartId: "chart1",
@@ -351,4 +333,194 @@ test("an explicit unpainted line does not borrow the series area colour", () => 
   const result = chart(chartRoot(chartGroup("lineChart", series)));
   assert.equal(result.series[0].color, undefined);
   assert.equal(result.series[0].gradient, undefined);
+});
+
+test("reads single-level and multi-level OOXML multiLvlStrRef category caches", async () => {
+  const singleLvl =
+    `<c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Revenue</c:v></c:tx>` +
+    `<c:cat><c:multiLvlStrRef><c:f>Sheet1!$A$2:$A$5</c:f><c:multiLvlStrCache><c:ptCount val="4"/>` +
+    `<c:lvl><c:pt idx="0"><c:v>2025Q4</c:v></c:pt><c:pt idx="1"><c:v>2026Q1</c:v></c:pt>` +
+    `<c:pt idx="2"><c:v>2026Q2</c:v></c:pt><c:pt idx="3"><c:v>2026Q3</c:v></c:pt></c:lvl>` +
+    `</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>` +
+    `<c:val><c:numLit><c:ptCount val="4"/>` +
+    `<c:pt idx="0"><c:v>18.42</c:v></c:pt><c:pt idx="1"><c:v>16.85</c:v></c:pt>` +
+    `<c:pt idx="2"><c:v>21.64</c:v></c:pt><c:pt idx="3"><c:v>24.93</c:v></c:pt>` +
+    `</c:numLit></c:val></c:ser>`;
+  const parsed = await parsedChart(
+    chartGroup("barChart", '<c:barDir val="col"/><c:grouping val="clustered"/>' + singleLvl),
+  );
+  assert.deepEqual(parsed.series[0].categories, ["2025Q4", "2026Q1", "2026Q2", "2026Q3"]);
+  assert.deepEqual(parsed.series[0].values, [18.42, 16.85, 21.64, 24.93]);
+
+  const multiLvl =
+    `<c:ser><c:tx><c:v>LCOS</c:v></c:tx>` +
+    `<c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="5"/>` +
+    `<c:lvl><c:pt idx="0"><c:v>Q3</c:v></c:pt><c:pt idx="1"><c:v>Q4</c:v></c:pt>` +
+    `<c:pt idx="2"><c:v>Q1</c:v></c:pt><c:pt idx="4"><c:v>Q3</c:v></c:pt></c:lvl>` +
+    `<c:lvl><c:pt idx="0"><c:v>2025</c:v></c:pt><c:pt idx="2"><c:v>2026</c:v></c:pt></c:lvl>` +
+    `</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>` +
+    `<c:val><c:numLit><c:ptCount val="5"/><c:pt idx="0"><c:v>0.35</c:v></c:pt></c:numLit></c:val></c:ser>`;
+  const multi = chart(chartRoot(chartGroup("lineChart", multiLvl)));
+  assert.deepEqual(multi.series[0].categories, ["2025 / Q3", "2025 / Q4", "2026 / Q1", null, "2026 / Q3"]);
+
+  const oversize =
+    `<c:ser><c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="1000000000"/>` +
+    `<c:lvl><c:pt idx="0"><c:v>A</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat></c:ser>`;
+  assert.throws(() => chart(chartRoot(chartGroup("lineChart", oversize))), /图表缓存数据超出安全限制/);
+});
+
+test("enforces total multi-level cell cap and per-file cumulative cell budget before allocation", () => {
+  // 20 levels × 6,000 points = 120,000 cells (> 100,000), even though ptCount alone is 6,000.
+  const manyLevels = Array.from({ length: 20 }, () => `<c:lvl><c:pt idx="0"><c:v>X</c:v></c:pt></c:lvl>`).join("");
+  const multiBomb =
+    `<c:ser><c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="6000"/>` +
+    `${manyLevels}</c:multiLvlStrCache></c:multiLvlStrRef></c:cat></c:ser>`;
+  assert.throws(() => chart(chartRoot(chartGroup("barChart", multiBomb))), /图表缓存数据超出安全限制/);
+
+  const smallBudget = createChartCellBudget(10);
+  const sixPointSeries =
+    `<c:ser><c:cat><c:strLit><c:ptCount val="6"/><c:pt idx="0"><c:v>A</c:v></c:pt></c:strLit></c:cat>` +
+    `<c:val><c:numLit><c:ptCount val="6"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>`;
+  assert.throws(
+    () => chart(chartRoot(chartGroup("barChart", sixPointSeries)), { cellBudget: smallBudget }),
+    /图表缓存数据超出安全限制/,
+  );
+});
+
+test("resets inner multi-level groups on outer switch, clears explicit empty tags, and keeps under-declared ptCount points", () => {
+  const threeLevels =
+    `<c:ser><c:tx><c:v>Sales</c:v></c:tx>` +
+    `<c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="5"/>` +
+    // Leaf (innermost): Q1..Q3 across groups, idx 5 exceeds declared ptCount=5 (must not truncate).
+    `<c:lvl><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt>` +
+    `<c:pt idx="2"><c:v>Q1</c:v></c:pt><c:pt idx="3"><c:v>Q2</c:v></c:pt>` +
+    `<c:pt idx="4"><c:v>Q3</c:v></c:pt><c:pt idx="5"><c:v>Q4</c:v></c:pt></c:lvl>` +
+    // Middle group: Team 1 under North, absent on South/idx=2 (must NOT bleed Team 1!), Team 2 on idx=3, explicit empty on idx=4.
+    `<c:lvl><c:pt idx="0"><c:v>Team 1</c:v></c:pt><c:pt idx="3"><c:v>Team 2</c:v></c:pt>` +
+    `<c:pt idx="4"><c:v/></c:pt></c:lvl>` +
+    // Outer group: North at idx=0, South at idx=2.
+    `<c:lvl><c:pt idx="0"><c:v>North</c:v></c:pt><c:pt idx="2"><c:v>South</c:v></c:pt></c:lvl>` +
+    `</c:multiLvlStrCache></c:multiLvlStrRef></c:cat></c:ser>`;
+  const parsed = chart(chartRoot(chartGroup("barChart", threeLevels)));
+  assert.deepEqual(parsed.series[0].categories, [
+    "North / Team 1 / Q1",
+    "North / Team 1 / Q2",
+    "South / Q1",
+    "South / Team 2 / Q2",
+    "South / Q3",
+    "South / Q4",
+  ]);
+});
+
+test("tags combo-chart series with plot-group type and primary/secondary axis and skips orphan PPTX chart rels", async () => {
+  const comboPlotArea =
+    chartGroup(
+      "barChart",
+      '<c:barDir val="col"/><c:grouping val="clustered"/>' +
+        literalSeries(0, 0, "营收", [10, 20]) +
+        '<c:axId val="100"/><c:axId val="200"/>',
+    ) +
+    chartGroup(
+      "lineChart",
+      '<c:grouping val="standard"/>' +
+        literalSeries(1, 1, "毛利率", [30, 35]) +
+        '<c:axId val="100"/><c:axId val="300"/>',
+    ) +
+    '<c:catAx><c:axId val="100"/><c:axPos val="b"/></c:catAx>' +
+    '<c:valAx><c:axId val="200"/><c:axPos val="l"/></c:valAx>' +
+    '<c:valAx><c:axId val="300"/><c:axPos val="r"/></c:valAx>';
+  const files = unzipSync(buildPptx());
+  const r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const frame =
+    `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="3" name="Combo chart"/>` +
+    `<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>` +
+    `<p:xfrm><a:off x="1219200" y="1371600"/><a:ext cx="3657600" cy="2743200"/></p:xfrm>` +
+    `<a:graphic><a:graphicData uri="${C}"><c:chart xmlns:c="${C}" xmlns:r="${r}" r:id="rIdChart"/>` +
+    `</a:graphicData></a:graphic></p:graphicFrame>`;
+  files["ppt/slides/slide1.xml"] = strToU8(
+    strFromU8(files["ppt/slides/slide1.xml"]).replace("</p:spTree>", `${frame}</p:spTree>`),
+  );
+  files["ppt/slides/_rels/slide1.xml.rels"] = strToU8(
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rIdLayout" Type="${r}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>` +
+      `<Relationship Id="rIdChart" Type="${r}/chart" Target="../charts/chart1.xml"/>` +
+      `<Relationship Id="rIdOrphan" Type="${r}/chart" Target="../charts/chart-orphan.xml"/></Relationships>`,
+  );
+  files["ppt/charts/chart1.xml"] = strToU8(chartXml(comboPlotArea));
+  files["ppt/charts/chart-orphan.xml"] = strToU8(
+    chartXml(chartGroup("pieChart", literalSeries(0, 0, "残留", [99, 1]))),
+  );
+
+  const derivative = /** @type {import("./derivative.mjs").Derivative & {[section: string]: any}} */ (
+    await runParseJob({ materialId: "combo-orphan", name: "combo.pptx", bytes: zipSync(files) })
+  );
+  const charts = derivative["deck-template"].templateDetail.charts;
+  assert.equal(charts.length, 1, "unreferenced orphan chart relationship must be ignored");
+  assert.equal(charts[0].series[0].chartType, "bar");
+  assert.equal(charts[0].series[0].axis, "primary");
+  assert.equal(charts[0].series[1].chartType, "line");
+  assert.equal(charts[0].series[1].axis, "secondary");
+});
+
+test("rejects duplicate-index raw pt bombs and multi-level string expansion bombs with archive-limit", () => {
+  const isArchiveLimit = (/** @type {unknown} */ err) =>
+    err instanceof MaterialRejection && err.code === "archive-limit";
+  const duplicatePts = '<c:pt idx="0"><c:v>1</c:v></c:pt>'.repeat(MAX_CACHE_POINTS + 1);
+  const dupBomb = `<c:ser><c:val><c:numLit><c:ptCount val="1"/>${duplicatePts}</c:numLit></c:val></c:ser>`;
+  assert.throws(() => chart(chartRoot(chartGroup("lineChart", dupBomb))), isArchiveLimit);
+
+  const budget = createChartCellBudget(10);
+  const smallDup = `<c:ser><c:val><c:numLit><c:ptCount val="1"/>${'<c:pt idx="0"><c:v>1</c:v></c:pt>'.repeat(11)}</c:numLit></c:val></c:ser>`;
+  assert.throws(() => chart(chartRoot(chartGroup("lineChart", smallDup)), { cellBudget: budget }), isArchiveLimit);
+
+  const longPrefix = "P".repeat(2048);
+  const leafPts = Array.from({ length: 300 }, (_, i) => `<c:pt idx="${i}"><c:v>L${i}</c:v></c:pt>`).join("");
+  const expandBomb =
+    `<c:ser><c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="300"/>` +
+    `<c:lvl>${leafPts}</c:lvl><c:lvl><c:pt idx="0"><c:v>${longPrefix}</c:v></c:pt></c:lvl>` +
+    `</c:multiLvlStrCache></c:multiLvlStrRef></c:cat></c:ser>`;
+  assert.throws(() => chart(chartRoot(chartGroup("barChart", expandBomb))), isArchiveLimit);
+
+  const fileTextBudget = createChartCellBudget(500_000, 1024);
+  const smallMulti =
+    `<c:ser><c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="20"/>` +
+    `<c:lvl>${Array.from({ length: 20 }, (_, i) => `<c:pt idx="${i}"><c:v>Q${i}</c:v></c:pt>`).join("")}</c:lvl>` +
+    `<c:lvl><c:pt idx="0"><c:v>${"G".repeat(80)}</c:v></c:pt></c:lvl>` +
+    `</c:multiLvlStrCache></c:multiLvlStrRef></c:cat></c:ser>`;
+  assert.throws(
+    () => chart(chartRoot(chartGroup("barChart", smallMulti)), { cellBudget: fileTextBudget }),
+    isArchiveLimit,
+  );
+});
+
+test("charges chart title, series names, and formatCode strings to the chart text byte budget", () => {
+  const isArchiveLimit = (/** @type {unknown} */ err) =>
+    err instanceof MaterialRejection && err.code === "archive-limit";
+  const over = "T".repeat(MAX_CHART_TEXT_BYTES + 1);
+  const titleTag = (/** @type {string} */ t) =>
+    `<c:title><c:tx><c:rich><a:p><a:r><a:t>${t}</a:t></a:r></a:p></c:rich></c:tx></c:title>`;
+  assert.throws(() => chart(chartRoot(chartGroup("barChart"), titleTag(over))), isArchiveLimit);
+  assert.throws(
+    () => chart(chartRoot(chartGroup("barChart", `<c:ser><c:tx><c:v>${over}</c:v></c:tx></c:ser>`))),
+    isArchiveLimit,
+  );
+  const hugeFmt = `<c:ser><c:val><c:numLit><c:formatCode>${over}</c:formatCode><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>`;
+  assert.throws(() => chart(chartRoot(chartGroup("lineChart", hugeFmt))), isArchiveLimit);
+  const hugeAttr =
+    `<c:ser><c:xVal><c:numFmt formatCode="${"X".repeat(256)}"/><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:xVal>` +
+    `<c:yVal><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>2</c:v></c:pt></c:numLit></c:yVal></c:ser>`;
+  assert.throws(
+    () => chart(chartRoot(chartGroup("scatterChart", hugeAttr)), { cellBudget: createChartCellBudget(100, 128) }),
+    isArchiveLimit,
+  );
+  const tracked = createChartCellBudget(100, 100);
+  const parsed = chart(
+    chartRoot(chartGroup("barChart", literalSeries(0, 0, "SeriesA", [1, 2])), titleTag("RevTitle")),
+    { cellBudget: tracked },
+  );
+  assert.equal(parsed.title, "RevTitle");
+  assert.equal(parsed.series[0].name, "SeriesA");
+  assert.equal(parsed.series[0].numFmt, "0.00");
+  // "RevTitle"(8) + "SeriesA"(7) + "A"(1) + "B"(1) + "0.00"(4) = 21 bytes charged.
+  assert.equal(tracked.remainingTextBytes, 79);
 });

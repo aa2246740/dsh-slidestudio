@@ -2,6 +2,13 @@
 // Pure ES module: every browser global (crypto, storage, document, fetch, timers)
 // is injectable so node tests can drive it without a DOM.
 import { t } from "./i18n.js";
+export {
+  discardUnreadBody,
+  fetchJsonOrDiscard,
+  fetchJsonWithTimeout,
+  fetchWithTimeout,
+  GENERATION_POLL_TIMEOUT_MS,
+} from "./client-fetch.js";
 
 /** @typedef {Record<string, unknown>} Dict */
 /** @typedef {{ randomUUID?: () => string, getRandomValues?: (a: Uint8Array<ArrayBuffer>) => unknown }} CryptoLike */
@@ -277,89 +284,6 @@ export function bindGenerationLiveSse(source, handlers) {
   };
   source.onmessage = (ev) => onMessage(ev.data);
   source.addEventListener?.("agent-status", (ev) => onMessage(/** @type {MessageEvent} */ (ev).data, true));
-}
-
-/** @param {string} message */
-function timeoutError(message) {
-  const error = new Error(message);
-  error.name = "TimeoutError";
-  return error;
-}
-
-/**
- * `fetch` with a deadline. The request is aborted through an AbortController
- * after `timeoutMs`; a caller signal still aborts it earlier. A timeout rejects
- * with an Error named "TimeoutError" (transient per transientAiReviewStateError).
- * @param {string | URL} input
- * @param {RequestInit} [init]
- * @param {{ timeoutMs?: number, fetchImpl?: typeof fetch, timers?: TimersLike }} [options]
- * @returns {Promise<Response>}
- */
-export async function fetchWithTimeout(input, init = {}, options = {}) {
-  const { timeoutMs = 15_000, fetchImpl = globalThis.fetch } = options;
-  const timers = /** @type {TimersLike} */ (options.timers ?? globalThis);
-  const message = () => t("请求超时（{seconds} 秒）", { seconds: timeoutMs / 1000 });
-  const controller = new AbortController();
-  const outer = init.signal;
-  let timedOut = false;
-  const onOuterAbort = () => controller.abort(outer?.reason);
-  if (outer?.aborted) controller.abort(outer.reason);
-  else outer?.addEventListener("abort", onOuterAbort, { once: true });
-  const timer = timers.setTimeout(() => {
-    timedOut = true;
-    controller.abort(timeoutError(message()));
-  }, timeoutMs);
-  try {
-    return await fetchImpl(input, { ...init, signal: controller.signal });
-  } catch (error) {
-    if (timedOut) throw timeoutError(message());
-    throw error;
-  } finally {
-    timers.clearTimeout(timer);
-    outer?.removeEventListener("abort", onOuterAbort);
-  }
-}
-
-/**
- * Release the body of a response the caller will not read. A chunked 502 from
- * a proxy with no upstream otherwise keeps the connection open, which blocks
- * network-idle waits (headless page capture) and leaks a socket.
- * @param {Pick<Response, "body" | "bodyUsed"> | null | undefined} response
- */
-export async function discardUnreadBody(response) {
-  if (!response || response.bodyUsed || !response.body) return;
-  try {
-    await response.body.cancel();
-  } catch {
-    // Already closed or errored: nothing left to release.
-  }
-}
-
-/**
- * GET a JSON document; a non-OK status cancels the unread body and yields
- * `null` instead of throwing, so optional data (for example `/slides/catalog`
- * when no kernel listens) degrades to "not loaded yet".
- * @param {string | URL} input
- * @param {{ timeoutMs?: number, fetchImpl?: typeof fetch, timers?: TimersLike }} [options]
- * @returns {Promise<{ ok: true, status: number, data: unknown } | { ok: false, status: number, data: null }>}
- */
-export async function fetchJsonOrDiscard(input, options = {}) {
-  /** @type {Response} */
-  let response;
-  try {
-    response = await fetchWithTimeout(input, {}, options);
-  } catch {
-    return { ok: false, status: 0, data: null };
-  }
-  if (!response.ok) {
-    await discardUnreadBody(response);
-    return { ok: false, status: response.status, data: null };
-  }
-  try {
-    return { ok: true, status: response.status, data: await response.json() };
-  } catch {
-    return { ok: false, status: response.status, data: null };
-  }
 }
 
 /**

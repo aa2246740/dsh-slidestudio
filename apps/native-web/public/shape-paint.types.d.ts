@@ -19,4 +19,5 @@ export type ShapePaintInput = Partial<
 
 declare global {
   function shapePaintMarkup(element: unknown): string | null;
+  function adjustHandleScaleX(shapeName: string | undefined, w: number, h: number): number;
 }

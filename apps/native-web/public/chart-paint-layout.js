@@ -17,6 +17,26 @@ import { escapeHtmlText } from "./rich-text-editor.js";
 /** @type {ChartRuntime | null} */
 let runtime = null;
 
+/** The default span floor: a collapsed scale never divides by zero. @param {number} span */
+const flooredSpan = (span) => Math.max(1e-9, span);
+
+/**
+ * Where `value` sits on a `min`..`max` scale (0 at `min`, 1 at `max`). Finite even when `max - min` or `value - min`
+ * overflows a double (e.g. ±Number.MAX_VALUE): both are halved then, which keeps their ratio. `divisor` turns the span
+ * into the denominator (by default floored at 1e-9).
+ * @param {number} value @param {number} min @param {number} max @param {(span: number) => number} [divisor]
+ */
+export function scaleFraction(value, min, max, divisor = flooredSpan) {
+  let span = max - min;
+  let offset = value - min;
+  if (!Number.isFinite(span) || !Number.isFinite(offset)) {
+    span = max / 2 - min / 2;
+    offset = value / 2 - min / 2;
+  }
+  const fraction = offset / divisor(span);
+  return Number.isFinite(fraction) ? fraction : 0;
+}
+
 /**
  * Hand the painters the shared chart runtime. Call once before the first chart paints.
  * @param {ChartRuntime} next

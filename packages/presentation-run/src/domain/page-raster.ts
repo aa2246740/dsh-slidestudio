@@ -7,6 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { writeFileAtomic } from "./atomic-file.js";
 import { mediaId } from "./media-store.js";
+import { installSvgGradientSampler, type SvgGradientSampler } from "./page-raster-gradient.js";
 import {
   repoPlaywrightRuntimeFile,
   resolvePlaywrightRuntime,
@@ -168,6 +169,7 @@ export type RasterPage = {
 };
 
 export async function readRenderedLayout(page: RasterPage): Promise<PageLayoutDiagnostics> {
+  await page.evaluate(installSvgGradientSampler);
   const snapshot = await page.evaluate<RenderedLayoutSnapshot>(async () => {
     const fonts = document.fonts;
     if (fonts) await fonts.ready;
@@ -242,6 +244,8 @@ export async function readRenderedLayout(page: RasterPage): Promise<PageLayoutDi
       css: string;
       source: string;
       layers: SolidPaint[];
+      /** A mark painted after the run covers the sample point, so the glyph and its halo are hidden. */
+      occludesText?: true;
       textGroup?: {
         rawBackground: Rgba;
         under: Rgba;
@@ -277,17 +281,20 @@ export async function readRenderedLayout(page: RasterPage): Promise<PageLayoutDi
         };
       }
       if (typeof SVGGeometryElement !== "undefined" && element instanceof SVGGeometryElement) {
+        const fillOpacity = clampAlpha(Number(computed.fillOpacity));
+        if (fillOpacity === 0) return undefined;
         const fillCss = computed.fill.trim();
         if (/^url\(/i.test(fillCss)) {
           return { kind: "unresolved", source: `${tag}:fill-image` };
         }
         const fill = parseColor(fillCss);
         if (fill && fill.a > 0) {
-          const color = { ...fill, a: clampAlpha(fill.a * opacity) };
+          const rawColor = { ...fill, a: clampAlpha(fill.a * fillOpacity) };
+          const color = { ...rawColor, a: clampAlpha(rawColor.a * opacity) };
           return {
             kind: "solid",
             element,
-            rawColor: fill,
+            rawColor,
             opacity,
             color,
             css: fillCss,
@@ -326,35 +333,124 @@ export async function readRenderedLayout(page: RasterPage): Promise<PageLayoutDi
       }
       return undefined;
     };
+    /** SVG paints in document order, so a mark after the run in the same SVG is above it, never its background. */
+    const paintedAfter = (svg: SVGSVGElement | null, runElement: Element, candidate: Element) =>
+      svg !== null &&
+      svg.contains(candidate) &&
+      (runElement.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    /**
+     * How much a url(#id) fill covers what is under it at screen point (x, y): an SVG gradient by the color it paints
+     * there (see page-raster-gradient.ts), any other paint server by its fill opacity alone.
+     */
+    const urlFillCover = (element: Element, fillCss: string, x: number, y: number): Rgba => {
+      const computed = getComputedStyle(element);
+      const alpha = clampAlpha(Number(computed.fillOpacity)) * opacityThrough(element);
+      const id = fillCss.match(/#([^"')\s]+)["']?\s*\)/)?.[1];
+      const server = id ? document.getElementById(id) : null;
+      const tag = server?.tagName.toLowerCase();
+      if (!server || (tag !== "lineargradient" && tag !== "radialgradient"))
+        return { r: 128, g: 128, b: 128, a: alpha };
+      const sampler = (window as unknown as { __dshSvgGradientPaint?: SvgGradientSampler }).__dshSvgGradientPaint;
+      // Without the sampler the gradient is assumed opaque, so a cover is never missed.
+      const paint = sampler ? sampler(server, element, x, y) : { r: 128, g: 128, b: 128, a: 1 };
+      return { ...paint, a: alpha * paint.a };
+    };
+    /** What an SVG mark painted after the run lays over the glyph, or undefined when it paints nothing there. */
+    const coverOf = (occluder: Element, x: number, y: number): { color: Rgba; source: string } | undefined => {
+      const paint = paintOnElement(occluder);
+      if (paint?.kind === "solid") return { color: paint.color, source: paint.source };
+      if (paint?.kind !== "unresolved" || !paint.source.endsWith(":fill-image")) return undefined;
+      return { color: urlFillCover(occluder, getComputedStyle(occluder).fill.trim(), x, y), source: paint.source };
+    };
+    /**
+     * An opaque or mostly opaque SVG mark (solid or gradient) painted after the run that covers the sample point hides the
+     * glyph. It is reported as a text group whose glyph contributes nothing, so the visible text equals the mark and the
+     * contrast check fails at 1:1.
+     */
+    const occlusionOf = (occluders: readonly Element[], x: number, y: number): ResolvedPaint | undefined => {
+      for (const occluder of occluders) {
+        const cover = coverOf(occluder, x, y);
+        if (!cover || cover.color.a < 0.5) continue;
+        const color = { ...cover.color, a: 1 };
+        return {
+          kind: "resolved",
+          color,
+          css: colorCss(color),
+          source: `${cover.source}:occludes-text`,
+          layers: [],
+          occludesText: true,
+          textGroup: { rawBackground: color, under: color, commonOpacity: 1, foregroundOnlyOpacity: 0 },
+        };
+      }
+      return undefined;
+    };
+    /**
+     * The halo an SVG label paints behind its own fill (paint-order: stroke), or undefined. Thin outlines are ignored:
+     * only a stroke at least 2 units wide surrounds each glyph with a band of its color.
+     */
+    const svgTextHalo = (run: Element, computed: CSSStyleDeclaration): Rgba | undefined => {
+      if (run.namespaceURI !== "http://www.w3.org/2000/svg") return undefined;
+      const order = computed.paintOrder.trim().split(/\s+/);
+      const strokeIndex = order.indexOf("stroke");
+      const fillIndex = order.indexOf("fill");
+      if (strokeIndex < 0 || (fillIndex >= 0 && fillIndex < strokeIndex)) return undefined;
+      if (!(Number.parseFloat(computed.strokeWidth) >= 2)) return undefined;
+      const stroke = parseColor(computed.stroke.trim());
+      const alpha = stroke ? clampAlpha(stroke.a * clampAlpha(Number(computed.strokeOpacity))) : 0;
+      return stroke && alpha > 0 ? { ...stroke, a: alpha } : undefined;
+    };
+    function enableSvgHitTesting(svg: SVGSVGElement | null) {
+      if (!svg) return undefined;
+      const priorValue = svg.style.pointerEvents;
+      const priorPriority = svg.style.getPropertyPriority("pointer-events");
+      svg.style.setProperty("pointer-events", "visiblePainted", "important");
+      return () => svg.style.setProperty("pointer-events", priorValue, priorPriority);
+    }
     const backgroundAt = (
       textRoot: HTMLElement,
       runElement: Element,
       x: number,
       y: number,
     ): ResolvedPaint | UnresolvedPaint | undefined => {
-      const svgRun = runElement.namespaceURI === "http://www.w3.org/2000/svg";
+      const svg = runElement instanceof SVGElement ? runElement.ownerSVGElement : null;
       const ownLayers: Element[] = [];
       // SVG text fill is foreground, never its own background. Keep the rest
       // of the chart visible so a label over a bar samples that bar's fill.
-      let current: Element | null = svgRun ? runElement.parentElement : runElement;
+      let current: Element | null = svg ? runElement.parentElement : runElement;
       while (current && textRoot.contains(current)) {
         ownLayers.push(current);
         if (current === textRoot) break;
         current = current.parentElement;
       }
-      const hiddenTarget = svgRun ? runElement : textRoot;
+      const hiddenTarget = svg ? runElement : textRoot;
       const styledTarget = hiddenTarget as HTMLElement | SVGElement;
       const priorVisibility = styledTarget.style.visibility;
       styledTarget.style.visibility = "hidden";
+      // Hit-test the SVG even when the editor disables pointer input for it.
+      const restoreSvgHitTesting = enableSvgHitTesting(svg);
       try {
-        const underLayers = document
-          .elementsFromPoint(x, y)
-          .filter((candidate) => candidate !== hiddenTarget && !hiddenTarget.contains(candidate));
-        const resolved = resolvePaintStack([...ownLayers, ...underLayers]);
+        const hits = document.elementsFromPoint(x, y).filter((candidate) => {
+          if (candidate === hiddenTarget || hiddenTarget.contains(candidate)) return false;
+          if (!(svg && svg.contains(candidate) && candidate instanceof SVGGeometryElement)) return true;
+          const matrix = candidate.getScreenCTM();
+          return matrix !== null && candidate.isPointInFill(new DOMPoint(x, y).matrixTransform(matrix.inverse()));
+        });
+        const occluded = occlusionOf(
+          hits.filter((candidate) => paintedAfter(svg, runElement, candidate)),
+          x,
+          y,
+        );
+        if (occluded) return occluded;
+        const underLayers = hits.filter((candidate) => !paintedAfter(svg, runElement, candidate));
+        // The chart wrapper is painted behind its SVG marks. Prepending it
+        // would hide the fill of the bar, slice, or label backing below a glyph.
+        const chartLayers = svg ? underLayers.filter((candidate) => textRoot.contains(candidate)) : [];
+        const candidates = [...new Set([...chartLayers, ...ownLayers, ...underLayers])];
+        const resolved = resolvePaintStack(candidates);
         if (!resolved || resolved.kind === "unresolved") return resolved;
         const sharedIndex = resolved.layers.findIndex(
-          (layer, index) =>
-            index < ownLayers.length && (layer.element === runElement || layer.element.contains(runElement)),
+          (layer) =>
+            ownLayers.includes(layer.element) && (layer.element === runElement || layer.element.contains(runElement)),
         );
         if (sharedIndex < 0) return resolved;
         const shared = resolved.layers[sharedIndex]!;
@@ -373,8 +469,44 @@ export async function readRenderedLayout(page: RasterPage): Promise<PageLayoutDi
         };
       } finally {
         styledTarget.style.visibility = priorVisibility;
+        restoreSvgHitTesting?.();
       }
     };
+    /**
+     * The glyph and background pixels a reader sees. A label's own halo sits between its fill and whatever is under it,
+     * unless a later mark hides both.
+     */
+    function visibleTextPair(foreground: Rgba, background: ResolvedPaint, run: Element, halo: Rgba | undefined) {
+      const ownHalo = background.occludesText ? undefined : halo;
+      const source = ownHalo ? `${background.source} + text:paint-order-stroke` : background.source;
+      const group = background.textGroup;
+      if (!group) {
+        const runOpacity = opacityThrough(run);
+        const opaqueBackground = { ...background.color, a: 1 };
+        const visibleBackground = ownHalo
+          ? composite({ ...ownHalo, a: clampAlpha(ownHalo.a * runOpacity) }, opaqueBackground)
+          : background.color;
+        const visibleForeground = composite(
+          { ...foreground, a: clampAlpha(foreground.a * runOpacity) },
+          { ...visibleBackground, a: 1 },
+        );
+        return { visibleForeground, visibleBackground, source };
+      }
+      const { foregroundOnlyOpacity, commonOpacity } = group;
+      const under = { ...group.under, a: 1 };
+      const rawBackground = ownHalo
+        ? composite({ ...ownHalo, a: clampAlpha(ownHalo.a * foregroundOnlyOpacity) }, group.rawBackground)
+        : group.rawBackground;
+      const localTextPixel = composite(
+        { ...foreground, a: clampAlpha(foreground.a * foregroundOnlyOpacity) },
+        rawBackground,
+      );
+      return {
+        visibleForeground: composite({ ...localTextPixel, a: clampAlpha(localTextPixel.a * commonOpacity) }, under),
+        visibleBackground: composite({ ...rawBackground, a: clampAlpha(rawBackground.a * commonOpacity) }, under),
+        source,
+      };
+    }
     function sampleTextRun(node: HTMLElement, textRun: Text) {
       let unresolved: string | undefined;
       let worst:
@@ -403,6 +535,7 @@ export async function readRenderedLayout(page: RasterPage): Promise<PageLayoutDi
         unresolved ??= `${run.tagName.toLowerCase()}:foreground-${foregroundCss || "unknown"}`;
         return { unresolved, worst };
       }
+      const halo = svgTextHalo(run, computed);
       const fontSize = Number.parseFloat(computed.fontSize) || 0;
       const parsedWeight = Number.parseInt(computed.fontWeight, 10);
       const fontWeight = Number.isFinite(parsedWeight) ? parsedWeight : computed.fontWeight === "bold" ? 700 : 400;
@@ -419,36 +552,7 @@ export async function readRenderedLayout(page: RasterPage): Promise<PageLayoutDi
             unresolved ??= background.source;
             return { unresolved, worst };
           }
-          let visibleBackground = background.color;
-          let visibleForeground: Rgba;
-          if (background.textGroup) {
-            const localTextPixel = composite(
-              {
-                ...foreground,
-                a: clampAlpha(foreground.a * background.textGroup.foregroundOnlyOpacity),
-              },
-              background.textGroup.rawBackground,
-            );
-            visibleBackground = composite(
-              {
-                ...background.textGroup.rawBackground,
-                a: clampAlpha(background.textGroup.rawBackground.a * background.textGroup.commonOpacity),
-              },
-              { ...background.textGroup.under, a: 1 },
-            );
-            visibleForeground = composite(
-              {
-                ...localTextPixel,
-                a: clampAlpha(localTextPixel.a * background.textGroup.commonOpacity),
-              },
-              { ...background.textGroup.under, a: 1 },
-            );
-          } else {
-            visibleForeground = composite(
-              { ...foreground, a: clampAlpha(foreground.a * opacityThrough(run)) },
-              { ...background.color, a: 1 },
-            );
-          }
+          const { visibleForeground, visibleBackground, source } = visibleTextPair(foreground, background, run, halo);
           const ratio = contrast(visibleForeground, visibleBackground);
           if (!worst || ratio - required < worst.ratio - worst.required) {
             worst = {
@@ -456,7 +560,7 @@ export async function readRenderedLayout(page: RasterPage): Promise<PageLayoutDi
               required,
               foreground: colorCss(visibleForeground),
               background: colorCss(visibleBackground),
-              source: background.source,
+              source,
             };
           }
         }

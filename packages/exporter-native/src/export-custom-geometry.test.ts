@@ -92,6 +92,33 @@ const borderedShape: PptdElement = {
 };
 
 describe("custom path export (custGeom)", () => {
+  it("exports explicit roundRect radius adjustments, including zero", async () => {
+    const project = customProject(
+      "Rounded presets",
+      [30000, 0, undefined].map((adjustment, index) => ({
+        elementId: `rounded-${index}`,
+        elementType: "shape",
+        shapeName: "roundRect",
+        bounds: [20, 20 + index * 60, 904, 58],
+        adjustments: adjustment === undefined ? undefined : [adjustment],
+        fill: { type: "solid", color: "#234567" },
+      })),
+    );
+    try {
+      const result = await exportProjectToPptx(project);
+      const xml = await slideXml(result.data);
+      for (const [index, adjustment] of [30000, 0].entries()) {
+        assert.match(
+          namedShape(xml, `rounded-${index}`),
+          new RegExp(`<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adjustment}"/>`),
+        );
+      }
+      assert.doesNotMatch(namedShape(xml, "rounded-2"), /<a:gd name="adj"/);
+    } finally {
+      fs.rmSync(project.rootDir, { recursive: true, force: true });
+    }
+  });
+
   it("emits one custGeom per shape with the model's path size and segment counts", async () => {
     const project = customProject("自定义路径", [solidShape, gradientShape, borderedShape]);
     const result = await exportProjectToPptx(project);

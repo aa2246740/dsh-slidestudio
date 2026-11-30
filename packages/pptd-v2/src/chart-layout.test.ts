@@ -104,6 +104,25 @@ describe("niceScale", () => {
     assert.ok(scale.ticks.length >= 3);
   });
 
+  it("formats fractional steps above one and below the data-label precision", () => {
+    const primary = niceScale([0, 12], { includeZero: true });
+    assert.equal(primary.step, 2.5);
+    assert.equal(chartNumberFormatCode(primary.tickDecimals), "#,##0.0");
+    assert.deepEqual(
+      primary.ticks.map((tick) => formatChartValue(tick, primary.tickDecimals)),
+      ["0.0", "2.5", "5.0", "7.5", "10.0", "12.5"],
+    );
+
+    const secondary = alignedSecondaryScale([8e-7], primary);
+    assert.equal(secondary.step, 2e-7);
+    assert.equal(chartNumberFormatCode(secondary.tickDecimals), "#,##0.0000000");
+    assert.deepEqual(
+      secondary.ticks.map((tick) => formatChartValue(tick, secondary.tickDecimals)),
+      // A sub-1e-6 step reads the whole axis in compact exponent form instead of mixing it with fixed decimals.
+      ["0", "2e-7", "4e-7", "6e-7", "8e-7", "1e-6"],
+    );
+  });
+
   it("scales large values with a round step", () => {
     const scale = niceScale([1_234_567], { includeZero: true });
     assert.ok(scale.max >= 1_234_567);
@@ -122,6 +141,74 @@ describe("niceScale", () => {
     const secondary = alignedSecondaryScale([0.2, 0.9], primary);
     assert.equal(secondary.ticks.length, primary.ticks.length);
   });
+
+  it("puts every secondary tick on a primary gridline with the smallest nice step", () => {
+    const primary = niceScale([0, 12], { includeZero: true });
+    assert.equal(primary.ticks.length, 6);
+    const cases: Array<[number[], number, number]> = [
+      // values, expected step, expected max
+      [[0.82, 0.9], 0.2, 1],
+      [[1, 1.3, 2], 0.5, 2.5],
+      [[39.9, 9.8], 10, 50],
+      [[1200, 950], 250, 1250],
+      [[-7, 3], 2.5, 5],
+    ];
+    for (const [values, step, max] of cases) {
+      const secondary = alignedSecondaryScale(values, primary);
+      assert.equal(secondary.ticks.length, primary.ticks.length, `${values} tick count`);
+      assert.equal(secondary.step, step, `${values} step`);
+      assert.equal(secondary.max, max, `${values} max`);
+      assert.ok(secondary.min <= Math.min(0, ...values) && secondary.max >= Math.max(...values));
+      // Same relative position as the primary gridline of the same index.
+      secondary.ticks.forEach((tick, index) => {
+        const rel = (tick - secondary.min) / (secondary.max - secondary.min);
+        const primaryRel = (primary.ticks[index]! - primary.min) / (primary.max - primary.min);
+        assert.ok(Math.abs(rel - primaryRel) < 1e-9, `${values} tick ${index}`);
+      });
+    }
+    const quarter = alignedSecondaryScale([11], primary);
+    assert.equal(quarter.step, 2.5);
+    assert.equal(quarter.tickDecimals, 1);
+    assert.equal(chartNumberFormatCode(quarter.tickDecimals), "#,##0.0");
+  });
+
+  it("never rounds a near-overflow axis past Number.MAX_VALUE", () => {
+    for (const values of [[Number.MAX_VALUE], [-Number.MAX_VALUE, Number.MAX_VALUE], [1.7e308, 0]]) {
+      const scale = niceScale(values, { includeZero: true });
+      assert.ok([scale.min, scale.max, ...scale.ticks].every(Number.isFinite), `${values}: ${scale.ticks}`);
+      assert.ok(scale.max >= Math.max(...values) && scale.min <= Math.min(0, ...values), `${values} covers data`);
+    }
+  });
+
+  it("keeps subnormal and near-overflow secondary ranges strictly increasing and finite", () => {
+    const primary = niceScale([0, 12], { includeZero: true });
+    const cases: number[][] = [
+      [Number.MIN_VALUE],
+      [5e-324, 1e-320],
+      [-3e-322, 2e-310],
+      [1e-307],
+      [3e-318],
+      [-1e308, 1e308],
+      [-Number.MAX_VALUE, Number.MAX_VALUE],
+      [Number.MAX_VALUE],
+    ];
+    for (const values of cases) {
+      const secondary = alignedSecondaryScale(values, primary);
+      const label = values.join(",");
+      assert.equal(secondary.ticks.length, primary.ticks.length, `${label} tick count`);
+      assert.ok(secondary.ticks.every(Number.isFinite), `${label} finite: ${secondary.ticks}`);
+      assert.ok(secondary.step > 0 && Number.isFinite(secondary.step), `${label} step ${secondary.step}`);
+      secondary.ticks.slice(1).forEach((tick, index) => {
+        assert.ok(tick > secondary.ticks[index]!, `${label} strictly increasing: ${secondary.ticks}`);
+      });
+      assert.ok(
+        secondary.min <= Math.min(0, ...values) && secondary.max >= Math.max(...values),
+        `${label} covers data`,
+      );
+      assert.ok(secondary.max < 1 || values.some((v) => v >= 1), `${label} must not collapse to 0..5`);
+      for (const tick of secondary.ticks) assert.ok(formatChartValue(tick, secondary.tickDecimals).length > 0);
+    }
+  });
 });
 
 describe("chart number formatting", () => {
@@ -139,6 +226,29 @@ describe("chart number formatting", () => {
     assert.equal(formatChartValue(-4, 0, { signed: true }), "−4");
     assert.equal(formatChartValue(4, 0, { signed: true }), "+4");
     assert.equal(formatChartValue(0, 0, { signed: true }), "0");
+  });
+
+  it("writes magnitudes from 1e15 and non-zero ones below 1e-6 in compact exponent form", () => {
+    assert.equal(formatChartValue(1e308), "1e+308");
+    assert.equal(formatChartValue(-1e308, 0), "−1e+308");
+    assert.equal(formatChartValue(Number.MAX_VALUE), "1.8e+308");
+    assert.equal(formatChartValue(-Number.MAX_VALUE, 0), "−1.8e+308");
+    assert.equal(formatChartValue(1.25e16, 0), "1.25e+16");
+    assert.equal(formatChartValue(1e15), "1e+15");
+    assert.equal(formatChartValue(5e-7, 7), "5e-7");
+    assert.equal(formatChartValue(1e308, 0, { signed: true }), "+1e+308");
+    assert.equal(formatChartValue(1e-7, 3), "1e-7", "a sub-1e-6 data label is not rounded away to 0.000");
+    for (const value of [1e308, -Number.MAX_VALUE, 1.25e16, 5e-7]) {
+      assert.ok(formatChartValue(value).length <= 10, `${value} stays short`);
+    }
+    // Business values from 1e-6 up to (but excluding) 1e15 keep their full form.
+    assert.equal(formatChartValue(999_999_999_999_999), "999,999,999,999,999");
+    assert.equal(formatChartValue(123_456_789_012.5, 1), "123,456,789,012.5");
+    assert.equal(formatChartValue(0.000001, 6), "0.000001");
+    assert.equal(formatChartValue(0.42, 2), "0.42");
+    assert.equal(formatChartValue(12.5, 1), "12.5");
+    assert.equal(formatChartValue(0, 3), "0.000");
+    assert.equal(formatChartValue(5e-301, 301), "5e-301", "a sub-1e-100 step keeps its full exponent text");
   });
 
   it("keeps the minus sign of a negative value whether or not it is signed", () => {
@@ -225,6 +335,18 @@ describe("chartLayout", () => {
     widestCategoryLabel: "类目",
     categoryCount: 3,
   };
+
+  it("caps huge tick reserves so a ±1e308 secondary axis keeps a positive plot inside the bounds", () => {
+    // Tick texts are compact now; a spelled-out 309-digit label still must not push the plot out of the chart.
+    const huge = `−${"9".repeat(309)}`;
+    const layout = chartLayout(
+      { w: 700, h: 300 },
+      { ...base, widestTickLabel: huge, hasSecondaryAxis: true, widestSecondaryTickLabel: huge },
+    );
+    assert.ok(measureChartText(huge, CHART_TEXT_PX.tick) > 700, "the tick text alone is wider than the chart");
+    assert.ok(layout.plot.w > 200, `plot keeps a readable width: ${layout.plot.w}`);
+    assert.ok(layout.plot.x >= 0 && layout.plot.x + layout.plot.w <= 700, JSON.stringify(layout.plot));
+  });
 
   it("keeps plot inside bounds without a legend", () => {
     const layout = chartLayout({ w: 400, h: 300 }, { ...base, title: "标题" });

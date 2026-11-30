@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DERIVATIVE_SCHEMA, PARSER_IDS } from "./derivative.mjs";
+import { DERIVATIVE_SCHEMA, PARSER_IDS, PARSER_REVISIONS } from "./derivative.mjs";
 import { EMBEDDED_IMAGES_VERSION } from "./embedded-images.mjs";
 import { TEMPLATE_KIT_SCHEMA, TEMPLATE_KIT_VERSION, kitCurrent } from "./parsers/pptx-kit-record.mjs";
 import { reusableDerivative } from "./reuse-policy.mjs";
@@ -13,7 +13,7 @@ import { reusableDerivative } from "./reuse-policy.mjs";
  * @typedef {{sheets: {name: string, rowCount: number, rows: unknown[]}[], charts?: unknown[]}} TestTable
  * @typedef {{
  *   meta: {parserId: string},
- *   derivative: {schema: string, kind: string, source: {detectedMime: string}, parser: {id: string},
+ *   derivative: {schema: string, kind: string, source: {detectedMime: string}, parser: {id: string, revision?: number},
  *     summary: {zh: string}, warnings: {code: string, message: string}[],
  *     document: TestDocument, table?: TestTable},
  * }} TestRecord a stored record with only the fields the reuse policy reads
@@ -130,6 +130,7 @@ test("non-PDF records are not judged by the PDF low-text wording rule", () => {
   record.derivative.source.detectedMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   record.meta.parserId = PARSER_IDS.docx;
   record.derivative.parser.id = PARSER_IDS.docx;
+  record.derivative.parser.revision = PARSER_REVISIONS[PARSER_IDS.docx];
   // The current charts list shape: only the PDF wording rule could make this
   // stale, and that rule does not apply to Word records.
   record.derivative.document.charts = [];
@@ -157,6 +158,7 @@ test("VAL-PDF-008: a non-tables document (docx) without a tables list is not jud
   record.derivative.source.detectedMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   record.meta.parserId = PARSER_IDS.docx;
   record.derivative.parser.id = PARSER_IDS.docx;
+  record.derivative.parser.revision = PARSER_REVISIONS[PARSER_IDS.docx];
   record.derivative.document.charts = [];
   assert.equal(isReusable(record), true);
 });
@@ -167,6 +169,7 @@ function docxRecord() {
   record.derivative.source.detectedMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   record.meta.parserId = PARSER_IDS.docx;
   record.derivative.parser.id = PARSER_IDS.docx;
+  record.derivative.parser.revision = PARSER_REVISIONS[PARSER_IDS.docx];
   record.derivative.document.charts = [];
   return record;
 }
@@ -179,6 +182,7 @@ function xlsxRecord() {
   record.derivative.source.detectedMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   record.meta.parserId = PARSER_IDS.xlsx;
   record.derivative.parser.id = PARSER_IDS.xlsx;
+  record.derivative.parser.revision = PARSER_REVISIONS[PARSER_IDS.xlsx];
   record.derivative.table = { sheets: [{ name: "指标", rowCount: 1, rows: [] }], charts: [] };
   return record;
 }
@@ -223,7 +227,7 @@ function templateRecord(deck = {}) {
       schema: DERIVATIVE_SCHEMA,
       kind: "deck-template",
       source: { detectedMime: PPTX_MIME },
-      parser: { id: PARSER_IDS.pptx },
+      parser: { id: PARSER_IDS.pptx, revision: PARSER_REVISIONS[PARSER_IDS.pptx] },
       summary: { zh: "PPTX 模板" },
       warnings: [],
       "deck-template": {
@@ -266,4 +270,18 @@ test("VAL-KIT-003: a kit from another version or with a damaged pointer is repar
 
 test("a template kit never makes a non-template record stale", () => {
   assert.equal(isReusable(pdfRecord()), true);
+});
+
+test("records parsed under an older OOXML chart parser revision are reparsed on re-upload", () => {
+  for (const makeRecord of [() => templateRecord(), () => docxRecord(), () => xlsxRecord()]) {
+    const missingRevision = makeRecord();
+    delete (/** @type {{revision?: number}} */ (missingRevision.derivative.parser).revision);
+    assert.equal(isReusable(missingRevision), false);
+
+    const oldRevision = makeRecord();
+    /** @type {{revision?: number}} */ (oldRevision.derivative.parser).revision = 1;
+    assert.equal(isReusable(oldRevision), false);
+
+    assert.equal(isReusable(makeRecord()), true);
+  }
 });

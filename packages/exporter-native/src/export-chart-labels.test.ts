@@ -27,9 +27,31 @@ describe("export-native: data labels follow labels:false in the final chart XML"
       chart("doughnut-on", [{ type: "doughnut", name: "甲", encode: { x: "类别", y: "甲" } }]),
     ]);
     const flags = labelFlagsOn(doughnut!);
+    assert.doesNotMatch(doughnut!, /<c:dLblPos\b/);
+    const pointLabels = doughnut!.match(/<c:dLbl>[\s\S]*?<\/c:dLbl>/g) ?? [];
+    assert.ok(pointLabels.length > 0, "exported native point labels");
+    for (const label of pointLabels) {
+      assert.match(label, /<c:spPr><a:solidFill><a:srgbClr val="FFFFFF"\/><\/a:solidFill><\/c:spPr>/);
+      assert.match(label, /<c:txPr>[\s\S]*?<a:srgbClr val="1F2937"\/>/);
+    }
     assert.ok(flags.includes("showCatName"), `category label on: ${flags}`);
     assert.ok(flags.includes("showPercent"), `percent label on: ${flags}`);
     assert.ok(!flags.includes("showVal"), `value label stays off: ${flags}`);
+  });
+
+  it("backs doughnut labels on a dark chart with the chart surface and light ink", async () => {
+    const [doughnut] = await exportChartParts([
+      chart("doughnut-dark", [{ type: "doughnut", name: "甲", encode: { x: "类别", y: "甲" } }], {
+        background: { type: "solid", color: "#0B2A3A" },
+      }),
+    ]);
+    const pointLabels = doughnut!.match(/<c:dLbl>[\s\S]*?<\/c:dLbl>/g) ?? [];
+    assert.ok(pointLabels.length > 0, "exported native point labels");
+    for (const label of pointLabels) {
+      assert.match(label, /<c:spPr><a:solidFill><a:srgbClr val="0B2A3A"\/><\/a:solidFill><\/c:spPr>/);
+      assert.match(label, /<c:txPr>[\s\S]*?<a:srgbClr val="F8FAFC"\/>/);
+      assert.doesNotMatch(label, /val="FFFFFF"/);
+    }
   });
 
   it("writes a labelled pie as the editor paints it: category and percent, never the value", async () => {

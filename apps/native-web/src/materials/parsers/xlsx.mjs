@@ -22,6 +22,7 @@ import {
   parseXml,
   resolvePartPath,
 } from "./ooxml.mjs";
+import { createChartCellBudget } from "./pptx-charts.mjs";
 import { readSheetCharts } from "./office-charts.mjs";
 
 export const XLSX_MAX_SHEETS = 50;
@@ -104,6 +105,7 @@ export const xlsxParser = {
     const warnings = [];
     let cellTotal = 0;
     let totalRows = 0;
+    const chartCellBudget = createChartCellBudget();
     for (const ref of sheetRefs) {
       const sheetText = ref.part ? pkg.text(ref.part) : undefined;
       if (sheetText === undefined) throw new MaterialRejection("corrupt", CORRUPT_MESSAGE);
@@ -123,7 +125,7 @@ export const xlsxParser = {
       });
       // CAP-33: this sheet's embedded charts, if a drawing part carries any.
       const sheetRels = ref.part ? parseRels(pkg, ref.part) : new Map();
-      const sheetCharts = readSheetCharts(pkg, ref.part, sheetRels, ref.name);
+      const sheetCharts = readSheetCharts(pkg, ref.part, sheetRels, ref.name, chartCellBudget);
       charts.push(...sheetCharts.charts);
       warnings.push(...sheetCharts.warnings);
     }

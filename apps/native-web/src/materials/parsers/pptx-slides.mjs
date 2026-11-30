@@ -11,7 +11,7 @@ import {
 } from "./pptx-geometry.mjs";
 import { colorMapOf, gradientsOf, noteColors } from "./pptx-colors.mjs";
 import { resolveShapeFonts } from "./pptx-fonts.mjs";
-import { readChart } from "./pptx-charts.mjs";
+import { createChartCellBudget, readChart } from "./pptx-charts.mjs";
 import { diagramChars, diagramFrameBox, diagramText, readDiagram, takeDiagram } from "./ooxml-diagram.mjs";
 /** @typedef {import("./ooxml.mjs").DomNode} Node */
 /** @typedef {import("./pptx.mjs").Theme} Theme */
@@ -47,10 +47,11 @@ function isChartTitle(rich) {
  * @param {import("./ooxml.mjs").PackageReader} pkg @param {string} part @param {Node} root
  * @param {Map<string, import("./ooxml.mjs").PartRelationship>} rels
  * @param {import("./pptx-geometry.mjs").Shape[]} shapes
- * @param {{slide: number, theme: Theme, map: Record<string,string>, colors: Map<string,import("./pptx-colors.mjs").ColorUse>}} ctx
+ * @param {{slide: number, theme: Theme, map: Record<string,string>, colors: Map<string,import("./pptx-colors.mjs").ColorUse>,
+ *   chartCellBudget?: import("./pptx-charts.mjs").ChartCellBudget}} ctx
  */
 function readSlideCharts(pkg, part, root, rels, shapes, ctx) {
-  const { theme, map, colors } = ctx;
+  const { theme, map, colors, chartCellBudget } = ctx;
   /** @type {number[]} */ const chartSizes = [];
   /** @type {import("./pptx-geometry.mjs").Run[]} */ const chartRuns = [];
   const chartShapes = shapes.filter((shape) => shape.kind === "chart" || shape.sourceKind === "chart");
@@ -65,6 +66,8 @@ function readSlideCharts(pkg, part, root, rels, shapes, ctx) {
   const charts = [];
   for (const [relationshipId, rel] of rels) {
     if (rel.type !== "chart" || rel.external) continue;
+    // Only publish charts that the slide XML actually embeds; ignore leftover orphan rels.
+    if (!chartBoxes.has(relationshipId)) continue;
     const chartPart = resolvePartPath(part, rel.target),
       chartText = pkg.text(chartPart);
     if (!chartText) continue;
@@ -82,6 +85,7 @@ function readSlideCharts(pkg, part, root, rels, shapes, ctx) {
         external,
         theme,
         map,
+        cellBudget: chartCellBudget,
       }),
     );
     noteColors(chart, theme, map, colors, true);
@@ -111,7 +115,8 @@ function readSlideCharts(pkg, part, root, rels, shapes, ctx) {
  * @param {number} index @param {number} width @param {number} height
  * @param {Map<string,Context>} contexts @param {Theme|null} fallback
  * @param {Map<string,import("./pptx-colors.mjs").ColorUse>} colors
- * @param {import("./ooxml-diagram.mjs").DiagramBudget} [diagramBudget] */
+ * @param {import("./ooxml-diagram.mjs").DiagramBudget} [diagramBudget]
+ * @param {import("./pptx-charts.mjs").ChartCellBudget} [chartCellBudget] */
 export function readSlide(
   pkg,
   part,
@@ -122,6 +127,7 @@ export function readSlide(
   fallback,
   colors,
   diagramBudget = { count: 0, truncated: false },
+  chartCellBudget = createChartCellBudget(),
 ) {
   const text = pkg.text(part);
   if (text === undefined) return null;
@@ -143,6 +149,7 @@ export function readSlide(
     theme,
     map,
     colors,
+    chartCellBudget,
   });
   const tables = shapes.flatMap((shape, n) =>
     shape.table

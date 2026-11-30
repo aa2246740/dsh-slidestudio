@@ -1,3 +1,4 @@
+import { scaleFraction } from "./chart-paint-layout.js";
 import { escapeHtmlText } from "./rich-text-editor.js";
 
 /**
@@ -27,8 +28,7 @@ export function radarGeometry(plot) {
  */
 function radarPoint(geometry, scale, index, count, value) {
   const angle = -Math.PI / 2 + (index * 2 * Math.PI) / count;
-  const range = Math.max(1e-9, scale.max - scale.min);
-  const r = (geometry.radius * (value - scale.min)) / range;
+  const r = geometry.radius * scaleFraction(value, scale.min, scale.max);
   return { x: geometry.cx + r * Math.cos(angle), y: geometry.cy + r * Math.sin(angle), angle };
 }
 
@@ -44,7 +44,7 @@ export function paintRadarSvg(options) {
   const { cx, cy, radius } = geometry;
   const count = categories.length;
   /** @param {number} value */
-  const ringRadius = (value) => (radius * (value - scale.min)) / Math.max(1e-9, scale.max - scale.min);
+  const ringRadius = (value) => radius * scaleFraction(value, scale.min, scale.max);
   const grid = scale.ticks
     .map((tick) => {
       const ring = Array.from({ length: count }, (_, index) => {
