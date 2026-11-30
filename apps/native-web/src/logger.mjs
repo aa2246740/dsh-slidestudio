@@ -1,3 +1,3 @@
 import { createObservability } from "../../../scripts/lib/observability.mjs";
 
-export const diagnostics = createObservability({ app: "native-web", version: "0.3.4" });
+export const diagnostics = createObservability({ app: "native-web", version: "0.3.5" });

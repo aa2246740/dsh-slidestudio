@@ -352,3 +352,37 @@ test("an explicit unpainted line does not borrow the series area colour", () => 
   assert.equal(result.series[0].color, undefined);
   assert.equal(result.series[0].gradient, undefined);
 });
+
+test("reads single-level and multi-level OOXML multiLvlStrRef category caches", async () => {
+  const singleLvl =
+    `<c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Revenue</c:v></c:tx>` +
+    `<c:cat><c:multiLvlStrRef><c:f>Sheet1!$A$2:$A$5</c:f><c:multiLvlStrCache><c:ptCount val="4"/>` +
+    `<c:lvl><c:pt idx="0"><c:v>2025Q4</c:v></c:pt><c:pt idx="1"><c:v>2026Q1</c:v></c:pt>` +
+    `<c:pt idx="2"><c:v>2026Q2</c:v></c:pt><c:pt idx="3"><c:v>2026Q3</c:v></c:pt></c:lvl>` +
+    `</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>` +
+    `<c:val><c:numLit><c:ptCount val="4"/>` +
+    `<c:pt idx="0"><c:v>18.42</c:v></c:pt><c:pt idx="1"><c:v>16.85</c:v></c:pt>` +
+    `<c:pt idx="2"><c:v>21.64</c:v></c:pt><c:pt idx="3"><c:v>24.93</c:v></c:pt>` +
+    `</c:numLit></c:val></c:ser>`;
+  const parsed = await parsedChart(
+    chartGroup("barChart", '<c:barDir val="col"/><c:grouping val="clustered"/>' + singleLvl),
+  );
+  assert.deepEqual(parsed.series[0].categories, ["2025Q4", "2026Q1", "2026Q2", "2026Q3"]);
+  assert.deepEqual(parsed.series[0].values, [18.42, 16.85, 21.64, 24.93]);
+
+  const multiLvl =
+    `<c:ser><c:tx><c:v>LCOS</c:v></c:tx>` +
+    `<c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="5"/>` +
+    `<c:lvl><c:pt idx="0"><c:v>Q3</c:v></c:pt><c:pt idx="1"><c:v>Q4</c:v></c:pt>` +
+    `<c:pt idx="2"><c:v>Q1</c:v></c:pt><c:pt idx="4"><c:v>Q3</c:v></c:pt></c:lvl>` +
+    `<c:lvl><c:pt idx="0"><c:v>2025</c:v></c:pt><c:pt idx="2"><c:v>2026</c:v></c:pt></c:lvl>` +
+    `</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>` +
+    `<c:val><c:numLit><c:ptCount val="5"/><c:pt idx="0"><c:v>0.35</c:v></c:pt></c:numLit></c:val></c:ser>`;
+  const multi = chart(chartRoot(chartGroup("lineChart", multiLvl)));
+  assert.deepEqual(multi.series[0].categories, ["2025 / Q3", "2025 / Q4", "2026 / Q1", null, "2026 / Q3"]);
+
+  const oversize =
+    `<c:ser><c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="1000000000"/>` +
+    `<c:lvl><c:pt idx="0"><c:v>A</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat></c:ser>`;
+  assert.throws(() => chart(chartRoot(chartGroup("lineChart", oversize))), /图表缓存数据超出安全限制/);
+});

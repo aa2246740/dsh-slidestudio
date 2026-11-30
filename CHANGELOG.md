@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5 — 2026-11-30
+
+- OOXML multi-level chart category extraction (`@open-slidestudio/native-web`): updates `cachedValues` in `src/materials/parsers/pptx-charts.mjs` to parse `<c:multiLvlStrRef>` / `<c:multiLvlStrCache>` (both single-level `<c:lvl>` axes emitted by PowerPoint/Excel/`pptxgenjs` bar & line charts and multi-level grouped category axes), preserving sparse index slots and `MAX_CACHE_POINTS` limits across PPTX, DOCX, and XLSX embedded charts.
+
 ## 0.3.4 — 2026-11-30
 
 - Idle post-edit poll suppression (`@open-slidestudio/native-web`): updates `executionCanResume` in `generation-process.js` so completed post-generation edits (`phase === "edited"`, `conversation.mode === "edit"`), discussions (`discussion` / `discuss`), and fault-free completed decks are no longer classified as resumable generation candidates when `deck.composed` is stale after single-page `edit_elements`, and stops `scheduleNextGenerationPoll` from polling every 4 seconds once an idle Host turn has settled.

@@ -148,30 +148,24 @@ function numberFormatOf(container, formatCode) {
 }
 
 /**
- * Cached point arrays are index-addressed in OOXML. Keep sparse values explicit
- * as nulls so categories and values do not shift relative to the source cache.
- * @param {Node} container
- * @returns {{values:(string|number|null)[],formatCode?:string|null}}
+ * @param {Node[]} points
+ * @returns {{point:Node,index:number}[]}
  */
-function cachedValues(container) {
-  const reference = childElements(container).find((node) =>
-    ["strRef", "numRef", "strLit", "numLit"].includes(localNameOf(node)),
-  );
-  if (!reference) return { values: [] };
-  const referenceName = localNameOf(reference);
-  const cache = ["strLit", "numLit"].includes(referenceName)
-    ? reference
-    : childElements(reference).find((node) => ["strCache", "numCache", "strLit", "numLit"].includes(localNameOf(node)));
-  if (!cache) return { values: [] };
-  const numeric = ["numCache", "numLit"].includes(localNameOf(cache));
-  const points = descendantsOf(cache, "pt");
+function indexPoints(points) {
   let nextIndex = 0;
-  const indexedPoints = points.map((point) => {
+  return points.map((point) => {
     const rawIndex = attrOf(point, "idx");
     const index = rawIndex === null ? nextIndex : Number(rawIndex);
     nextIndex = Number.isSafeInteger(index) && index >= 0 ? index + 1 : nextIndex;
     return { point, index };
   });
+}
+
+/**
+ * @param {Node} cache
+ * @param {{point:Node,index:number}[]} indexedPoints
+ */
+function validatedCacheLength(cache, indexedPoints) {
   const maximumIndex = indexedPoints.reduce(
     (max, entry) => (Number.isSafeInteger(entry.index) && entry.index >= 0 ? Math.max(max, entry.index) : max),
     -1,
@@ -183,6 +177,16 @@ function cachedValues(container) {
   if (length > MAX_CACHE_POINTS || maximumIndex >= MAX_CACHE_POINTS) {
     throw new MaterialRejection("archive-limit", "图表缓存数据超出安全限制，无法读取；请减少图表数据后重新导出");
   }
+  return length;
+}
+
+/**
+ * @param {{point:Node,index:number}[]} indexedPoints
+ * @param {number} length
+ * @param {boolean} numeric
+ * @returns {(string|number|null)[]}
+ */
+function fillIndexedValues(indexedPoints, length, numeric) {
   /** @type {(string|number|null)[]} */
   const values = Array.from({ length }, () => null);
   for (const { point, index } of indexedPoints) {
@@ -190,6 +194,70 @@ function cachedValues(container) {
     const value = firstOf(point, "v")?.textContent ?? "";
     values[index] = numeric ? numericValue(value) : value;
   }
+  return values;
+}
+
+/**
+ * OOXML multi-level string caches (<c:multiLvlStrCache>) store levels from
+ * innermost (leaf) to outermost (group). Single-level caches (standard for
+ * PowerPoint/pptxgenjs bar and line charts) yield leaf labels directly; multi-level
+ * caches join non-empty levels outermost-to-innermost (" / ").
+ * @param {Node} cache
+ * @returns {{values:(string|number|null)[],formatCode?:string|null}}
+ */
+function multiLevelCachedValues(cache) {
+  const levels = childElements(cache).filter((node) => localNameOf(node) === "lvl");
+  if (!levels.length) return { values: [] };
+  const indexedPerLevel = levels.map((lvl) => indexPoints(descendantsOf(lvl, "pt")));
+  const length = validatedCacheLength(cache, indexedPerLevel.flat());
+  const rows = indexedPerLevel.map((indexed) => fillIndexedValues(indexed, length, false));
+  if (rows.length === 1) return { values: rows[0] ?? [], formatCode: null };
+  const carried = rows.map((row, levelIndex) => {
+    if (levelIndex === 0) return row;
+    /** @type {string|null} */
+    let active = null;
+    return row.map((cell) => {
+      if (cell !== null && String(cell).trim() !== "") active = String(cell);
+      return active;
+    });
+  });
+  const values = Array.from({ length }, (_, idx) => {
+    if (!rows.some((row) => row[idx] !== null)) return null;
+    /** @type {string[]} */
+    const parts = [];
+    for (let lvl = carried.length - 1; lvl >= 0; lvl -= 1) {
+      const cell = carried[lvl]?.[idx];
+      if (cell !== null && cell !== undefined && String(cell).trim() !== "") parts.push(String(cell));
+    }
+    return parts.length ? parts.join(" / ") : null;
+  });
+  return { values, formatCode: null };
+}
+
+/**
+ * Cached point arrays are index-addressed in OOXML. Keep sparse values explicit
+ * as nulls so categories and values do not shift relative to the source cache.
+ * @param {Node} container
+ * @returns {{values:(string|number|null)[],formatCode?:string|null}}
+ */
+function cachedValues(container) {
+  const reference = childElements(container).find((node) =>
+    ["strRef", "numRef", "strLit", "numLit", "multiLvlStrRef"].includes(localNameOf(node)),
+  );
+  if (!reference) return { values: [] };
+  const referenceName = localNameOf(reference);
+  if (referenceName === "multiLvlStrRef") {
+    const multiCache = childElements(reference).find((node) => localNameOf(node) === "multiLvlStrCache");
+    return multiCache ? multiLevelCachedValues(multiCache) : { values: [] };
+  }
+  const cache = ["strLit", "numLit"].includes(referenceName)
+    ? reference
+    : childElements(reference).find((node) => ["strCache", "numCache", "strLit", "numLit"].includes(localNameOf(node)));
+  if (!cache) return { values: [] };
+  const numeric = ["numCache", "numLit"].includes(localNameOf(cache));
+  const indexedPoints = indexPoints(descendantsOf(cache, "pt"));
+  const length = validatedCacheLength(cache, indexedPoints);
+  const values = fillIndexedValues(indexedPoints, length, numeric);
   const formatCode = firstOf(cache, "formatCode")?.textContent ?? null;
   return { values, formatCode };
 }
