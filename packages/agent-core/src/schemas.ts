@@ -38,7 +38,7 @@ export const AgentRunInputSchema = z
     const prompt = (val.prompt ?? "").trim();
     if (!prompt && !hasPins) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: "prompt is required",
         path: ["prompt"],
       });

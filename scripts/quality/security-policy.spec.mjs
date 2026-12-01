@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { baselineExpiryStatus, evaluateAdvisories } from "./security-policy.mjs";
+import {
+  baselineExpiryStatus,
+  classifyExposure,
+  evaluateAdvisories,
+  formatSecuritySummaryMarkdown,
+} from "./security-policy.mjs";
 
 const BASELINE = {
   version: 1,
@@ -149,5 +154,119 @@ describe("security advisory policy (gate vs monitor)", () => {
     expect(
       evaluateAdvisories({ findings: unknownFinding, baseline: BASELINE, now: NOW_ACTIVE, mode: "gate" }).failures,
     ).toHaveLength(1);
+  });
+
+  it("classifies shipped, dev-only, mixed, and unresolved nodes conservatively", () => {
+    const shippedPaths = new Set(["/repo/node_modules/pptxgenjs", "/repo/node_modules/image-size"]);
+    const resolveNode = (n) => (n.includes("missing") ? null : `/repo/${n}`);
+
+    expect(classifyExposure({ nodes: ["node_modules/image-size"], shippedPaths, resolveNode })).toEqual({
+      exposure: "shipped",
+      shippedNodes: ["node_modules/image-size"],
+      devNodes: [],
+      unresolvedNodes: [],
+    });
+
+    expect(
+      classifyExposure({ nodes: ["node_modules/eslint", "node_modules/image-size"], shippedPaths, resolveNode }),
+    ).toEqual({
+      exposure: "shipped",
+      shippedNodes: ["node_modules/image-size"],
+      devNodes: ["node_modules/eslint"],
+      unresolvedNodes: [],
+    });
+
+    expect(classifyExposure({ nodes: ["node_modules/eslint"], shippedPaths, resolveNode })).toEqual({
+      exposure: "dev-only",
+      shippedNodes: [],
+      devNodes: ["node_modules/eslint"],
+      unresolvedNodes: [],
+    });
+
+    expect(classifyExposure({ nodes: ["node_modules/missing"], shippedPaths, resolveNode }).exposure).toBe("unknown");
+    expect(classifyExposure({ nodes: [], shippedPaths, resolveNode }).exposure).toBe("unknown");
+  });
+
+  it("blocks exposure escalations when a dev-only baseline finding becomes shipped or unknown", () => {
+    const devOnlyBaseline = {
+      ...BASELINE,
+      findings: [
+        {
+          name: "glob",
+          severity: "moderate",
+          exposure: "dev-only",
+          url: "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4",
+        },
+      ],
+    };
+
+    const stillDevOnly = [
+      {
+        name: "glob",
+        severity: "moderate",
+        exposure: "dev-only",
+        url: "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4",
+      },
+    ];
+    expect(
+      evaluateAdvisories({ findings: stillDevOnly, baseline: devOnlyBaseline, now: NOW_ACTIVE, mode: "gate" }).failures,
+    ).toEqual([]);
+
+    for (const escalatedExposure of ["shipped", "unknown"]) {
+      const escalated = [
+        {
+          name: "glob",
+          severity: "moderate",
+          exposure: escalatedExposure,
+          url: "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4",
+        },
+      ];
+      for (const mode of ["gate", "monitor"]) {
+        const res = evaluateAdvisories({ findings: escalated, baseline: devOnlyBaseline, now: NOW_ACTIVE, mode });
+        expect(res.failures).toHaveLength(1);
+        expect(res.failures[0].reason).toContain(`exposure escalated to ${escalatedExposure}`);
+      }
+    }
+
+    const typoExposureBaseline = {
+      ...BASELINE,
+      findings: [
+        {
+          name: "glob",
+          severity: "moderate",
+          exposure: "devonly",
+          url: "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4",
+        },
+      ],
+    };
+    const monitorRes = evaluateAdvisories({
+      findings: stillDevOnly,
+      baseline: typoExposureBaseline,
+      now: NOW_ACTIVE,
+      mode: "monitor",
+    });
+    expect(monitorRes.failures).toHaveLength(1);
+  });
+
+  it("formats exposure summary and tags in Job Summary markdown", () => {
+    const md = formatSecuritySummaryMarkdown({
+      mode: "gate",
+      summary: { total: 4, critical: 0, high: 0, moderate: 3, low: 1 },
+      exposureSummary: { shipped: 0, devOnly: 4, unknown: 0 },
+      failures: [
+        {
+          name: "glob",
+          severity: "moderate",
+          exposure: "shipped",
+          url: "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4",
+          reason: "exposure escalated to shipped",
+        },
+      ],
+      warnings: [],
+      expiry: { expires: "2026-12-31", daysLeft: 20, expired: false },
+    });
+    expect(md).toContain("shipped: **0**, dev-only: **4**");
+    expect(md).toContain("`glob` (moderate) [shipped]");
+    expect(md).toContain("exposure escalated to shipped");
   });
 });

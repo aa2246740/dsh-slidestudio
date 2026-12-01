@@ -46,7 +46,6 @@
     "packages/dsh-slides-bundle/package.json dependencies @open-slidestudio/dsh-slides-client",
     "packages/dsh-slides-bundle/package.json dependencies @open-slidestudio/dsh-slides-host",
     "packages/dsh-slides-client/lib/client.js unlisted react",
-    "packages/pptd-v2/package.json dependencies zod",
     "packages/presentation-run/package.json dependencies @open-slidestudio/project-store",
     "scripts/qa/assistant-scope-default-matrix.mjs unlisted @deepseek-ai/dsh-credentials-local",
     "scripts/qa/audit-generated-editable-pptx.mjs unlisted jszip",

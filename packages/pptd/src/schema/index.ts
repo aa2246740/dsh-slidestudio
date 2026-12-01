@@ -136,17 +136,7 @@ export const TextElementSchema = z.object({
 export const ShapeElementSchema = z.object({
   ...BaseElementFields,
   kind: z.literal("shape"),
-  shape: z.enum([
-    "rect",
-    "roundRect",
-    "ellipse",
-    "triangle",
-    "line",
-    "arrow",
-    "diamond",
-    "hexagon",
-    "freeform",
-  ]),
+  shape: z.enum(["rect", "roundRect", "ellipse", "triangle", "line", "arrow", "diamond", "hexagon", "freeform"]),
   fill: FillSchema,
   stroke: StrokeSchema.optional(),
   cornerRadius: z.number().nonnegative().optional(),
@@ -208,16 +198,7 @@ export const ChartSeriesSchema = z.object({
 export const ChartElementSchema = z.object({
   ...BaseElementFields,
   kind: z.literal("chart"),
-  chartType: z.enum([
-    "bar",
-    "column",
-    "line",
-    "area",
-    "pie",
-    "doughnut",
-    "scatter",
-    "combo",
-  ]),
+  chartType: z.enum(["bar", "column", "line", "area", "pie", "doughnut", "scatter", "combo"]),
   categories: z.array(z.string()),
   series: z.array(ChartSeriesSchema),
   showLegend: z.boolean().optional(),
@@ -229,12 +210,7 @@ export const ChartElementSchema = z.object({
 
 export const ConnectorEndSchema = z.object({
   elementId: z.string().optional(),
-  anchor: z
-    .union([
-      z.enum(["n", "s", "e", "w", "ne", "nw", "se", "sw", "center"]),
-      PointSchema,
-    ])
-    .optional(),
+  anchor: z.union([z.enum(["n", "s", "e", "w", "ne", "nw", "se", "sw", "center"]), PointSchema]).optional(),
   x: z.number().optional(),
   y: z.number().optional(),
 });
@@ -273,15 +249,7 @@ export const SmartArtEdgeSchema = z.object({
 export const SmartArtElementSchema = z.object({
   ...BaseElementFields,
   kind: z.literal("smartart"),
-  layout: z.enum([
-    "process",
-    "hierarchy",
-    "cycle",
-    "matrix",
-    "pyramid",
-    "timeline",
-    "list",
-  ]),
+  layout: z.enum(["process", "hierarchy", "cycle", "matrix", "pyramid", "timeline", "list"]),
   nodes: z.array(SmartArtNodeSchema),
   edges: z.array(SmartArtEdgeSchema),
 });
@@ -321,14 +289,7 @@ export const ReferenceSchema = z.object({
   name: z.string().min(1),
   mimeType: z.string().min(1),
   sizeBytes: z.number().nonnegative().optional(),
-  status: z.enum([
-    "queued",
-    "uploading",
-    "parsing",
-    "parsed",
-    "unsupported",
-    "failed",
-  ]),
+  status: z.enum(["queued", "uploading", "parsing", "parsed", "unsupported", "failed"]),
   url: z.string().optional(),
   parsedSummary: z.string().optional(),
 });
@@ -354,12 +315,10 @@ export const DeckSchema = z.object({
   versionId: z.string().min(1),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
-  meta: z.record(z.string()).optional(),
+  meta: z.record(z.string(), z.string()).optional(),
 });
 
-export type DeckParseResult =
-  | { success: true; data: Deck }
-  | { success: false; error: z.ZodError };
+export type DeckParseResult = { success: true; data: Deck } | { success: false; error: z.ZodError };
 
 /** Strict parse; throws ZodError on failure. */
 export function parseDeck(input: unknown): Deck {
@@ -396,14 +355,10 @@ export function validateDeckInvariants(deck: Deck): string[] {
 
         if (el.kind === "table") {
           if (el.columnWidths.length !== el.cols) {
-            errors.push(
-              `Table ${path}${el.id}: columnWidths length ${el.columnWidths.length} != cols ${el.cols}`,
-            );
+            errors.push(`Table ${path}${el.id}: columnWidths length ${el.columnWidths.length} != cols ${el.cols}`);
           }
           if (el.cells.length !== el.rows) {
-            errors.push(
-              `Table ${path}${el.id}: cells rows ${el.cells.length} != rows ${el.rows}`,
-            );
+            errors.push(`Table ${path}${el.id}: cells rows ${el.cells.length} != rows ${el.rows}`);
           }
         }
         if (el.kind === "group") {
@@ -438,7 +393,7 @@ export const CommandSchema: z.ZodType<Command> = z.lazy(() =>
       type: z.literal("updateElement"),
       slideId: z.string(),
       elementId: z.string(),
-      patch: z.record(z.unknown()),
+      patch: z.record(z.string(), z.unknown()),
       before: SlideElementSchema.optional(),
     }),
     CommandBaseSchema.extend({
@@ -468,8 +423,8 @@ export const CommandSchema: z.ZodType<Command> = z.lazy(() =>
     CommandBaseSchema.extend({
       type: z.literal("updateSlide"),
       slideId: z.string(),
-      patch: z.record(z.unknown()),
-      before: z.record(z.unknown()).optional(),
+      patch: z.record(z.string(), z.unknown()),
+      before: z.record(z.string(), z.unknown()).optional(),
     }),
     CommandBaseSchema.extend({
       type: z.literal("updateTheme"),
@@ -478,8 +433,8 @@ export const CommandSchema: z.ZodType<Command> = z.lazy(() =>
     }),
     CommandBaseSchema.extend({
       type: z.literal("updateDeckMeta"),
-      patch: z.record(z.unknown()),
-      before: z.record(z.unknown()).optional(),
+      patch: z.record(z.string(), z.unknown()),
+      before: z.record(z.string(), z.unknown()).optional(),
     }),
     CommandBaseSchema.extend({
       type: z.literal("replaceAsset"),
@@ -494,32 +449,12 @@ export const CommandSchema: z.ZodType<Command> = z.lazy(() =>
       elementId: z.string(),
       categories: z.array(z.string()).optional(),
       series: z.array(ChartSeriesSchema).optional(),
-      chartType: z
-        .enum([
-          "bar",
-          "column",
-          "line",
-          "area",
-          "pie",
-          "doughnut",
-          "scatter",
-          "combo",
-        ])
-        .optional(),
+      chartType: z.enum(["bar", "column", "line", "area", "pie", "doughnut", "scatter", "combo"]).optional(),
       before: z
         .object({
           categories: z.array(z.string()),
           series: z.array(ChartSeriesSchema),
-          chartType: z.enum([
-            "bar",
-            "column",
-            "line",
-            "area",
-            "pie",
-            "doughnut",
-            "scatter",
-            "combo",
-          ]),
+          chartType: z.enum(["bar", "column", "line", "area", "pie", "doughnut", "scatter", "combo"]),
         })
         .optional(),
     }),
@@ -529,30 +464,12 @@ export const CommandSchema: z.ZodType<Command> = z.lazy(() =>
       elementId: z.string(),
       nodes: z.array(SmartArtNodeSchema).optional(),
       edges: z.array(SmartArtEdgeSchema).optional(),
-      layout: z
-        .enum([
-          "process",
-          "hierarchy",
-          "cycle",
-          "matrix",
-          "pyramid",
-          "timeline",
-          "list",
-        ])
-        .optional(),
+      layout: z.enum(["process", "hierarchy", "cycle", "matrix", "pyramid", "timeline", "list"]).optional(),
       before: z
         .object({
           nodes: z.array(SmartArtNodeSchema),
           edges: z.array(SmartArtEdgeSchema),
-          layout: z.enum([
-            "process",
-            "hierarchy",
-            "cycle",
-            "matrix",
-            "pyramid",
-            "timeline",
-            "list",
-          ]),
+          layout: z.enum(["process", "hierarchy", "cycle", "matrix", "pyramid", "timeline", "list"]),
         })
         .optional(),
     }),

@@ -190,3 +190,36 @@ test("change-scope whitelist classifies docs-only changes safely and fails close
   // Rename from code to markdown emits both paths under --no-renames and must stay full.
   assert.equal(classifyChangeScope(["apps/native-web/src/server.mjs", "README.md"]), "full");
 });
+
+test("shipped release closure matches release.mjs SSOT and separates runtime from dev-only deps", async () => {
+  const releaseScript = readFileSync(path.join(ROOT, "dsh-slidestudio/scripts/release.mjs"), "utf8");
+  assert.equal(
+    releaseScript.includes("scripts/lib/release-bundle.mjs"),
+    true,
+    "release.mjs must import runtime manifest from shared scripts/lib/release-bundle.mjs",
+  );
+
+  const { resolveShippedDependencyClosure } = await import("./lib/release-bundle.mjs");
+  const closure = resolveShippedDependencyClosure(ROOT);
+  const byName = new Map(closure.packages.map((pkg) => [pkg.name, pkg]));
+
+  for (const required of ["@open-slidestudio/pptd-v2", "pptxgenjs", "image-size", "zod", "yaml"]) {
+    assert.ok(byName.has(required), `shipped closure must contain ${required}`);
+  }
+  assert.equal(byName.get("image-size")?.version, "2.3.0", "shipped image-size must stay on patched 2.3.0");
+  assert.equal(
+    closure.packages.filter((pkg) => pkg.name === "zod").every((pkg) => pkg.version.startsWith("4.")),
+    true,
+    "shipped closure must only contain patched Zod v4",
+  );
+  for (const devOnly of [
+    "eslint",
+    "vitest",
+    "@earendil-works/pi-coding-agent",
+    "glob",
+    "minimatch",
+    "fast-xml-parser",
+  ]) {
+    assert.equal(byName.has(devOnly), false, `dev-only package ${devOnly} must not enter shipped closure`);
+  }
+});

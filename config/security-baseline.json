@@ -2,49 +2,35 @@
   "version": 1,
   "reviewedAt": "2026-12-01",
   "expires": "2026-12-31",
-  "rationale": "Reviewed on 2026-12-01 after the v0.3.5 release. Remaining findings come from pinned upstream dependencies whose only fix is a breaking major upgrade or an unused transitive parser. Shipped inside dsh-slidestudio@0.3.5 tarball: image-size 1.2.1 (high, GHSA-5p2g-fcmc-qvqq / GHSA-w3rx-r6r6-pgpr, required by pptxgenjs 4.0.1) and zod 3.25.76 (high, GHSA-mrhx-c7xc-m3w5, nested in @open-slidestudio/pptd-v2 as well as legacy packages; root uses zod 4.6.7). Not shipped in the dsh-slidestudio tarball: fast-xml-parser 5.7.3 (low, GHSA-474x-hrwr-fgx4, nested inside @open-slidestudio/agent-harness -> @earendil-works/pi-coding-agent 0.80.10 -> @earendil-works/pi-ai 0.80.10 -> @aws-sdk/xml-builder 3.972.24; shipped tarball uses pi-ai 1.6.1 / xml-builder 3.972.41 without fast-xml-parser), glob 13.0.6 (moderate, GHSA-3g3m-2fjr-6pw4 / GHSA-qxr8-q827-836c, nested in @open-slidestudio/agent-harness -> @earendil-works/pi-coding-agent 0.80.10, whose fix requires a semver-major jump to 1.7.0 / glob 14.0.6), and minimatch 10.x (moderate, GHSA-g3hv-75wg-m249, required by eslint 10.13.0 / typescript-eslint 8.72.0). PR gate fails on any critical or unaccepted high finding and warns on unaccepted moderate/low or expiry; scheduled monitor fails on any unaccepted finding or expiry.",
+  "rationale": "Reviewed on 2026-12-01: 0 shipped vulnerabilities remain in the dsh-slidestudio release closure (unused zod dependency removed from @open-slidestudio/pptd-v2, legacy packages upgraded to zod 4.6.7, and unused pptxgenjs transitive image-size overridden to 2.3.0). All 4 remaining findings are dev-only (enforced automatically against scripts/lib/release-bundle.mjs): fast-xml-parser 5.7.3 (low, GHSA-474x-hrwr-fgx4) and glob 13.0.6 (moderate, GHSA-3g3m-2fjr-6pw4 / GHSA-qxr8-q827-836c) nested inside @open-slidestudio/agent-harness -> @earendil-works/pi-coding-agent 0.80.10 (requiring a semver-major jump to 1.7.0), plus minimatch 10.x (moderate, GHSA-g3hv-75wg-m249) required by eslint 10.13.0 / typescript-eslint 8.72.0. PR gate blocks critical, unaccepted high, and any dev-only-to-shipped exposure escalation; scheduled monitor fails on any unaccepted finding or expiry.",
   "findings": [
     {
       "name": "fast-xml-parser",
       "severity": "low",
+      "exposure": "dev-only",
       "url": "https://github.com/advisories/GHSA-474x-hrwr-fgx4",
       "range": "<=5.11.2"
     },
     {
       "name": "glob",
       "severity": "moderate",
+      "exposure": "dev-only",
       "url": "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4",
       "range": ">=9.0.0 <13.0.7"
     },
     {
       "name": "glob",
       "severity": "moderate",
+      "exposure": "dev-only",
       "url": "https://github.com/advisories/GHSA-qxr8-q827-836c",
       "range": ">=13.0.5 <=14.0.5"
     },
     {
-      "name": "image-size",
-      "severity": "high",
-      "url": "https://github.com/advisories/GHSA-5p2g-fcmc-qvqq",
-      "range": ">=1.2.0 <=2.0.2"
-    },
-    {
-      "name": "image-size",
-      "severity": "high",
-      "url": "https://github.com/advisories/GHSA-w3rx-r6r6-pgpr",
-      "range": ">=0.6.3 <=2.0.2"
-    },
-    {
       "name": "minimatch",
       "severity": "moderate",
+      "exposure": "dev-only",
       "url": "https://github.com/advisories/GHSA-g3hv-75wg-m249",
       "range": ">=7.0.0 <11.0.1"
-    },
-    {
-      "name": "zod",
-      "severity": "high",
-      "url": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
-      "range": "<4.6.6"
     }
   ]
 }

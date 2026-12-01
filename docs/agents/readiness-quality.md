@@ -72,16 +72,21 @@ changes release CI nor creates a remote release.
 
 `npm run quality:security` asks npm's advisory service about dependency metadata.
 It sends package names/versions, not credentials or presentation content.
+Each finding's installed `nodes` are automatically classified as `shipped`,
+`dev-only`, or `unknown` against the single-source production closure in
+`scripts/lib/release-bundle.mjs` (shared with `dsh-slidestudio/scripts/release.mjs`).
 Accepted findings in `config/security-baseline.json` match by package name and
-advisory URL (ignoring upstream `range` wording drift) using severity-rank
-comparison so downgrades stay accepted while upgrades (`moderate` to `high`)
-re-trigger. In PR `gate` mode (`npm run quality:security`), any `critical` or
-unaccepted `high` advisory fails, while unaccepted `low`/`moderate` findings and
-expired baselines print visible warnings. In scheduled `monitor` mode
-(`npm run quality:security:monitor`, run weekly by `.github/workflows/ops-sentinel.yml`),
-any unaccepted advisory or expired baseline fails the run and publishes a report
-to the Actions Job Summary without opening public GitHub issues. See
-`config/security-baseline.json` for the current reviewed exceptions.
+advisory URL (ignoring upstream `range` wording drift) using severity-rank and
+exposure-scope checks so downgrades stay accepted while severity upgrades
+(`moderate` to `high`) or exposure escalations (`dev-only` to `shipped`/`unknown`)
+re-trigger immediately. In PR `gate` mode (`npm run quality:security`), any
+`critical`, unaccepted `high`, or exposure-escalated advisory fails, while
+unaccepted `low`/`moderate` findings and expired baselines print visible warnings.
+In scheduled `monitor` mode (`npm run quality:security:monitor`, run weekly by
+`.github/workflows/ops-sentinel.yml`), any unaccepted advisory or expired baseline
+fails the run and publishes a report to the Actions Job Summary without opening
+public GitHub issues. See `config/security-baseline.json` for the current reviewed
+exceptions.
 
 Renovate is configured to wait seven days before normal dependency updates,
 without automerge. Harness/workspace releases require an explicit compatibility

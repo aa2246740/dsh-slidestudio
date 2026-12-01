@@ -4,50 +4,25 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  BUNDLED_NODE_MODULES,
+  RUNTIME_PACKAGES,
+  resolveBundledSource,
+  resolveProductionChildren,
+} from "../../scripts/lib/release-bundle.mjs";
 
 const pluginDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(pluginDir, "..");
-const output = join(pluginDir, ".local", "release");
+const output = process.env.SLIDES_RELEASE_OUTPUT
+  ? resolve(process.env.SLIDES_RELEASE_OUTPUT)
+  : join(pluginDir, ".local", "release");
 const manifest = JSON.parse(readFileSync(join(pluginDir, "package.json"), "utf8"));
 if (manifest.name !== "dsh-slidestudio") {
   throw new Error("expected the dsh-slidestudio package");
 }
 
 const version = manifest.version ?? "0.1.0";
-const RUNTIME_PACKAGES = [
-  "pptd-v2",
-  "canvas-session",
-  "exporter-native",
-  "project-store",
-  "presentation-run",
-  "slides-tools",
-  "slides-mcp",
-  "slides-runtime",
-  "dsh-slides-host",
-];
-const BUNDLED_NODE_MODULES = [
-  "yaml",
-  "zod",
-  "fonteditor-core",
-  "@xmldom/xmldom",
-  "jszip",
-  "lie",
-  "pako",
-  "readable-stream",
-  "setimmediate",
-  "https",
-  "image-size",
-  "pptxgenjs",
-  // Pure-JS unzip & PDF extraction used by canonical slide tools and native-web materials; sharp/@napi-rs/canvas stay unbundled.
-  "fflate",
-  "unpdf",
-  // Host-agnostic core agent loop dependencies (hoisted once to keep ESM identity and tarball size clean).
-  "@earendil-works/pi-ai",
-  "@earendil-works/pi-agent-core",
-  ...RUNTIME_PACKAGES.map((p) => `@open-slidestudio/${p}`),
-];
 
 const cleanRuntimeFile = (src) =>
   !src.split(/[\\/]/).some((part) => [".git", "node_modules", ".versions", "_agent", ".DS_Store"].includes(part));
@@ -149,22 +124,12 @@ async function main() {
   function bundlePackage(name, source, destination, ancestors = new Set(), ancestorOverrides = new Map()) {
     const realSource = realpathSync(source);
     if (ancestors.has(realSource)) throw new Error(`cyclic bundled dependency: ${name}`);
-    const metadata = JSON.parse(readFileSync(join(source, "package.json"), "utf8"));
     const nextAncestors = new Set([...ancestors, realSource]);
     copyPackageFiles(name, source, destination);
 
-    const require = createRequire(join(source, "package.json"));
+    const { metadata, children } = resolveProductionChildren(source, name);
     const nestedChildren = [];
-    const childEntries = [];
-    for (const child of Object.keys(metadata.dependencies ?? {})) {
-      if (child.startsWith("@deepseek-ai/") || child.startsWith("@open-slidestudio/")) continue;
-      const childManifest = require.resolve
-        .paths(`${child}/package.json`)
-        ?.map((base) => join(base, child, "package.json"))
-        .find((file) => existsSync(file));
-      if (!childManifest) throw new Error(`missing production dependency: ${child} from ${name}`);
-      childEntries.push([child, dirname(childManifest), realpathSync(dirname(childManifest))]);
-    }
+    const childEntries = children.map(({ name: childName, dir, realDir }) => [childName, dir, realDir]);
 
     // Reserve nested overrides for this level before recursing so grandchildren
     // know whether an ancestor shadows a hoisted top-level version.
@@ -213,16 +178,12 @@ async function main() {
   }
 
   for (const name of BUNDLED_NODE_MODULES) {
-    const source = name.startsWith("@open-slidestudio/")
-      ? join(repoRoot, "packages", name.split("/")[1])
-      : join(repoRoot, "node_modules", name);
+    const source = resolveBundledSource(repoRoot, name);
     if (!existsSync(source)) throw new Error(`missing dependency: ${name}`);
     hoisted.set(name, realpathSync(source));
   }
   for (const name of BUNDLED_NODE_MODULES) {
-    const source = name.startsWith("@open-slidestudio/")
-      ? join(repoRoot, "packages", name.split("/")[1])
-      : join(repoRoot, "node_modules", name);
+    const source = resolveBundledSource(repoRoot, name);
     bundledVersions[name] = bundlePackage(name, source, join(pkg, "node_modules", name));
     bundledNames.push(name);
   }
