@@ -2,35 +2,6 @@
   "version": 1,
   "reviewedAt": "2026-12-01",
   "expires": "2026-12-31",
-  "rationale": "Reviewed on 2026-12-01: 0 shipped vulnerabilities remain in the dsh-slidestudio release closure (unused zod dependency removed from @open-slidestudio/pptd-v2, legacy packages upgraded to zod 4.6.7, and unused pptxgenjs transitive image-size overridden to 2.3.0). All 4 remaining findings are dev-only (enforced automatically against scripts/lib/release-bundle.mjs): fast-xml-parser 5.7.3 (low, GHSA-474x-hrwr-fgx4) and glob 13.0.6 (moderate, GHSA-3g3m-2fjr-6pw4 / GHSA-qxr8-q827-836c) nested inside @open-slidestudio/agent-harness -> @earendil-works/pi-coding-agent 0.80.10 (requiring a semver-major jump to 1.7.0), plus minimatch 10.x (moderate, GHSA-g3hv-75wg-m249) required by eslint 10.13.0 / typescript-eslint 8.72.0. PR gate blocks critical, unaccepted high, and any dev-only-to-shipped exposure escalation; scheduled monitor fails on any unaccepted finding or expiry.",
-  "findings": [
-    {
-      "name": "fast-xml-parser",
-      "severity": "low",
-      "exposure": "dev-only",
-      "url": "https://github.com/advisories/GHSA-474x-hrwr-fgx4",
-      "range": "<=5.11.2"
-    },
-    {
-      "name": "glob",
-      "severity": "moderate",
-      "exposure": "dev-only",
-      "url": "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4",
-      "range": ">=9.0.0 <13.0.7"
-    },
-    {
-      "name": "glob",
-      "severity": "moderate",
-      "exposure": "dev-only",
-      "url": "https://github.com/advisories/GHSA-qxr8-q827-836c",
-      "range": ">=13.0.5 <=14.0.5"
-    },
-    {
-      "name": "minimatch",
-      "severity": "moderate",
-      "exposure": "dev-only",
-      "url": "https://github.com/advisories/GHSA-g3hv-75wg-m249",
-      "range": ">=7.0.0 <11.0.1"
-    }
-  ]
+  "rationale": "Reviewed on 2026-12-01: 0 known vulnerabilities remain across package-lock.json, root pnpm-lock.yaml, and dsh-slidestudio/pnpm-lock.yaml (0 shipped, 0 dev-only). Upgraded @earendil-works/pi-coding-agent to 1.7.0, eslint to 10.16.0, typescript-eslint to 8.74.0, zod to 4.6.7, and pinned overrides for cross-spawn 7.1.2 and image-size 2.3.0. Exposure (shipped vs dev-only) continues to be computed automatically from scripts/lib/release-bundle.mjs.",
+  "findings": []
 }

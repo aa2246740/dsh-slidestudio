@@ -18,8 +18,10 @@ const require = createRequire(import.meta.url);
 function packageRootFromResolvedFile(file: string): string | undefined {
   try {
     const real = realpathSync(file);
-    const direct = path.resolve(path.dirname(real), "..");
-    if (existsSync(path.join(direct, "dist", "index.js"))) return direct;
+    for (const rel of ["..", "../.."]) {
+      const candidate = path.resolve(path.dirname(real), rel);
+      if (existsSync(path.join(candidate, "dist", "index.js"))) return candidate;
+    }
   } catch {
     return undefined;
   }
@@ -71,7 +73,7 @@ export function piAvailable(env: NodeJS.ProcessEnv = process.env): PiAvailabilit
   const bin = piConfigFromEnv(env).bin;
   if (bin.includes("/") || bin.includes("\\")) {
     if (existsSync(bin)) {
-      const pinned = /@earendil-works[\\/]pi-coding-agent[\\/]dist[\\/]cli\.js$/.test(bin);
+      const pinned = /@earendil-works[\\/]pi-coding-agent[\\/]dist[\\/](?:bundle[\\/])?cli\.js$/.test(bin);
       return {
         available: true,
         bin,

@@ -60,16 +60,18 @@ export type PiRpcConfig = {
 };
 
 function bundledPiBin(): string | undefined {
-  const candidate = path.resolve(
+  const pkgRoot = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     "../../..",
     "node_modules",
     "@earendil-works",
     "pi-coding-agent",
-    "dist",
-    "cli.js",
   );
-  return fs.existsSync(candidate) ? candidate : undefined;
+  for (const rel of [path.join("dist", "bundle", "cli.js"), path.join("dist", "cli.js")]) {
+    const candidate = path.join(pkgRoot, rel);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
 }
 
 const FIRE_AND_FORGET = new Set(["setStatus", "setWidget", "notify", "setTitle", "set_editor_text"]);

@@ -6,32 +6,35 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const EXPECTED = "0.80.10";
-const packageFile = path.join(
-  ROOT,
-  "node_modules",
-  "@earendil-works",
-  "pi-coding-agent",
-  "package.json",
-);
-const bin = path.join(path.dirname(packageFile), "dist", "cli.js");
+const EXPECTED = "1.7.0";
+const packageFile = path.join(ROOT, "node_modules", "@earendil-works", "pi-coding-agent", "package.json");
+const packageDir = path.dirname(packageFile);
 const nodeVersion = process.versions.node;
 const [major, minor] = nodeVersion.split(".").map(Number);
 const nodeReady = major > 22 || (major === 22 && minor >= 19);
 let installed = "";
+let manifestBin = "";
 try {
-  installed = JSON.parse(fs.readFileSync(packageFile, "utf8")).version || "";
+  const pkg = JSON.parse(fs.readFileSync(packageFile, "utf8"));
+  installed = pkg.version || "";
+  manifestBin = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.pi || "";
 } catch {
-  installed = "";
+  // Keep empty defaults when package.json cannot be read.
 }
+const bin =
+  [
+    manifestBin ? path.join(packageDir, manifestBin) : "",
+    path.join(packageDir, "dist", "bundle", "cli.js"),
+    path.join(packageDir, "dist", "cli.js"),
+  ].find((candidate) => candidate && fs.existsSync(candidate)) || path.join(packageDir, "dist", "bundle", "cli.js");
 const versionProbe = fs.existsSync(bin)
   ? spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 10_000 })
   : undefined;
 const ok = Boolean(
   nodeReady &&
-    installed === EXPECTED &&
-    versionProbe?.status === 0 &&
-    String(versionProbe.stdout || versionProbe.stderr).includes(EXPECTED),
+  installed === EXPECTED &&
+  versionProbe?.status === 0 &&
+  String(versionProbe.stdout || versionProbe.stderr).includes(EXPECTED),
 );
 const report = {
   ok,

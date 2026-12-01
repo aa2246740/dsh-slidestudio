@@ -154,7 +154,7 @@ rl.on("line", (line) => {
 describe("pi env mapping", () => {
   it("prefers the repository-pinned Pi binary", () => {
     const cfg = piConfigFromEnv({});
-    assert.match(cfg.bin, /@earendil-works\/pi-coding-agent\/dist\/cli\.js$/);
+    assert.match(cfg.bin, /@earendil-works\/pi-coding-agent\/dist\/(?:bundle\/)?cli\.js$/);
   });
 
   it("does not map SLIDESTUDIO_LLM_API_KEY onto Gemini", () => {
