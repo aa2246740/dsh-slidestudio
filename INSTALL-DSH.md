@@ -14,7 +14,7 @@ dsh plugin --profile web add dsh-slidestudio
 
 预编译包通过 `dsh.bundle.patch` 激活服务端和客户端，无需安装时构建，也不要再手动添加重复 patch。约定来自官方[发布指南](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/publish.zh.md)与[插件管理器](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/client/ui-plugin-manager/README.zh.md)。
 
-要求 Node.js `^22.19.0 || >=24.11.0`、DSH `>=0.2.0-rc.2 <0.3.0-0`。Personal 可选；使用时需 `>=0.2.8 <0.3.0`。安装 Personal 后从其侧栏进入；未安装时从主导航进入。
+要求 Node.js `^22.19.0 || >=24.11.0`、DSH `>=0.2.0-rc.2 <0.3.0-0`（推荐并实装验证 `0.2.2-rc.5`；可选 `mcp_register` 宿主自动注册需 `0.2.2-rc.5+`，旧版自动跳过）。Personal 可选；使用时需 `>=0.2.8 <0.3.0`（推荐 `0.2.9+`）。安装 Personal 后从其侧栏进入；未安装时从主导航进入。全稿生成要求所选模型上下文窗口 `>=64k`（`<60k` 会在发起前给出明确提示）。
 
 ## 渲染运行时
 

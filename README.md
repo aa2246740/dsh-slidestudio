@@ -1,12 +1,34 @@
 # DSH SlideStudio
 
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的演示文稿插件：描述需求，AI 生成稿件；在画布上修改，再导出可编辑 PPTX。
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的原生可编辑演示文稿插件：导入真实资料生成文稿，在画布与版式模式中精细修改，再导出原生可编辑 PPTX。
 
-**DSH SlideStudio — create and edit presentations inside DeepSeek Harness.**
+**DSH SlideStudio — turn real files into presentations you can actually edit inside DeepSeek Harness.**
+
+## 产品宣传片 / Launch Videos
+
+点击下方封面即可打开或下载 [v0.3.5 Release](https://github.com/aa2246740/dsh-slidestudio/releases/tag/v0.3.5) 中的 1080p MP4 成片：
+
+|                                                                          中文完整版（中文配音 + 电子 BGM · 01:14）                                                                          |                                                                          English Edition（User Story + Voiceover · 01:10）                                                                           |
+| :-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+| [![DSH SlideStudio v0.3.5 中文配音宣传片](docs/media/launch-video-zh-poster.jpg)](https://github.com/aa2246740/dsh-slidestudio/releases/download/v0.3.5/dsh-slidestudio-v035-launch-zh.mp4) | [![DSH SlideStudio v0.3.5 English Launching Video](docs/media/launch-video-en-poster.jpg)](https://github.com/aa2246740/dsh-slidestudio/releases/download/v0.3.5/dsh-slidestudio-v035-launch-en.mp4) |
+|                       [直接下载 / 观看中文版 MP4 (17.1 MB)](https://github.com/aa2246740/dsh-slidestudio/releases/download/v0.3.5/dsh-slidestudio-v035-launch-zh.mp4)                       |                          [Download / Watch English MP4 (11.8 MB)](https://github.com/aa2246740/dsh-slidestudio/releases/download/v0.3.5/dsh-slidestudio-v035-launch-en.mp4)                          |
+
+## 版本与环境限制
+
+当前发布版本为 **0.3.5**（纯 JS 预编译包，无原生二进制编译依赖），完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+
+| 组件 / 条件            | 支持范围与限制                                              | 说明                                                                                                                                       |
+| ---------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| DeepSeek Harness (DSH) | `>=0.2.0-rc.2 <0.3.0-0`（**推荐并实装验证 `0.2.2-rc.5`**）  | 主功能兼容 `0.2.0-rc.2` 至 `0.2.x`；开启可选 `mcp_register` 自动向宿主注册 MCP 需 `0.2.2-rc.5+`（旧版自动跳过并提示告警）；不支持 `0.3.0+` |
+| Node.js                | `^22.19.0 \|\| >=24.11.0`                                   | 插件运行最低接受 `^22.19.0 \|\| >=24.9.0`，源码开发与推荐环境统一为 `^22.19.0 \|\| >=24.11.0`                                              |
+| `dsh-personal`（可选） | `>=0.2.8 <0.3.0`（推荐 `0.2.9+`）                           | 安装后从 Personal 侧栏进入；未安装时自动出现在工作空间主导航                                                                               |
+| 模型上下文窗口         | 全稿生成要求 **`>=64k`**                                    | `<60k` 模型在发起生成前会被预检拦截并提示切换模型；支持 `64k–96k` / `128k` / `>=180k` 自适应上下文预算                                     |
+| 模型视觉能力           | 可选（由 DSH 模型目录声明）                                 | 支持图片输入的模型额外启用页面视觉复核；纯文本模型仍可完成确定性排版检查、合稿与导出                                                       |
+| 浏览器渲染运行时       | Pinned **Playwright 1.61.1 / Chromium Headless Shell 1228** | 插件自动探测并可在后台下载至 `$DSH_HOME/data/dsh-slidestudio/playwright-runtime`；离线环境需预先配置 `SLIDESTUDIO_PLAYWRIGHT_RUNTIME`      |
+
+> 注：仓库根目录 `package.json` 的开发启动器依赖仍锁定 `@deepseek-ai/dsh@0.2.0-rc.2`（仅影响仓库内 `npm start` 开发模式），不影响已发布的 `dsh-slidestudio@0.3.5` 插件安装运行于 `0.2.2-rc.5` 宿主。
 
 ## 安装
-
-版本 **0.2.3**，支持 DeepSeek Harness **0.2.0-rc.2 至 0.2.x**。
 
 ### 桌面端：输入一个名字
 
@@ -34,17 +56,18 @@ dsh plugin --profile web add dsh-slidestudio
 
 ### 开始生成前
 
-1. 在 **DSH 设置 → 模型** 中接入模型，SlideStudio 使用同一份模型列表。
-2. 渲染需要 **Playwright 1.61.1 / Chromium Headless Shell 1228** 的运行时。插件不包含浏览器，也不会在安装时下载它；默认读取 `~/.codex/playwright-runtime/runtime.mjs`，其他位置通过 `SLIDESTUDIO_PLAYWRIGHT_RUNTIME` 指定。检查方法见 [安装与运行说明](INSTALL-DSH.md#渲染运行时)。缺少运行时的机器，安装插件后仍需先配置渲染环境。
+1. 在 **DSH 设置 → 模型** 中接入上下文窗口 `>=64k` 的模型，SlideStudio 复用同一份模型列表与凭据。
+2. 渲染使用 pinned **Playwright 1.61.1 / Chromium Headless Shell 1228**。插件启用时自动按顺序查找（`SLIDESTUDIO_PLAYWRIGHT_RUNTIME` → 仓库 `.runtime/playwright` → 托管目录 `$DSH_HOME/data/dsh-slidestudio/playwright-runtime` → 健康的 `~/.codex` → 机器已有 Playwright），均缺失时在后台自动安装，不要求机器预装 `npm`。离线环境与手动检查方式见 [安装与运行说明](INSTALL-DSH.md#渲染运行时)。
 
-## 功能
+## 核心功能
 
-- **AI 生成**：输入主题和用途，生成大纲、页面和渲染结果，随时查看进度、停止或继续。
-- **画布编辑**：修改文字、图片、形状、图表和样式。
-- **批注与助手**：选中元素留下批注，或让 AI 继续修改稿件。
-- **可编辑 PPTX**：文本、形状和支持的图表导出为原生对象，可在 PowerPoint / WPS 中继续编辑。
-- **中英双语**：跟随 DSH 的语言设置。
-- **两种入口**：Personal 侧栏或独立主导航，使用当前 Harness 的模型与凭据。
+- **多格式参考资料解析**：在 Create Hub 直接上传 PPTX、DOCX、XLSX、PDF、图片和文本，自动提取真实表格与多级图表分类并追踪阅读溯源，拒绝凭空编造数据。
+- **YAML PPTD v2 单一事实源**：文本、形状、表格与图表按确定性几何坐标保存，手改与 AI 修改读写同一份文稿，告别整页贴图。
+- **真实浏览器光栅质检**：交付前基于真实 Chromium 渲染像素检查对比度、光晕与渐变遮挡，拦截文字重叠与排版异常。
+- **画布直编与母版模式（Layout Mode）**：所见即所得调整文字、形状、表格与图表数据；独立母版/版式轨道统一全稿页眉、页脚与页码占位。
+- **批注联动 AI 与一键回滚**：框选指定元素下发批量批注，AI 在授权范围内精修；动笔前自动快照，支持跨重启写锁保护与断线恢复。
+- **混合原生可编辑 PPTX 导出**：文本、矢量形状与图表编译为原生 OOXML 对象并内嵌真实 Excel 工作簿，可在 PowerPoint / WPS 中继续编辑。
+- **多模型自由与开放 MCP**：支持云端、本地与内网模型，中英双语跟随 DSH 语言设置，同时内置宿主无关核心与标准 `slides-mcp` 服务。
 
 ## 数据与升级
 
