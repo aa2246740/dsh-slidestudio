@@ -139,4 +139,54 @@ test("readiness quality builds native packages and pins Playwright before covera
   );
   assert.ok(nativeIdx >= 0 && nativeIdx < coverageIdx, "quality.yml must build native packages before coverage");
   assert.ok(browserIdx >= 0 && browserIdx < coverageIdx, "quality.yml must pin Playwright before coverage");
+  assert.notEqual(yaml.indexOf("npm run test:tooling"), -1, "quality.yml must run test:tooling");
+  const onSection = yaml.slice(yaml.indexOf("\non:"), yaml.indexOf("\npermissions:"));
+  assert.equal(
+    /^\s*paths(?:-ignore)?:/m.test(onSection),
+    false,
+    "quality.yml must not filter required checks with on.paths",
+  );
+  assert.equal(
+    /^ {2}(?:quality|bundle-budget):\n(?: {4}.+\n)*? {4}(?:if|needs):/m.test(yaml),
+    false,
+    "quality.yml required jobs must not use job-level if or needs",
+  );
+});
+
+test("ops-sentinel workflow and alert rules stay non-intrusive and wired to real checks", () => {
+  const yaml = readFileSync(path.join(ROOT, ".github/workflows/ops-sentinel.yml"), "utf8");
+  assert.equal(yaml.includes("workflow_run"), false, "ops-sentinel.yml must not re-fire on workflow_run");
+  assert.equal(yaml.includes("issues: write"), false, "ops-sentinel.yml must not request issues: write");
+  assert.equal(yaml.includes("schedule:"), true, "ops-sentinel.yml keeps scheduled monitoring");
+
+  const { scripts } = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const { rules } = JSON.parse(readFileSync(path.join(ROOT, "config/alert-rules.json"), "utf8"));
+  const builtIns = new Set(["baseline-expiry"]);
+  assert.ok(rules.length >= 2, "alert-rules.json defines scheduled rules");
+  for (const rule of rules) {
+    assert.equal(rule.notifier, "job-summary", `rule ${rule.id} must deliver via job-summary, not public issues`);
+    assert.ok(
+      builtIns.has(rule.check) || Boolean(scripts[rule.check]),
+      `rule ${rule.id} check must exist: ${rule.check}`,
+    );
+  }
+});
+
+test("change-scope whitelist classifies docs-only changes safely and fails closed on sensitive markdown", async () => {
+  const { classifyChangeScope } = await import("./quality/change-scope.mjs");
+  assert.equal(
+    classifyChangeScope(["README.md", "README.zh-CN.md", "INSTALL-DSH.md", "AGENTS.md", "LEGACY.md"]),
+    "docs",
+  );
+  assert.equal(classifyChangeScope(["dsh-slidestudio/README.md", "docs/adr/0001.md", "docs/media/poster.jpg"]), "docs");
+
+  assert.equal(classifyChangeScope([]), "full");
+  assert.equal(classifyChangeScope(["docs/editor-oracle/inventory.md"]), "full");
+  assert.equal(classifyChangeScope(["docs/api/openapi.json"]), "full");
+  assert.equal(classifyChangeScope(["docs/api/routes.md"]), "full");
+  assert.equal(classifyChangeScope(["CONTEXT.md"]), "full");
+  assert.equal(classifyChangeScope(["fixtures/briefs/sample.md"]), "full");
+  assert.equal(classifyChangeScope(["docs/media/script.mjs"]), "full");
+  // Rename from code to markdown emits both paths under --no-renames and must stay full.
+  assert.equal(classifyChangeScope(["apps/native-web/src/server.mjs", "README.md"]), "full");
 });

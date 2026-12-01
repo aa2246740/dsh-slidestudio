@@ -20,34 +20,60 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
+      - name: Detect change scope
+        id: scope
+        shell: bash
+        run: |
+          SCOPE=full
+          if [ "${{ github.event_name }}" = "pull_request" ] && git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            DETECTED=$(git diff --name-only --no-renames -z HEAD^1 HEAD | node scripts/quality/change-scope.mjs) || DETECTED=full
+            if [ "$DETECTED" = "docs" ]; then
+              SCOPE=docs
+            fi
+          fi
+          echo "scope=$SCOPE" >> "$GITHUB_OUTPUT"
+          echo "Change scope: $SCOPE"
       - name: Install pinned dependencies
         run: npm ci
+      - name: Quality tooling and public boundary checks
+        run: npm run test:tooling && npm run verify:secrets && npm run verify:no-intranet
       - name: Legacy declarations for offline API adapters
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run build:legacy
       - name: Native packages required by the editor server
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run build:native
       - name: Static checks and debt ratchets
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run quality:fast
       - name: Generate-contract freshness
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run docs:check
       - name: Pin Playwright runtime for native-web coverage tests
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run setup:browser
       - name: Install Playwright OS libraries
+        if: steps.scope.outputs.scope != 'docs'
         run: node .runtime/playwright/node_modules/playwright/cli.js install-deps chromium
         env:
           DEBIAN_FRONTEND: noninteractive
       - name: Collect tests without executing them
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run test:list
       - name: Four-app critical-interface coverage and dynamic API security
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run test:coverage
-      - name: Secret scan and dependency advisory ratchet
-        run: npm run verify:secrets && npm run quality:security
+      - name: Dependency advisory gate
+        if: steps.scope.outputs.scope != 'docs'
+        run: npm run quality:security
       - name: Retain timing, retries, coverage and security evidence
-        if: always()
+        if: always() && steps.scope.outputs.scope != 'docs'
         uses: actions/upload-artifact@v7
         with:
           name: readiness-quality-${{ github.run_id }}
@@ -60,19 +86,38 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Detect change scope
+        id: scope
+        shell: bash
+        run: |
+          SCOPE=full
+          if [ "${{ github.event_name }}" = "pull_request" ] && git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            DETECTED=$(git diff --name-only --no-renames -z HEAD^1 HEAD | node scripts/quality/change-scope.mjs) || DETECTED=full
+            if [ "$DETECTED" = "docs" ]; then
+              SCOPE=docs
+            fi
+          fi
+          echo "scope=$SCOPE" >> "$GITHUB_OUTPUT"
+          echo "Change scope: $SCOPE"
       - uses: actions/setup-node@v7
+        if: steps.scope.outputs.scope != 'docs'
         with:
           node-version: "24"
           cache: npm
-      - run: npm ci
+      - if: steps.scope.outputs.scope != 'docs'
+        run: npm ci
       - name: Build with incremental TypeScript and stage timing
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run build:tracked
       # Plugin client bundling uses the user's external Harness adapter, not an
       # invented cloud dependency. Check the portable web budget in this job.
       - name: Check portable web bundle budget
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run quality:bundles -- --web-only
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.scope.outputs.scope != 'docs'
         with:
           name: readiness-build-${{ github.run_id }}
           path: output/quality/

@@ -71,15 +71,20 @@ lockfiles, and release workflows.
 
 `npm ci` installs Husky through `prepare`. Before committing, lint-staged formats
 only staged authored files and runs ESLint, preserving partially staged edits
-with its backup/restore transaction. The hook then runs tooling tests, the full
-build (needed for legacy declarations), type checking, and offline workspace
-tests. Failures block the commit. Reinstall the hook with `npm run prepare` if
-needed; check any existing custom Git hooks before changing `core.hooksPath`.
-The hook also enforces quality baselines, generated-doc freshness, secret
-scanning and the critical-interface coverage gate described above. The two
-`.mjs` apps have real `checkJs` type checking via `npm run quality:types`
-(`--record-baseline` only after a justified toolchain change); new type errors
-fail while existing adoption debt in `config/type-baseline.json` stays visible.
+with its backup/restore transaction. The hook runs tooling tests, secret scanning,
+and `verify:no-intranet` on every commit. When `scripts/quality/change-scope.mjs`
+confirms all staged paths belong to the docs-only whitelist (`README*.md`,
+`INSTALL-DSH.md`, `AGENTS.md`, `LEGACY.md`, `dsh-slidestudio/README.md`, safe
+`docs/**/*.md` excluding `docs/editor-oracle/**` and `docs/api/**`, and
+`docs/media/**` images), the hook exits cleanly without running the full build.
+For any other change it runs the full build (needed for legacy declarations),
+quality baselines, generated-doc freshness, type checking, critical-interface
+coverage, and offline workspace tests. Failures block the commit. Reinstall the
+hook with `npm run prepare` if needed; check any existing custom Git hooks before
+changing `core.hooksPath`. The two `.mjs` apps have real `checkJs` type checking
+via `npm run quality:types` (`--record-baseline` only after a justified toolchain
+change); new type errors fail while existing adoption debt in
+`config/type-baseline.json` stays visible.
 
 Use camelCase for functions/variables, PascalCase for types/React components,
 and UPPER_SNAKE_CASE for module constants. Preserve established public names.
@@ -143,9 +148,10 @@ Flags live in `config/feature-flags.json` and resolve through
 and owner when shipping a toggleable behavior; override per checkout with
 `SLIDESTUDIO_FLAG_<FLAG_NAME>` (`1/true/on`, `0/false/off`, or a literal value).
 Explicit `SLIDESTUDIO_*` env vars keep precedence over their matching flag.
-The ops sentinel (`node scripts/quality/ops-sentinel.mjs`, scheduled by
-`.github/workflows/ops-sentinel.yml`) reads `config/alert-rules.json` and opens
-a GitHub issue when a wired check fails.
+The ops sentinel (`node scripts/quality/ops-sentinel.mjs`, scheduled weekly by
+`.github/workflows/ops-sentinel.yml`) evaluates `config/alert-rules.json`, writes
+findings to the Actions Job Summary, and fails the scheduled run when a wired
+monitor rule fires (never opening public GitHub issues).
 
 ## Agent skills
 

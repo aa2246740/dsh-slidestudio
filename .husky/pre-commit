@@ -1,10 +1,16 @@
 set -e
+SCOPE=$(git diff --cached --name-only --no-renames -z | node scripts/quality/change-scope.mjs || echo full)
 lint-staged --concurrent false
 npm run test:tooling
+npm run verify:secrets
+npm run verify:no-intranet
+if [ "$SCOPE" = "docs" ]; then
+  echo "[pre-commit] docs-only scope detected; skipping full build and workspace tests."
+  exit 0
+fi
 npm run build
 npm run quality:fast
 npm run docs:check
-npm run verify:secrets
 npm run typecheck
 npm run test:coverage
 npm test

@@ -1,92 +1,74 @@
 #!/usr/bin/env node
 /**
- * ops-sentinel — evaluate config/alert-rules.json and deliver failures to the
- * configured notifier. The only notifier today is `github-issues`, which uses
- * the `gh` CLI (GH_TOKEN in Actions) to create or update one tracking issue per
- * firing rule. Runs standalone for local checks; scheduled and workflow_run
- * triggers live in .github/workflows/ops-sentinel.yml.
+ * ops-sentinel — evaluate config/alert-rules.json and deliver failures via
+ * GitHub Actions Job Summary (and non-zero exit code for native run alerts),
+ * without creating public GitHub Issues.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ROOT } from "./source-files.mjs";
+import { baselineExpiryStatus } from "./security-policy.mjs";
 
 const rules = JSON.parse(readFileSync(path.join(ROOT, "config/alert-rules.json"), "utf8")).rules;
-const event = process.env.GITHUB_EVENT_NAME || "manual";
-const workflowConclusion = process.env.SENTINEL_WORKFLOW_CONCLUSION || "";
 
-function baselineExpiry() {
+function tailOutput(text, maxLines = 30) {
+  const lines = String(text ?? "")
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean);
+  return lines.slice(-maxLines).join("\n");
+}
+
+function evaluateBaselineExpiry() {
   const file = path.join(ROOT, "config/security-baseline.json");
-  const { expires } = JSON.parse(readFileSync(file, "utf8"));
-  const msLeft = new Date(`${expires}T23:59:59Z`) - Date.now();
-  return msLeft > 7 * 86400000 ? null : `security baseline expires ${expires} (<7d left)`;
+  const baseline = JSON.parse(readFileSync(file, "utf8"));
+  const status = baselineExpiryStatus(baseline);
+  if (status.expired) return { detail: `security baseline expired on ${status.expires}`, tail: "" };
+  if (status.expiringSoon) {
+    return { detail: `security baseline expires ${status.expires} (${status.daysLeft}d left)`, tail: "" };
+  }
+  return null;
 }
 
 function evaluate(rule) {
-  if (rule.check === "workflow_run") {
-    return event === "workflow_run" && workflowConclusion === "failure"
-      ? `workflow "${process.env.SENTINEL_WORKFLOW_NAME || "Readiness quality"}" concluded failure`
-      : null;
-  }
-  if (rule.check === "baseline-expiry") return baselineExpiry();
-  const result = spawnSync("npm", ["run", rule.check], { cwd: ROOT, encoding: "utf8" });
-  return result.status === 0 ? null : `${rule.check} exited ${result.status}`;
+  if (rule.check === "baseline-expiry") return evaluateBaselineExpiry();
+  const childEnv = { ...process.env };
+  delete childEnv.GITHUB_STEP_SUMMARY;
+  const result = spawnSync("npm", ["run", rule.check], { cwd: ROOT, encoding: "utf8", env: childEnv });
+  if (result.status === 0) return null;
+  const combined = [result.stdout, result.stderr].filter(Boolean).join("\n");
+  return { detail: `${rule.check} exited ${result.status}`, tail: tailOutput(combined) };
 }
 
-function gh(args) {
-  return spawnSync("gh", args, { cwd: ROOT, encoding: "utf8" });
+function writeSummary(alerts) {
+  const lines = [
+    "## Ops Sentinel Report",
+    "",
+    `- Rules evaluated: **${rules.length}**`,
+    `- Fired alerts: **${alerts.length}**`,
+  ];
+  for (const { rule, detail, tail } of alerts) {
+    lines.push("", `### \`${rule.id}\` (${rule.check})`, "", detail);
+    if (tail) lines.push("", "```text", tail, "```");
+  }
+  const markdown = `${lines.join("\n")}\n`;
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
+  }
+  return markdown;
 }
 
-function notify(rule, detail) {
-  if (rule.notifier !== "github-issues") throw new Error(`unknown notifier ${rule.notifier}`);
-  if (!process.env.GH_TOKEN) {
-    console.log(`[ops-sentinel] ${rule.id} fired (no GH_TOKEN, not delivered): ${detail}`);
-    return false;
-  }
-  const title = `ops-sentinel: ${rule.id}`;
-  const found = gh([
-    "issue",
-    "list",
-    "--state",
-    "open",
-    "--search",
-    `in:title "${title}"`,
-    "--json",
-    "number",
-    "--jq",
-    ".[0].number",
-  ]);
-  const body = `Automated alert from \`scripts/quality/ops-sentinel.mjs\` (rule \`${rule.id}\`, notifier \`github-issues\`).\n\n${detail}\n\nResolve the underlying gate, then close this issue.`;
-  if (found.status === 0 && found.stdout.trim()) {
-    gh(["issue", "comment", found.stdout.trim(), "--body", body]);
-    console.log(`[ops-sentinel] ${rule.id}: updated issue #${found.stdout.trim()}`);
-  } else {
-    const created = gh([
-      "issue",
-      "create",
-      "--title",
-      title,
-      "--label",
-      "bug",
-      "--label",
-      "P1",
-      "--label",
-      "area:tooling",
-      "--body",
-      body,
-    ]);
-    console.log(
-      `[ops-sentinel] ${rule.id}: ${created.status === 0 ? created.stdout.trim() : `issue create failed: ${created.stderr}`}`,
-    );
-  }
-  return true;
-}
-
-let fired = 0;
+const alerts = [];
 for (const rule of rules) {
-  if (rule.check === "workflow_run" && event !== "workflow_run") continue;
-  if (rule.check !== "workflow_run" && event === "workflow_run") continue;
-  const detail = evaluate(rule);
-  if (detail && notify(rule, detail)) fired += 1;
+  if (rule.notifier !== "job-summary") throw new Error(`unknown notifier ${rule.notifier}`);
+  const outcome = evaluate(rule);
+  if (!outcome) continue;
+  alerts.push({ rule, ...outcome });
+  console.error(`[ops-sentinel] ${rule.id} fired: ${outcome.detail}`);
+  if (outcome.tail) console.error(outcome.tail);
 }
-console.log(`[ops-sentinel] ${rules.length} rules evaluated, ${fired} alert(s) delivered`);
+
+writeSummary(alerts);
+console.log(`[ops-sentinel] ${rules.length} rules evaluated, ${alerts.length} alert(s) fired`);
+process.exitCode = alerts.length > 0 ? 1 : 0;

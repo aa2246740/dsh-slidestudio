@@ -71,10 +71,17 @@ changes release CI nor creates a remote release.
 ## Security and CI
 
 `npm run quality:security` asks npm's advisory service about dependency metadata.
-It sends package names/versions, not credentials or presentation content. New
-advisories, critical findings and expired security exceptions fail. The temporary
-30-day RC2 compatibility exception does not mean inherited vulnerabilities are
-fixed; see `config/security-baseline.json`.
+It sends package names/versions, not credentials or presentation content.
+Accepted findings in `config/security-baseline.json` match by package name and
+advisory URL (ignoring upstream `range` wording drift) using severity-rank
+comparison so downgrades stay accepted while upgrades (`moderate` to `high`)
+re-trigger. In PR `gate` mode (`npm run quality:security`), any `critical` or
+unaccepted `high` advisory fails, while unaccepted `low`/`moderate` findings and
+expired baselines print visible warnings. In scheduled `monitor` mode
+(`npm run quality:security:monitor`, run weekly by `.github/workflows/ops-sentinel.yml`),
+any unaccepted advisory or expired baseline fails the run and publishes a report
+to the Actions Job Summary without opening public GitHub issues. See
+`config/security-baseline.json` for the current reviewed exceptions.
 
 Renovate is configured to wait seven days before normal dependency updates,
 without automerge. Harness/workspace releases require an explicit compatibility
