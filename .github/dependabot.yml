@@ -4,8 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 3
-    # Wait a week after publication before proposing a release.
+    # Automatic npm version-update PRs are disabled because this repo maintains
+    # npm workspaces + standalone dsh-slidestudio + pnpm-workspace.yaml overrides
+    # + cross-manifest drift checks (`quality:versions`). Private Dependabot
+    # vulnerability alerts and weekly `ops-sentinel` security monitoring remain active.
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
     groups:
@@ -14,6 +17,9 @@ updates:
         update-types: [minor, patch]
     ignore:
       - dependency-name: "@open-slidestudio/*"
+      - dependency-name: "@deepseek-ai/*"
+      - dependency-name: "lint-staged"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
