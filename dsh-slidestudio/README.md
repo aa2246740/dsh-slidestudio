@@ -46,7 +46,7 @@ If a model stops early, the conversation shows which checks remain and how to co
 
 New installations keep projects under `$DSH_HOME/data/dsh-slidestudio/workspace`, outside the package. Linked source workspaces keep their existing project location. Follow the migration guide before uninstalling a 0.2.0 or old-name installation.
 
-[Repository](https://github.com/aa2246740/dsh-slidestudio) · [Releases](https://github.com/aa2246740/dsh-slidestudio/releases) · [Changelog](https://github.com/aa2246740/dsh-slidestudio/blob/main/CHANGELOG.md) · [Issues](https://github.com/aa2246740/dsh-slidestudio/issues)
+[Repository (English)](https://github.com/aa2246740/dsh-slidestudio) · [简体中文文档](https://github.com/aa2246740/dsh-slidestudio/blob/main/README.zh-CN.md) · [Releases](https://github.com/aa2246740/dsh-slidestudio/releases) · [Changelog](https://github.com/aa2246740/dsh-slidestudio/blob/main/CHANGELOG.md) · [Issues](https://github.com/aa2246740/dsh-slidestudio/issues)
 
 Apache-2.0.
 
