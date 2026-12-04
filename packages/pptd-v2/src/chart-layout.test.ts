@@ -426,6 +426,39 @@ describe("chartLayout", () => {
     assert.ok(layout.categoryBand);
   });
 
+  it("enforces >= 10px on every chart text role and reserves layout geometry for 10px ticks and data labels", () => {
+    for (const [role, px] of Object.entries(CHART_TEXT_PX)) {
+      assert.ok(px >= 10, `CHART_TEXT_PX.${role} must be >= 10px, got ${px}`);
+    }
+    const layout = chartLayout(
+      { w: 420, h: 240 },
+      {
+        ...base,
+        widestTickLabel: "14,400",
+        hasSecondaryAxis: true,
+        widestSecondaryTickLabel: "100%",
+        reserveBelowLabel: true,
+      },
+    );
+    const minLeftTickReserve = measureChartText("14,400", 10) + 8;
+    const minRightTickReserve = measureChartText("100%", 10) + 8;
+    assert.ok(
+      layout.plot.x >= minLeftTickReserve,
+      `left reserve ${layout.plot.x} must fit 10px tick text (${minLeftTickReserve})`,
+    );
+    assert.ok(
+      420 - (layout.plot.x + layout.plot.w) >= minRightTickReserve,
+      `right reserve must fit 10px secondary tick text (${minRightTickReserve})`,
+    );
+    assert.ok(layout.plot.y >= 10 + 10 + 4, "top band reserves base padding plus 10px data label height");
+    assert.ok(layout.categoryBand);
+    assert.ok(
+      layout.categoryBand.y - (layout.plot.y + layout.plot.h) >= 10 + 4 + 4,
+      "below-plot band keeps 10px negative data labels clear of category labels",
+    );
+    assert.ok(layout.plot.w > 100 && layout.plot.h > 80);
+  });
+
   it("leaves a band under the plot for a label below a negative bar", () => {
     const plain = chartLayout({ w: 400, h: 300 }, base);
     const reserved = chartLayout({ w: 400, h: 300 }, { ...base, reserveBelowLabel: true });

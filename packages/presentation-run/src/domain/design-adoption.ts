@@ -13,6 +13,7 @@ import { listSourceReceipts, recordSourceReceipt } from "../receipts.js";
 import { EDITOR_AUTHORITY_LOST_DETAIL, editorTurnAuthorityLost } from "./editor-turn-authority.js";
 import { MaterialPackError, readMaterialsManifest, verifiedDesignSource, verifyMaterial } from "./material-pack.js";
 import { PALETTE_THEME_SLOTS, paletteKind, paletteThemeAccents } from "./palette-source.js";
+import { absorbLocalThemePack, adoptedLocalPackIds } from "./local-theme-seed.js";
 import { canonicalDesignSourceId, canonicalizeAdoptedSourceIds } from "./theme-pack.js";
 import type { UserColor } from "./user-colors.js";
 import { defaultTemplateAspects, sourceDesignAspects, type DesignAspects } from "./design-aspects.js";
@@ -188,9 +189,11 @@ export function commitAdoptedDesignSources(
       return { error: EDITOR_AUTHORITY_LOST_DETAIL, adoptedSourceIds: [] };
     }
     const materialSources = adopted.filter((sourceId) => sourceId.startsWith("material:"));
-    if (materialSources.length) {
-      const error = seedAdoptedDesignTheme(root, materialSources, designAspects);
+    if (adopted.length) {
+      const error = seedAdoptedDesignTheme(root, adopted, designAspects);
       if (error) return { error, adoptedSourceIds: [] };
+    }
+    if (materialSources.length) {
       recordUserDesignAdoption(root, materialSources);
     }
     const ids = adopted.length ? [...adopted] : ["agent-self-directed-plan"];
@@ -208,6 +211,8 @@ type ThemeSeed = Readonly<{
   colors: Record<string, string>;
   major?: { latin: string; ea: string };
   minor?: { latin: string; ea: string };
+  text?: string;
+  background?: string;
   paletteAdopted: boolean;
 }>;
 
@@ -249,11 +254,16 @@ function adoptedThemeSeed(
   designAspects: DesignAspects,
 ): ThemeSeed | undefined {
   const materialIds = adoptedMaterialIds(sourceIds);
-  if (!materialIds.length) return undefined;
+  const localPackIds = adoptedLocalPackIds(sourceIds);
+  if (!materialIds.length && !localPackIds.length) return undefined;
   const colors: Record<string, string> = {};
   let major: { latin: string; ea: string } | undefined;
   let minor: { latin: string; ea: string } | undefined;
+  let text: string | undefined;
+  let background: string | undefined;
   let paletteAdopted = false;
+  let hasMaterialTemplateColors = false;
+  // User-attached materials keep strict priority over local catalog/clean-room packs.
   for (const id of materialIds) {
     const material = verifyMaterial(root, id);
     if (paletteKind(material)) {
@@ -269,10 +279,32 @@ function adoptedThemeSeed(
       continue;
     }
     if (material.kind !== "deck-template") continue;
+    const beforeCount = Object.keys(colors).length;
     ({ major, minor } = absorbDeckTemplateTheme(material, designAspects, id, colors, major, minor));
+    if (Object.keys(colors).length > beforeCount) hasMaterialTemplateColors = true;
   }
+  let localAddedColors = false;
+  for (const packId of localPackIds) {
+    const next = absorbLocalThemePack(packId, colors, {
+      major,
+      minor,
+      text,
+      background,
+      addedColors: localAddedColors,
+    });
+    ({ major, minor, text, background, addedColors: localAddedColors } = next);
+  }
+  // A deck-template material alone keeps legacy chrome; local theme packs enable neutral chrome
+  // whenever they actually seed palette colors without being superseded by a deck-template material.
+  if (localAddedColors && !hasMaterialTemplateColors) paletteAdopted = true;
   if (!Object.keys(colors).length && !major && !minor) return undefined;
-  return { colors, major, minor, paletteAdopted };
+  return {
+    colors,
+    major,
+    minor,
+    ...(hasMaterialTemplateColors ? {} : { text, background }),
+    paletteAdopted,
+  };
 }
 
 function seededTheme(current: Theme | undefined, seed: ThemeSeed): Theme {
@@ -284,6 +316,8 @@ function seededTheme(current: Theme | undefined, seed: ThemeSeed): Theme {
   // Unstyled lines fall back to `primary`. The adopted first accent takes its
   // place so that no product default colour reaches the exported slides.
   if (seed.colors.accent1) nextColors.primary = seed.colors.accent1;
+  if (seed.text) nextColors.text = seed.text;
+  if (seed.background) nextColors.background = seed.background;
   const textStyles = { ...(theme.textStyles ?? {}) };
   if (seed.major) {
     textStyles.schemeMajor = { ...record(textStyles.schemeMajor), fontFamily: seed.major };

@@ -146,4 +146,20 @@ describe("layout QA merge rules (VAL-LAYOUT-007)", () => {
     const ownRule = page("p4", [shape("rule", [80, 60, 800, 4], "#3366FF"), text("title", [80, 120, 600, 60], "标题")]);
     assert.equal(writePageSchemaError(writePageSchemaIssues(ownRule, pine), ownRule, pine)?.error, PACK_COLOR_ERROR);
   });
+
+  it("rejects text with lineHeight < 1.0 because PowerPoint clips glyph tops", () => {
+    const tight = page("p5", [
+      {
+        elementId: "kicker",
+        elementType: "text",
+        bounds: [40, 40, 260, 20],
+        content: { text: "128K LONG-DOC QA", fontSize: 10, lineHeight: 0.8 },
+      },
+    ]);
+    assert.deepEqual(
+      pageGeometryIssues(tight).map((issue) => issue.code),
+      ["tight_line_height"],
+    );
+    assert.equal(writePageSchemaError(writePageSchemaIssues(tight), tight)?.error, "tight_line_height");
+  });
 });

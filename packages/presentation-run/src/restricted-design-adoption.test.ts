@@ -146,6 +146,54 @@ describe("commit_design under a page or element edit lock", () => {
     }
   });
 
+  it("refuses adopting a theme-changing local markdown pack under an element lock and allows it under a theme grant", async (t) => {
+    const { root, run, ctx } = await project(t, "refuse-local-pack");
+    const before = snapshot(root);
+    lock(root, ELEMENTS_LOCK);
+
+    const refused = await run.execute(
+      {
+        name: "commit_design",
+        args: {
+          slidePlan: plan(),
+          adoptedSourceIds: ["work/terracotta-warm-annual"],
+        },
+      },
+      ctx("scope-refused-local-pack"),
+    );
+    assert.equal(refused.ok, false);
+    assert.equal(refused.payload.error, "review_scope_violation");
+    assert.deepEqual(snapshot(root), before, "theme, runtime, receipts and plan remain untouched");
+
+    // Releasing to a theme-authorized lock allows adopting the local theme pack.
+    lock(root, { scope: { kind: "page", pageId: "cover", editableMeta: ["theme"] } });
+    const references = await run.execute({ name: "list_references", args: {} }, ctx("scope-local-refs"));
+    for (const chunk of (references.payload.missingReferenceChunks ?? []) as {
+      sourceId: string;
+      chunkIndex: number;
+    }[]) {
+      const read = await run.execute(
+        { name: "read_reference", args: chunk },
+        ctx(`scope-local-ref-${chunk.chunkIndex}`),
+      );
+      assert.equal(read.ok, true, read.detail);
+    }
+    const granted = await run.execute(
+      {
+        name: "commit_design",
+        args: {
+          slidePlan: plan(),
+          adoptedSourceIds: ["work/terracotta-warm-annual"],
+        },
+      },
+      ctx("scope-granted-local-pack"),
+    );
+    assert.equal(granted.ok, true, granted.detail);
+    const theme = loadProject(root).presentation.theme;
+    assert.equal(theme?.colors?.accent1, "#B84722");
+    assert.equal(theme?.neutralChrome, true);
+  });
+
   it("leaves authority and theme in agreement once the restricted turn is over", async (t) => {
     const { root, run, ctx } = await project(t, "after-turn");
     const before = snapshot(root);

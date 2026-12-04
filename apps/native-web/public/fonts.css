@@ -1,8 +1,204 @@
-/* Product-chrome fonts only. Slide text uses the Office/WPS system faces in
- * font-policy.ts and is not embedded. Font Awesome is kept here so the
- * exporter can embed icon glyphs when a deck names the family. */
-@font-face { font-family: MiSans; src: url("./fonts/MiSans.woff2") format("woff2"); font-display: swap; }
-@font-face { font-family: Unna; src: url("./fonts/Unna.woff2") format("woff2"); font-display: swap; }
+/* Bundled expressive slide & product-chrome fonts (SIL OFL 1.1).
+ * SlideStudio also supports the 11 Office/WPS system faces in font-policy.ts;
+ * bundled faces below are subset-embedded into exported PPTX via font-embed.ts. */
+
+@font-face {
+  font-family: "Noto Sans SC";
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/NotoSansSC-400.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Sans SC";
+  font-style: normal;
+  font-weight: 700;
+  src: url("./fonts/NotoSansSC-700.woff2") format("woff2");
+  font-display: swap;
+}
+
+/* Display-only poster Black face; bind both 400 and 700 to the same Black
+ * outlines so mixed Latin Bold + CJK headlines never trigger synthetic faux-bold
+ * in Chromium, PowerPoint, or LibreOffice. */
+@font-face {
+  font-family: "Noto Sans SC Black";
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/NotoSansSC-Black-900.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Sans SC Black";
+  font-style: normal;
+  font-weight: 700;
+  src: url("./fonts/NotoSansSC-Black-900.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Noto Serif SC";
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/NotoSerifSC-400.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Serif SC";
+  font-style: normal;
+  font-weight: 700;
+  src: url("./fonts/NotoSerifSC-700.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "LXGW WenKai Lite";
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/LXGWWenKaiLite-400.woff2") format("woff2");
+  font-display: swap;
+}
+
+/* Condensed oblique display face; bind 400 and 700 to prevent synthetic faux-bold
+ * when paired with Bold Latin display headlines. */
+@font-face {
+  font-family: "Smiley Sans";
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/SmileySans-400.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Smiley Sans";
+  font-style: normal;
+  font-weight: 700;
+  src: url("./fonts/SmileySans-400.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: Unna;
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/Unna.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Playfair Display";
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/PlayfairDisplay-Latin-400.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Playfair Display";
+  font-style: normal;
+  font-weight: 700;
+  src: url("./fonts/PlayfairDisplay-Latin-700.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/BarlowCondensed-Latin-400.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 700;
+  src: url("./fonts/BarlowCondensed-Latin-700.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/IBMPlexSans-Latin-400.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 700;
+  src: url("./fonts/IBMPlexSans-Latin-700.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/SpaceGrotesk-Latin-400.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 500;
+  src: url("./fonts/SpaceGrotesk-Latin-500.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 700;
+  src: url("./fonts/SpaceGrotesk-Latin-700.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/Inter-Latin-400.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 600;
+  src: url("./fonts/Inter-Latin-600.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 700;
+  src: url("./fonts/Inter-Latin-700.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Maple Mono";
+  font-style: normal;
+  font-weight: 400;
+  src: url("./fonts/MapleMono-Latin-400.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-style: normal;
+  font-weight: 500;
+  src: url("./fonts/MapleMono-Latin-500.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-style: normal;
+  font-weight: 600;
+  src: url("./fonts/MapleMono-Latin-600.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-style: normal;
+  font-weight: 700;
+  src: url("./fonts/MapleMono-Latin-700.woff2") format("woff2");
+  font-display: swap;
+}
 
 @font-face {
   font-family: "Font Awesome 6 Free";

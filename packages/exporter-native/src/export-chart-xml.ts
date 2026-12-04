@@ -34,7 +34,7 @@ export type ChartPatch = {
   labels?: boolean;
   /** Gradient series fills, written as `a:gradFill` in each series' `c:spPr`. */
   seriesFills?: ChartSeriesFill[];
-  /** MiSans needs matching ea/cs typefaces for CJK labels. */
+  /** Bundled CJK faces need matching ea/cs typefaces for CJK labels. */
   fontFace: string;
 };
 
@@ -145,15 +145,20 @@ function patchHiddenLabels(xml: string): string {
 }
 
 /**
- * Horizontal bars use a `maxMin` category axis; PowerPoint then pins the
- * value axis to the top unless the value axis crosses at max.
+ * Horizontal bars use a `maxMin` category axis (top-to-bottom). In OOXML:
+ * - `<c:valAx>` carries `<c:crosses val="max"/>` so the horizontal value axis
+ *   sits at the bottom of the reversed category axis (while `<c:catAx>` keeps
+ *   `autoZero` on the left);
+ * - `<c:valAx>` uses `<c:tickLblPos val="nextTo"/>` instead of `low` (on a
+ *   reversed category axis `low` pins tick labels to the top).
  */
 function patchHorizontalBarCrossing(xml: string): string {
-  return xml.replace(/<c:valAx>([\s\S]*?)<\/c:valAx>/g, (match) =>
-    match.includes("<c:crosses")
+  return xml.replace(/<c:valAx>([\s\S]*?)<\/c:valAx>/g, (match) => {
+    const withCrosses = match.includes("<c:crosses")
       ? match.replace(/<c:crosses val="[^"]*"\/>/, '<c:crosses val="max"/>')
-      : match.replace(/(<c:axId[^/]*\/>)/, `$1<c:crosses val="max"/>`),
-  );
+      : match.replace(/(<c:axId[^/]*\/>)/, `$1<c:crosses val="max"/>`);
+    return withCrosses.replace(/<c:tickLblPos val="[^"]*"\/>/, '<c:tickLblPos val="nextTo"/>');
+  });
 }
 
 /**

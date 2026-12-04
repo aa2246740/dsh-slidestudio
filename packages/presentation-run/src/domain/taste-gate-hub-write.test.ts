@@ -97,7 +97,7 @@ describe("Hub template path: commit_design then write_page", () => {
                 text: "残缺污损人民币兑换全行讲解",
                 fontSize: 28,
                 color: "#172856",
-                fontFamily: { latin: "Liter", ea: "MiSans" },
+                fontFamily: { latin: "Liter", ea: "Noto Sans SC" },
                 bold: true,
                 align: ["left", "middle"],
                 wrap: true,

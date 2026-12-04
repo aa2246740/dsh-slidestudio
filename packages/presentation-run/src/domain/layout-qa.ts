@@ -732,6 +732,7 @@ export function writePageSchemaError(
       issue.code === "overlap_layout" ||
       issue.code === "empty_cell" ||
       issue.code === "footer_zone" ||
+      issue.code === "tight_line_height" ||
       issue.code === "invalid_color" ||
       issue.code === "pack_color" ||
       issue.code === "empty_box" ||

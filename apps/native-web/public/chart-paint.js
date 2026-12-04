@@ -293,7 +293,16 @@ function paintHorizontalBarsSvg(input) {
   const plot = layout.plot;
   const seriesCount = Math.max(1, chartSeries.length);
   const left = plot.x + measureChartTextMax(categories, CHART_TEXT_PX.category) + 8;
-  const hPlot = { x: left, y: plot.y, w: Math.max(1, plot.x + plot.w - left), h: plot.h };
+  // 预留最右刻度数字半宽，避免无右侧图例时末端刻度（如 40）在 SVG 右边缘被切半字。
+  const maxTickHalf =
+    measureChartTextMax(
+      scale.ticks.map((tick) => formatChartValue(tick, scale.tickDecimals)),
+      CHART_TEXT_PX.tick,
+    ) /
+      2 +
+    3;
+  const rightMargin = Math.max(0, maxTickHalf - (input.w - (plot.x + plot.w)));
+  const hPlot = { x: left, y: plot.y, w: Math.max(1, plot.x + plot.w - left - rightMargin), h: plot.h };
   /** @param {number} v */
   const xFor = (v) => hPlot.x + scaleFraction(v, scale.min, scale.max) * hPlot.w;
   const zeroX = xFor(Math.max(scale.min, Math.min(0, scale.max)));
@@ -343,10 +352,14 @@ function paintColumnBarsSvg(input) {
   const { categories, series: chartSeries } = categorical;
   const plot = layout.plot;
   const seriesCount = Math.max(1, chartSeries.length);
-  const groupGap = 10;
-  const barGap = 2;
-  const groupW = categories.length ? (plot.w - groupGap * (categories.length - 1)) / categories.length : plot.w;
-  const bw = Math.max(3, (groupW - barGap * (seriesCount - 1)) / seriesCount);
+  const slotW = categories.length ? plot.w / categories.length : plot.w;
+  // 与 OOXML 导出的 barGapWidthPct=50、barOverlapPct=-8、crossBetween=between 保持完全一致的槽位居中几何。
+  const overlapGapRatio = 0.08;
+  const gapWidthRatio = 0.5;
+  const slotUnits = seriesCount + Math.max(0, seriesCount - 1) * overlapGapRatio + gapWidthRatio;
+  const bw = Math.max(3, slotW / slotUnits);
+  const barGap = bw * overlapGapRatio;
+  const clusterW = seriesCount * bw + Math.max(0, seriesCount - 1) * barGap;
   /** @param {number} i @param {number} s @param {number} gx */
   const bar = (i, s, gx) => {
     const v = chartSeries[s]?.values[i] || 0;
@@ -366,9 +379,10 @@ function paintColumnBarsSvg(input) {
   };
   const bars = categories
     .map((category, i) => {
-      const gx = plot.x + i * (groupW + groupGap);
+      const gx = plot.x + i * slotW + (slotW - clusterW) / 2;
+      const cx = plot.x + (i + 0.5) * slotW;
       const parts = Array.from({ length: seriesCount }, (_, s) => bar(i, s, gx));
-      const xLab = `<text x="${gx + groupW / 2}" y="${input.catBandY}" text-anchor="middle" font-size="${CHART_TEXT_PX.category}" fill="${ink}">${escapeHtmlText(category)}</text>`;
+      const xLab = `<text x="${cx}" y="${input.catBandY}" text-anchor="middle" font-size="${CHART_TEXT_PX.category}" fill="${ink}">${escapeHtmlText(category)}</text>`;
       return parts.join("") + xLab;
     })
     .join("");

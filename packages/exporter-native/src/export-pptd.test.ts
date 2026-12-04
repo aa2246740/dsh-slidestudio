@@ -647,8 +647,8 @@ describe("export-native", () => {
     const chartName = Object.keys(zip.files).find((n) => /^ppt\/charts\/chart\d+\.xml$/.test(n));
     assert.ok(chartName);
     const xml = await zip.file(chartName)!.async("string");
-    // 9px tick labels → 6.75pt → sz="675"; never the pptxgenjs 12pt default.
-    assert.match(xml, /sz="675"/);
+    // 10px tick labels → 7.5pt → sz="750"; never the pptxgenjs 12pt default.
+    assert.match(xml, /sz="750"/);
     assert.doesNotMatch(xml, /sz="1200"/);
     assert.match(xml, /<a:latin typeface="Arial"\/>/);
     assert.match(xml, /<a:ea typeface="微软雅黑"\/>/);
@@ -961,6 +961,12 @@ describe("export-native", () => {
   it("exports editable waterfall, scatter, and mug icon without silent fallbacks", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exp-advanced-chart-"));
     const project = projectWithCover(dir, "高级图表");
+    project.presentation.theme = {
+      ...project.presentation.theme,
+      textStyles: {
+        schemeMinor: { fontFamily: { latin: "Inter", ea: "Noto Sans SC" } },
+      },
+    };
     project.pages[0]!.page.elements = [
       {
         elementId: "wf",
@@ -1046,6 +1052,11 @@ describe("export-native", () => {
     const slideXml = await zip.file("ppt/slides/slide1.xml")?.async("string");
     assert.ok(slideXml);
     assert.match(slideXml, /爆品缺货/);
+    for (const xml of [...chartParts, slideXml]) {
+      assert.match(xml, /typeface="Inter"/);
+      assert.doesNotMatch(xml, /typeface="Arial"/);
+      assert.doesNotMatch(xml, /sz="675"/);
+    }
     assert.match(slideXml, /<a:bodyPr[^>]*wrap="none"/);
     assert.match(slideXml, /prst="roundRect"/);
     assert.doesNotMatch(slideXml, /prst="star5"/);

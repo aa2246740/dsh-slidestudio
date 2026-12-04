@@ -8,6 +8,8 @@
  * not rebind Theme.colors.
  */
 import fs from "node:fs";
+import path from "node:path";
+import { resolveRepoRoot } from "../catalog.js";
 import { classifyBriefKind, type BriefKind } from "./compose-ir.js";
 import { listDesignSystems, resolveSkillRoot } from "./playbook.js";
 import { verifyMaterial } from "./material-pack.js";
@@ -247,18 +249,18 @@ type ForbiddenFamily = { readonly family: string; readonly why: string };
 /** Families that satisfy director kind. Undefined = empty adopt is allowed. */
 export function requiredPackFamilies(kind: BriefKind): readonly string[] | undefined {
   if (kind === "board-h1" || kind === "product-intro") {
-    return ["consulting", "finance", "promotion"];
+    return ["consulting", "enterprise", "finance", "promotion", "industry"];
   }
   if (kind === "performance-review" || kind === "work-report") {
-    return ["work", "consulting"];
+    return ["work", "office", "consulting", "enterprise", "gov"];
   }
   if (kind === "teaching" || kind === "training") {
-    return ["academic", "consulting", "promotion"];
+    return ["academic", "consulting", "enterprise", "promotion", "industry"];
   }
   if (kind === "project-proposal") {
-    return ["consulting", "finance", "work"];
+    return ["consulting", "enterprise", "finance", "work", "office", "industry", "gov"];
   }
-  if (kind === "learn-share") return ["consulting", "promotion"];
+  if (kind === "learn-share") return ["consulting", "enterprise", "promotion", "industry"];
   if (kind === "academic") return ["academic"];
   return undefined;
 }
@@ -410,6 +412,32 @@ export type PackColorWriteContext = {
 let cachedCatalogPalettes: ReadonlyMap<string, ReadonlySet<string>> | undefined;
 let cachedSkillRoot: string | undefined;
 
+function listCleanRoomThemeFiles(skillRoot: string): { id: string; file: string }[] {
+  const out: { id: string; file: string }[] = [];
+  const envOverride = process.env.SLIDESTUDIO_SKILL_ROOT?.trim();
+  let themesRoot: string;
+  if (envOverride) {
+    themesRoot = path.join(skillRoot, "themes");
+  } else {
+    try {
+      themesRoot = path.join(resolveRepoRoot(), "themes");
+    } catch {
+      return out;
+    }
+  }
+  if (!fs.existsSync(themesRoot)) return out;
+  for (const group of fs.readdirSync(themesRoot, { withFileTypes: true })) {
+    if (!group.isDirectory()) continue;
+    const groupDir = path.join(themesRoot, group.name);
+    for (const child of fs.readdirSync(groupDir, { withFileTypes: true })) {
+      if (!child.isDirectory()) continue;
+      const file = path.join(groupDir, child.name, "design.md");
+      if (fs.existsSync(file)) out.push({ id: `${group.name}/${child.name}`, file });
+    }
+  }
+  return out;
+}
+
 export function catalogPackPaletteHexes(): ReadonlyMap<string, ReadonlySet<string>> {
   const map = new Map<string, ReadonlySet<string>>();
   try {
@@ -418,6 +446,10 @@ export function catalogPackPaletteHexes(): ReadonlyMap<string, ReadonlySet<strin
     for (const sys of listDesignSystems(skillRoot)) {
       const markdown = fs.readFileSync(sys.file, "utf8");
       map.set(sys.id, new Set(extractDeclaredPackPaletteHexes(markdown)));
+    }
+    for (const theme of listCleanRoomThemeFiles(skillRoot)) {
+      const markdown = fs.readFileSync(theme.file, "utf8");
+      map.set(theme.id, new Set(extractDeclaredPackPaletteHexes(markdown)));
     }
     cachedSkillRoot = skillRoot;
   } catch {

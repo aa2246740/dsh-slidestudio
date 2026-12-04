@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { contrastRatio } from "@open-slidestudio/pptd-v2";
+import { resolveRepoRoot } from "../catalog.js";
 import { officialRecipesMarkdown } from "./playbook-recipes.js";
 
 export const DEFAULT_DESIGN_SYSTEM = "consulting/pine-green-strategy";
@@ -86,8 +87,38 @@ export function listDesignSystems(skillRoot: string): DesignSystemRef[] {
       }
     }
   }
+  appendCleanRoomThemes(skillRoot, found);
+
   found.sort((a, b) => a.id.localeCompare(b.id));
   return found;
+}
+
+function resolveCleanRoomThemesRoot(skillRoot: string): string | undefined {
+  if (process.env.SLIDESTUDIO_SKILL_ROOT?.trim()) {
+    return path.join(skillRoot, "themes");
+  }
+  try {
+    return path.join(resolveRepoRoot(), "themes");
+  } catch {
+    return undefined;
+  }
+}
+
+function appendCleanRoomThemes(skillRoot: string, found: { id: string; file: string }[]): void {
+  const themesRoot = resolveCleanRoomThemesRoot(skillRoot);
+  if (!themesRoot || !fs.existsSync(themesRoot)) return;
+  for (const group of fs.readdirSync(themesRoot, { withFileTypes: true })) {
+    if (!group.isDirectory()) continue;
+    const groupDir = path.join(themesRoot, group.name);
+    for (const child of fs.readdirSync(groupDir, { withFileTypes: true })) {
+      if (!child.isDirectory()) continue;
+      const design = path.join(groupDir, child.name, "design.md");
+      const id = `${group.name}/${child.name}`;
+      if (fs.existsSync(design) && !found.some((item) => item.id === id)) {
+        found.push({ id, file: design });
+      }
+    }
+  }
 }
 
 /** Hub tile slugs that are not playbook folder ids. */

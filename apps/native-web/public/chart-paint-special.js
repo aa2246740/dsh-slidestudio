@@ -114,6 +114,10 @@ export function paintWaterfallSvg(el, w, h, titleSvg, axisSvg, ink, gridColor) {
       return `<line x1="${plot.x}" y1="${y}" x2="${plot.x + plot.w}" y2="${y}" stroke="${gridColor}" stroke-width="1"/><text x="${plot.x - 6}" y="${y + 3}" text-anchor="end" font-size="${CHART_TEXT_PX.tick}" fill="${ink}">${escapeHtmlText(formatChartValue(tick, model.scale.tickDecimals))}</text>`;
     })
     .join("");
+  const palette = Array.isArray(el.chartColors) ? el.chartColors : [];
+  const increaseColor = palette[0] || "#10B981";
+  const decreaseColor = palette[1] || "#EF4444";
+  const totalColor = palette[2] || "#F59E0B";
   const bars = model.bars
     .map((bar, index) => {
       const centerX = plot.x + group * (index + 0.5);
@@ -121,14 +125,7 @@ export function paintWaterfallSvg(el, w, h, titleSvg, axisSvg, ink, gridColor) {
       const yTop = Math.max(plot.y, yFor(Math.max(bar.start, bar.end)));
       const yBottom = Math.min(plot.y + plot.h, yFor(Math.min(bar.start, bar.end)));
       const height = Math.max(2, yBottom - yTop);
-      const color =
-        bar.kind === "increase"
-          ? "#10B981"
-          : bar.kind === "decrease"
-            ? "#EF4444"
-            : bar.kind === "subtotal"
-              ? "#F59E0B"
-              : "#2563EB";
+      const color = bar.kind === "increase" ? increaseColor : bar.kind === "decrease" ? decreaseColor : totalColor;
       const value = chartNumber(bar.value, bar.kind === "increase" || bar.kind === "decrease");
       const labelY = Math.max(plot.y + 11, yTop - 4);
       const categoryY = layout.categoryBand ? layout.categoryBand.y + CHART_TEXT_PX.category : plot.y + plot.h + 14;
@@ -182,7 +179,7 @@ export function paintScatterSvg(el, w, h, titleSvg, ink, gridColor) {
       y: yFor(point.y),
     })),
     { left: 2, top: 4, right: w - 2, bottom: h - 3 },
-    9,
+    CHART_TEXT_PX.scatterLabel,
   );
   const points = placements
     .map(
@@ -393,17 +390,21 @@ export function paintDoughnutChartSvg(input) {
 }
 
 /**
- *  The plot a horizontal bar chart draws into, to the right of its category names. The same arithmetic as the clustered horizontal branch, so stacked and clustered bars line up.
+ *  The plot a horizontal bar chart draws into, to the right of its category names, reserving half of the widest tick label on the right edge so the max tick never clips.
  * @param {{x: number, y: number, w: number, h: number}} plot @param {string[]} categories
+ * @param {number} chartW @param {string[]} tickTexts
  */
-function horizontalBarPlot(plot, categories) {
+function horizontalBarPlot(plot, categories, chartW, tickTexts) {
   const { CHART_TEXT_PX, measureChartText } = chartRuntime();
   const labelWidth = categories.reduce(
     (best, label) => Math.max(best, measureChartText(String(label), CHART_TEXT_PX.category)),
     0,
   );
+  const maxTickHalf =
+    tickTexts.reduce((best, label) => Math.max(best, measureChartText(label, CHART_TEXT_PX.tick)), 0) / 2 + 3;
+  const rightMargin = Math.max(0, maxTickHalf - (chartW - (plot.x + plot.w)));
   const x = plot.x + labelWidth + 8;
-  return { x, y: plot.y, w: Math.max(1, plot.x + plot.w - x), h: plot.h };
+  return { x, y: plot.y, w: Math.max(1, plot.x + plot.w - x - rightMargin), h: plot.h };
 }
 
 /** @param {SpecialChartInput} input */
@@ -413,9 +414,13 @@ export function paintStackedChartSvg(input) {
   const percent = categorical.grouping === "percentStacked";
   const scale = categorical.scale;
   const single = categorical.series.length === 1;
+  /** @type {(tick: number) => string} */
+  const formatTick = percent ? percentText : (tick) => formatChartValue(tick, scale.tickDecimals);
   const body = paintStackedBarsSvg({
     plot:
-      categorical.orientation === "horizontal" ? horizontalBarPlot(layout.plot, categorical.categories) : layout.plot,
+      categorical.orientation === "horizontal"
+        ? horizontalBarPlot(layout.plot, categorical.categories, input.w, scale.ticks.map(formatTick))
+        : layout.plot,
     orientation: categorical.orientation,
     grouping: percent ? "percentStacked" : "stacked",
     categories: categorical.categories,
@@ -430,7 +435,7 @@ export function paintStackedChartSvg(input) {
     ink: input.ink,
     gridColor: input.gridColor,
     fonts: CHART_TEXT_PX,
-    formatTick: percent ? percentText : (tick) => formatChartValue(tick, scale.tickDecimals),
+    formatTick,
     valueText: input.valueText,
     categoryY: input.catBandY,
     // A one-series bar chart colours each category, as the clustered painter does.

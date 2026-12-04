@@ -1,6 +1,6 @@
 import type { ChartElement, ChartGrouping } from "./types.js";
 import { columnIndex, finiteNumber } from "./chart-columns.js";
-import { clampDouble, niceScale, type ChartScale } from "./chart-layout.js";
+import { CHART_TEXT_PX, clampDouble, niceScale, type ChartScale } from "./chart-layout.js";
 export type { WaterfallBar, WaterfallChartModel } from "./chart-waterfall.js";
 export { waterfallChartModel } from "./chart-waterfall.js";
 
@@ -355,7 +355,7 @@ export function isDarkChartSurface(css: string): boolean {
 export function placeScatterLabels(
   points: readonly ScatterLabelPoint[],
   bounds: Readonly<{ left: number; top: number; right: number; bottom: number }>,
-  fontSize = 9,
+  fontSize = CHART_TEXT_PX.scatterLabel,
 ): ScatterLabelPlacement[] {
   const occupied: Array<{ left: number; top: number; right: number; bottom: number }> = [];
   return points.map((point) => {

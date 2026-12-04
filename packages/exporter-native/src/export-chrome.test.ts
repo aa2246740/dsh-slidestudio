@@ -16,6 +16,8 @@ const repoRoot = path.resolve(here, "../../..");
  * grid, axis, scatter ring and chart-area values in these goldens are the ruling 112 values.
  * The chart-area frame was a pt 0 border that pptxgenjs replaced with a 1 pt white line. Ruling
  * 113 removed the scatter plot-area frame, which the editor never paints, so the golden has none.
+ * The chart readability update uses 10px ticks/data labels, their derived geometry, and
+ * the theme font pair for scatter labels; these intentional changes are included in the golden.
  */
 const golden = path.join(repoRoot, "packages/exporter-native/src/__golden__/pre-3fe1779");
 
@@ -111,12 +113,12 @@ const CHROME_SWAP: [string, string][] = [
 ];
 
 describe("export chrome follows the neutralChrome flag", () => {
-  it("syn-smoke without the flag keeps the 1437ac4 slide bytes and the ruling 112 chart strokes", async () => {
+  it("syn-smoke without the flag keeps the legacy chrome with the current chart typography", async () => {
     const parts = await exportChrome(path.join(repoRoot, "fixtures/syn-smoke"), false);
     assertMatchesGolden(parts, path.join(golden, "syn-smoke/expected"));
   });
 
-  it("a legacy project with dark charts, a table and a placeholder keeps the pre-3fe1779 bytes outside chart strokes", async () => {
+  it("a legacy project with dark charts, a table and a placeholder keeps legacy chrome with the current chart geometry", async () => {
     const source = path.join(golden, "legacy-chrome/project");
     const parts = await exportChrome(source, false);
     assertMatchesGolden(parts, path.join(golden, "legacy-chrome/expected"));

@@ -51,6 +51,7 @@ export type LayoutIssue = {
     | "zero_area"
     | "bounds_omitted"
     | "footer_zone"
+    | "tight_line_height"
     | "invalid_color"
     | "pack_color"
     | "reused_cover_src"
@@ -169,6 +170,13 @@ export function pageGeometryIssues(page: Pick<SkillPageInput, "id" | "elements">
   const footerTop = footerZoneTopForSlide(SLIDE_HEIGHT);
   for (const text of texts) {
     if (text.hidden) continue;
+    if (typeof text.content?.lineHeight === "number" && text.content.lineHeight < 1) {
+      issues.push({
+        pageId: page.id,
+        code: "tight_line_height",
+        message: `text ${text.elementId} sets lineHeight=${text.content.lineHeight} (< 1.0), which clips glyph tops in PowerPoint/WPS; use >= 1.0`,
+      });
+    }
     if (text.layoutRole === "footer" || text.layoutRole === "decoration") continue;
     const [, y, , h] = text.bounds;
     if (y >= footerTop || y + h > footerTop) {

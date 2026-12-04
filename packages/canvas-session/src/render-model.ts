@@ -8,6 +8,7 @@ import {
   fillPageNumberTokens,
   fontCss,
   isPlainRectShape,
+  resolveTableFontPair,
   resolveTextStyle,
   resolvedLineBorder,
   tableCellSolidHex,
@@ -264,6 +265,7 @@ export function renderModel(session: CanvasSession) {
       return {
         ...base,
         table: true,
+        fontFamily: fontCss(resolveTableFontPair(theme, page.elements)),
         columnWidths: tb.columnWidths,
         tableRows: tb.rows.map((row) =>
           row.map((c) => ({

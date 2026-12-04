@@ -83,7 +83,7 @@ test("accepts all seven canonical PPTD element branches", () => {
           text: '<p><span style="color:#123456">Title</span></p>',
           style: "$title",
           fontSize: 50,
-          fontFamily: { latin: "Inter", ea: "MiSans" },
+          fontFamily: { latin: "Inter", ea: "Noto Sans SC" },
           color: "#123456",
           align: ["center", "middle"],
         },
@@ -210,7 +210,7 @@ test("rejects the b7 nested content.style shape instead of dropping it", () => {
       base("text", {
         content: {
           text: "勾股定理",
-          style: { fontSize: 50, color: "#5C4630", fontFamily: "MiSans" },
+          style: { fontSize: 50, color: "#5C4630", fontFamily: "Noto Sans SC" },
         },
       }),
     ],
