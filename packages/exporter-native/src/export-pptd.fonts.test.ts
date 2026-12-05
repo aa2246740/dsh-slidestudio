@@ -73,6 +73,10 @@ describe("export-native embedded fonts", () => {
     assert.doesNotMatch(pres, /embedTrueTypeFonts/);
     assert.equal(result.report.embeddedFonts, undefined);
     assert.equal(result.report.skippedFonts, undefined);
+    assert.ok(
+      collectUsedText(project).charset.has(0x2212),
+      "collectUsedText seeds U+2212 so negative chart labels never fall back",
+    );
   });
 
   it("embeds a subsetted TTF and wires content types, rels, and embeddedFontLst", async () => {

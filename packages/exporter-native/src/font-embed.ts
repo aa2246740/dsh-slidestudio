@@ -94,6 +94,8 @@ export function collectUsedText(project: PptdProject): {
   const families = new Set<string>();
   const charset = new Set<number>();
   for (let cp = 0x20; cp <= 0x7e; cp += 1) charset.add(cp);
+  // Chart value formatting emits U+2212 (Unicode minus) for negative numbers.
+  charset.add(0x2212);
 
   const theme = project.presentation.theme;
   for (const style of Object.values(theme?.textStyles ?? {})) {
