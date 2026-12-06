@@ -263,17 +263,22 @@ test("new creates an empty PPTD project that status finds and export turns into 
 });
 
 test("doctor returns versions and asset checks as JSON", async () => {
-  const { stdout } = await invoke(["doctor", "--json"]);
-  const result = JSON.parse(stdout);
-  assert.equal(result.node.version, process.versions.node);
-  assert.equal(result.playwright.playwrightVersion, "1.61.1");
-  assert.equal(result.playwright.chromiumRevision, "1228");
-  assert.equal(typeof result.playwright.ready, "boolean");
-  for (const check of ["soffice", "pdffonts", "pdftoppm", "dotnet"]) {
-    assert.equal(typeof result[check].ok, "boolean", check);
+  const customRoot = await mkdtemp(path.join(tmpdir(), "slidestudio-doctor-"));
+  try {
+    const { stdout } = await invoke(["doctor", "--data-root", customRoot, "--json"]);
+    const result = JSON.parse(stdout);
+    assert.equal(result.node.version, process.versions.node);
+    assert.equal(result.playwright.playwrightVersion, "1.61.1");
+    assert.equal(result.playwright.chromiumRevision, "1228");
+    assert.equal(typeof result.playwright.ready, "boolean");
+    for (const check of ["soffice", "pdffonts", "pdftoppm", "dotnet"]) {
+      assert.equal(typeof result[check].ok, "boolean", check);
+    }
+    assert.equal(result.themeCount, 16);
+    assert.ok(result.fontCount > 0);
+  } finally {
+    await rm(customRoot, { recursive: true, force: true });
   }
-  assert.equal(result.themeCount, 16);
-  assert.ok(result.fontCount > 0);
 });
 
 test("all four host bundles use the canonical command and byte-identical skill", async () => {

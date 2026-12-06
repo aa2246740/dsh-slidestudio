@@ -16,7 +16,7 @@ const USAGE = `Usage: slidestudio <command> [options]
       [--url <https://...>] [--sha256 <hex>] [--version <ver>] [--json]
   export <projectPathOrId> --out <file.pptx> [--data-root <dir>] [--no-embed-fonts] [--json]
   setup-browser
-  doctor [--json]
+  doctor [--data-root <dir>] [--json]
 
 Default data root: ~/.slidestudio
 `;
@@ -198,7 +198,6 @@ export function parseCliArgs(argv: readonly string[]) {
       };
     }
     case "doctor":
-      return { kind: command, json: parseArgs({ args, options: jsonOption }).values.json };
     case "themes":
     case "status": {
       const { values } = parseArgs({ args, options: { ...dataOption, ...jsonOption } });

@@ -48,7 +48,7 @@ h1 { margin: 0; font-size: clamp(18px, 4vw, 26px); line-height: 1.15; letter-spa
 #phase { border: 1px solid var(--line); border-radius: 2px; padding: 3px 8px; font-size: 12px; font-weight: 650; }
 figure { margin: 0; }
 #viewer {
-  display: grid; place-items: center; aspect-ratio: 16 / 9; max-height: 260px;
+  display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; max-height: 360px;
   padding: 12px; overflow: hidden; text-align: center;
   border: 1px solid var(--line); background: var(--panel); color: var(--muted);
 }

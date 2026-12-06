@@ -173,9 +173,9 @@ function playwrightStatus(runtime: Awaited<ReturnType<typeof inspectBrowserRunti
   return runtime.ready ? `ready (${runtime.path})` : `unavailable (${runtime.error})`;
 }
 
-export async function doctor(json: boolean) {
+export async function doctor(dataRoot: string, json: boolean) {
   const [assets, soffice, pdffonts, pdftoppm, dotnet] = await Promise.all([
-    inventory(repoRoot(), path.join(homedir(), ".slidestudio")),
+    inventory(repoRoot(), dataRoot),
     checkBinary("soffice", "--version"),
     checkBinary("pdffonts", "-v"),
     checkBinary("pdftoppm", "-v"),

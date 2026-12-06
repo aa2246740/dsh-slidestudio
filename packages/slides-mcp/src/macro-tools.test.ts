@@ -202,7 +202,10 @@ test("macro tools run the canonical plan-to-editable-PPTX pipeline, copy atomica
   assert.match(JSON.stringify(await ok("slides_page", { action: "read", pageId: "p01" })), /标题 p01/);
   assert.equal(toolData(await c.call("slides_page", { action: "patch", pageId: "p01" })).error, "invalid_arguments");
   const before = fs.readFileSync(path.join(root, "_agent/writer-lease.v1.json"));
-  const card = await ok("slides_preview");
+  const previewRpc = (await c.request("tools/call", { name: "slides_preview", arguments: {} })).result;
+  assert.ok(previewRpc);
+  const card = toolData(await c.call("slides_preview"));
+  const structured = records(previewRpc.structuredContent);
   assert.equal(card.pageCount, 2);
   assert.equal(card.projectId, start.projectId);
   assert.ok(Array.isArray(card.pages));
@@ -213,7 +216,18 @@ test("macro tools run the canonical plan-to-editable-PPTX pipeline, copy atomica
       { id: "p02", title: "标题 p02", type: "content", rendered: true },
     ],
   );
-  assert.match(String(records(card.pages[0]).thumbnail), /^data:image\/png;base64,/);
+  // 模型文本回执不含 base64 缩略图，避免挤占上下文；MCP Apps 卡片从 structuredContent 读取。
+  assert.equal(records(card.pages[0]).thumbnail, undefined);
+  assert.ok(Array.isArray(structured.pages));
+  assert.match(String(records(structured.pages[0]).thumbnail), /^data:image\/png;base64,/);
+  // 真实 960×540 幻灯片 PNG 常大于 32 KB（约 35–90 KB），应在 160 KB 单页预算内保留。
+  const bigPng = Buffer.concat([pngBytes(60, 34), Buffer.alloc(48 * 1024)]);
+  savePageRaster(root, "p01", bigPng);
+  const bigStructured = records(
+    (await c.request("tools/call", { name: "slides_preview", arguments: {} })).result?.structuredContent,
+  );
+  assert.ok(Array.isArray(bigStructured.pages));
+  assert.match(String(records(bigStructured.pages[0]).thumbnail), /^data:image\/png;base64,/);
   assert.deepEqual(fs.readFileSync(path.join(root, "_agent/writer-lease.v1.json")), before);
   await ok("slides_preview", { mode: "review", pageIds: ids });
   assert.equal((await ok("slides_plan", { action: "status" })).draftedPageCount, 2);

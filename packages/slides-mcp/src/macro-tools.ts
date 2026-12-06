@@ -142,9 +142,19 @@ export function macroTools(deps: SlideToolRuntimeDeps, deck: MacroDeck, repoRoot
           { path: args.path, ...(args.label ? { name: args.label } : {}) },
           ctx,
         );
-        return failed(result) || args.role === undefined
-          ? result
-          : { ...result, data: { ...result.data, role: args.role } };
+        if (failed(result)) return result;
+        const next =
+          typeof result.data.next === "string"
+            ? 'Call slides_plan with action "materials", then action "read_material" for every part you rely on before using its facts.'
+            : undefined;
+        return {
+          ...result,
+          data: {
+            ...result.data,
+            ...(next ? { next } : {}),
+            ...(args.role !== undefined ? { role: args.role } : {}),
+          },
+        };
       },
     }),
     defineSlideTool({

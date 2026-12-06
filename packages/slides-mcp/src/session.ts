@@ -20,7 +20,7 @@ import {
   type SlideToolRuntimeDeps,
 } from "@open-slidestudio/slides-tools";
 import { toCallToolResult, toolError, type MappedToolResult } from "./content.js";
-import { readDeckCard } from "./deck-card.js";
+import { readDeckCard, stripCardThumbnails } from "./deck-card.js";
 import type { ImportPolicy } from "./import-material.js";
 import { mcpInstructions } from "./instructions.js";
 import {
@@ -380,7 +380,10 @@ export class McpSession {
     }
     if (!def.readOnly && !this.closed) this.trackLease();
     const annotated = this.annotate(def, result);
-    const mapped = toCallToolResult(def, annotated, this.state.acceptsImages);
+    const forModel = carriesDeckCard(def.name)
+      ? { ...annotated, data: stripCardThumbnails(annotated.data) }
+      : annotated;
+    const mapped = toCallToolResult(def, forModel, this.state.acceptsImages);
     return this.withCardContent(def, annotated, mapped, ctx);
   }
 
