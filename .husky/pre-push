@@ -1,4 +1,18 @@
 set -e
+
+has_non_delete=0
+saw_ref=0
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+  [ -z "$local_sha" ] && continue
+  saw_ref=1
+  if [ "$local_sha" != "0000000000000000000000000000000000000000" ]; then
+    has_non_delete=1
+  fi
+done
+if [ "$saw_ref" -eq 1 ] && [ "$has_non_delete" -eq 0 ]; then
+  exit 0
+fi
+
 npm run build
 npm run typecheck
 npm run test:coverage

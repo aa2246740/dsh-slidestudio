@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
   # NOTE: no paths-ignore on purpose — `oracle:validate` / `oracle:baseline`
   # read docs/editor-oracle/**, so docs-only changes must still run the
   # native job.
@@ -121,7 +122,7 @@ jobs:
       - name: Install root and standalone plugin dependencies
         run: |
           npm ci
-          pnpm --dir dsh-slidestudio install --ignore-workspace --frozen-lockfile --config.auto-install-peers=false
+          pnpm --dir dsh-slidestudio install --ignore-workspace --frozen-lockfile --config.auto-install-peers=false --config.strict-dep-builds=false
       - name: Pack and externally verify dsh-slidestudio tarball
         run: |
           TMP_REL=$(mktemp -d)
