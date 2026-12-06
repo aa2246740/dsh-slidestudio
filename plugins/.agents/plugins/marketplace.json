@@ -1,0 +1,12 @@
+{
+  "name": "slidestudio",
+  "interface": { "displayName": "SlideStudio" },
+  "plugins": [
+    {
+      "name": "slidestudio",
+      "source": { "source": "local", "path": "./codex" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

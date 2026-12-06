@@ -42,6 +42,7 @@ jobs:
           -w @open-slidestudio/slides-tools
           -w @open-slidestudio/slides-runtime
           -w @open-slidestudio/slides-mcp
+          -w @open-slidestudio/cli
           -w @open-slidestudio/dsh-slides-host
           -w @open-slidestudio/dsh-slides-client
           -w @open-slidestudio/dsh-slides-bundle

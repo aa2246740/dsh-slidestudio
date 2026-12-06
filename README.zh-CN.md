@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的原生可编辑演示文稿插件：导入真实资料生成文稿，在画布与版式模式中精细修改，再导出原生可编辑 PPTX。
+DSH SlideStudio 是本地优先的 AI 演示文稿引擎、画布编辑器和 MCP 服务，支持 Claude Code、Codex、Antigravity、Pi、Cursor、VS Code 和 DeepSeek Harness。内置 16 套独立创作的主题，以及采用 SIL OFL 1.1 的中日韩和拉丁字体。原生导出生成可在 Microsoft 365 中编辑的 `.pptx`，支持严格的 ECMA-376 架构校验。
 
 ## 产品宣传片
 
@@ -16,6 +16,15 @@ https://github.com/user-attachments/assets/db1bea18-6b48-476e-b516-584e6dd9004d
 </details>
 
 也可从 [Release v0.3.5](https://github.com/aa2246740/dsh-slidestudio/releases/tag/v0.3.5) 下载满码率 1080p MP4（[中文版 17.1 MB](https://github.com/aa2246740/dsh-slidestudio/releases/download/v0.3.5/dsh-slidestudio-v035-launch-zh.mp4) · [英文版 11.8 MB](https://github.com/aa2246740/dsh-slidestudio/releases/download/v0.3.5/dsh-slidestudio-v035-launch-en.mp4)）。
+
+## 快速开始
+
+| 使用环境                            | 入口                                                                                                                                     |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code、Codex、Antigravity、Pi | [安装对应插件](docs/CROSS-HOST.md)，接入 `slidestudio mcp`。                                                                             |
+| T3 Code、Cursor、VS Code            | [注册 stdio MCP 服务](docs/CROSS-HOST.md#mcp-clients)，命令为 `slidestudio mcp`。                                                        |
+| 独立编辑器或 CLI                    | [从源码构建并链接 `@open-slidestudio/cli`](docs/CROSS-HOST.md#从源码安装-cli)，再运行 `slidestudio serve --open`。独立包尚待发布至 npm。 |
+| DeepSeek Harness                    | npm 已发布 `dsh-slidestudio@0.4.0`，见下文的[桌面端与命令行安装方式](#安装)。                                                            |
 
 ## 版本与环境限制
 

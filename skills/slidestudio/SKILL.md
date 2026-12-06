@@ -142,3 +142,25 @@ Every write takes this session's writer lease on the project.
 refuses with `import_roots_not_configured`. Symlinks and `..` are resolved before the check,
 directories and oversized files are refused, and only `.txt`, `.md`, `.json`, `.csv`,
 `.tsv`, `.png`, `.jpg` and `.jpeg` are accepted.
+
+## Standalone hosts and macro mode
+
+Connect the host to the command `slidestudio mcp`. It starts in macro mode. Follow the
+schemas the host advertises and use the full workflow above when connected with
+`slidestudio mcp --full`.
+
+1. `slides_start` opens or creates the deck (and lazily starts the local editor when `--auto-editor` is set).
+2. `slides_import` imports reference files from allowed roots (`--allow-cwd` allows the current working directory), including Office/PDF/ZIP files via the local editor sidecar.
+3. `slides_themes` lists or reads the 16 clean-room design systems and `playbook/` references.
+4. `slides_plan` commits the selected design, tracks todo items, and reads materialized materials.
+5. `slides_page` writes, edits, patches, reads, or deletes planned pages and layouts.
+6. `slides_preview` renders/reviews slides and returns the live deck card summary.
+7. `slides_export` delivers the editable PPTX (defaults to `action: "export"`; pass `action: "compose_and_export"` to compose first, and optional `outputPath` to copy into an allowed directory).
+
+A host with MCP Apps support can render the inline deck card at
+`ui://slidestudio/deck-card` (`text/html;profile=mcp-app`). If the host shows
+only the tool result, open its `editorUrl` to edit the deck in the native editor.
+
+Without MCP, run `slidestudio new "Deck title"`, list themes with
+`slidestudio themes`, and edit the deck using `slidestudio serve --open`.
+Export with `slidestudio export <projectId> --out deck.pptx`.

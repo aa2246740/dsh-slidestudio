@@ -1,0 +1,36 @@
+{
+  "name": "@open-slidestudio/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "slidestudio": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.ts",
+      "import": "./dist/cli.js"
+    }
+  },
+  "files": [
+    "dist",
+    "package.json"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/cli.test.js"
+  },
+  "dependencies": {
+    "@open-slidestudio/pptd-v2": "0.1.0",
+    "@open-slidestudio/exporter-native": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0"
+  }
+}

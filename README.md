@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Native editable presentation plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): turn real office files into structured decks, refine them directly on the canvas or in Layout Mode, and export native editable `.pptx` files for PowerPoint and WPS.
+DSH SlideStudio is a local-first AI presentation engine, canvas editor, and MCP server for Claude Code, Codex, Antigravity, Pi, Cursor, VS Code, and DeepSeek Harness. It includes 16 original clean-room themes and bilingual CJK and Latin fonts under SIL OFL 1.1. The native exporter produces editable `.pptx` for Microsoft 365 with strict ECMA-376 schema validation available.
 
 ## Launch Video
 
@@ -16,6 +16,15 @@ https://github.com/user-attachments/assets/bbccb878-1b2f-4f94-abdb-dbc29a90a1eb
 </details>
 
 Full-bitrate 1080p MP4 downloads are also attached to [Release v0.3.5](https://github.com/aa2246740/dsh-slidestudio/releases/tag/v0.3.5) ([English 11.8 MB](https://github.com/aa2246740/dsh-slidestudio/releases/download/v0.3.5/dsh-slidestudio-v035-launch-en.mp4) · [Chinese 17.1 MB](https://github.com/aa2246740/dsh-slidestudio/releases/download/v0.3.5/dsh-slidestudio-v035-launch-zh.mp4)).
+
+## Quick start
+
+| Host                                | Entry point                                                                                                                                                          |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code, Codex, Antigravity, Pi | [Install the host plugin](docs/CROSS-HOST.md) and connect it to `slidestudio mcp`.                                                                                   |
+| T3 Code, Cursor, VS Code            | [Register `slidestudio mcp` as a stdio server](docs/CROSS-HOST.md#mcp-clients).                                                                                      |
+| Standalone editor or CLI            | [Build and link `@open-slidestudio/cli` from source](docs/CROSS-HOST.md#从源码安装-cli), then run `slidestudio serve --open`. Standalone npm publication is pending. |
+| DeepSeek Harness                    | Install `dsh-slidestudio@0.4.0` from npm using the [Desktop or CLI steps below](#install).                                                                           |
 
 ## Version & Compatibility
 

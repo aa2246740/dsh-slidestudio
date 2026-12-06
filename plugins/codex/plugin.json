@@ -1,0 +1,13 @@
+{
+  "name": "slidestudio",
+  "version": "0.4.0",
+  "description": "Create, edit, preview, and export local SlideStudio presentations.",
+  "skills": "./skills",
+  "mcpServers": "./mcp.json",
+  "interface": {
+    "displayName": "SlideStudio",
+    "shortDescription": "Create and edit local slide decks",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"]
+  }
+}

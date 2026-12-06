@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "slidestudio": { "command": "slidestudio", "args": ["mcp"] }
+  }
+}
