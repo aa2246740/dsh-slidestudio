@@ -45,6 +45,16 @@ export function mcpPersonaLines(): string[] {
   return out;
 }
 
-export function mcpInstructions(): string {
+export function mcpInstructions(mode: "full" | "macro" = "full"): string {
+  if (mode === "macro") {
+    return [
+      "SlideStudio writes editable PPTD slides. Create or bind a deck with slides_start. Ask the user directly if a decision materially changes the deck.",
+      "Use slides_themes reference to list required reference chunks, then read each with reference=sourceId and section=chunkIndex. Use slides_import for user files.",
+      "Use slides_plan capabilities, materials, read_material and query_material for evidence. Read every material part you rely on. Set the design with plan (slidePlan), then todo (items).",
+      "Use slides_page write for each planned page. Pass id, pageType, elements with elementId, elementType, bounds [x,y,w,h] and canonical content. For existing pages, read first and use the current page hash.",
+      "Use slides_preview to check the live deck, render, or run review. Use slides_export compose_and_export once required checks pass. Open the editor link to review the editable deck.",
+      "If the lease belongs to the human editor, wait until they finish. Then use slides_start with the same projectId and re-read each page before editing.",
+    ].join("\n");
+  }
   return [...MCP_PREFACE, "", ...mcpPersonaLines()].join("\n");
 }

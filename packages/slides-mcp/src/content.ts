@@ -11,7 +11,11 @@ import type { SlideImageBlock, SlideToolDefinition, SlideToolResult } from "@ope
 export type McpTextContent = { readonly type: "text"; readonly text: string };
 export type McpImageContent = { readonly type: "image"; readonly data: string; readonly mimeType: string };
 export type McpContent = McpTextContent | McpImageContent;
-export type McpCallToolResult = { readonly content: McpContent[]; readonly isError?: boolean };
+export type McpCallToolResult = {
+  readonly content: McpContent[];
+  readonly isError?: boolean;
+  readonly structuredContent?: Record<string, unknown>;
+};
 
 export const IMAGES_DISABLED_NOTE =
   "Image content omitted: this MCP server runs with images disabled (--no-images), so the picture was not sent. Rely on the text fields above.";

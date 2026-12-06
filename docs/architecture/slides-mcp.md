@@ -2,36 +2,40 @@
 
 `packages/slides-mcp` exposes the canonical slide tools from
 [`@open-slidestudio/slides-tools`](slides-tools.md) to any MCP host (Claude Code,
-Codex, Antigravity, DSH). It adds no second tool contract: `tools/list` returns
-`createSlideTools(...)` unchanged plus three MCP-only tools. Runtime dependencies are
-Node built-ins and the core workspace packages `pptd-v2`, `presentation-run` and
-`slides-tools`; a unit test fails on any `@deepseek-ai/*` or native image codec
-reference in `src/**` or `package.json`.
+Codex, Antigravity, DSH). Full mode returns `createSlideTools(...)` plus three
+MCP-only tools. Macro mode groups those executors into seven tools. Both modes
+edit the same PPTD projects. Runtime dependencies are Node built-ins and the
+core workspace packages `pptd-v2`, `presentation-run` and `slides-tools`.
 
 External agents follow [`skills/slidestudio/SKILL.md`](../../skills/slidestudio/SKILL.md).
 
 ## Modules
 
-| Module                   | Role                                                                                   |
-| ------------------------ | -------------------------------------------------------------------------------------- |
-| `jsonrpc.ts`             | JSON-RPC 2.0 classification, error codes, wire parsing                                 |
-| `session.ts`             | `initialize` / `ping` / `tools/list` / `tools/call`, notifications, lease lifecycle    |
-| `server.ts`              | shared presentation runtime and session registry (`createSlidesMcpServer`)             |
-| `schema-validator.ts`    | zero-dependency JSON Schema validator passed as `SlideToolRuntimeDeps.validateSchema`  |
-| `project-port.ts`        | `SlideProjectPort` for `open_project`, `bind_project` resolution, run binding          |
-| `import-material.ts`     | `import_material` path policy and materialization                                      |
-| `material-derivative.ts` | pure-JS `material-derivative/v1` builders (text, csv/tsv, PNG/JPEG)                    |
-| `mcp-tools.ts`           | `bind_project`, `reacquire_lease`                                                      |
-| `content.ts`             | `SlideToolResult` → `CallToolResult` (text, `ImageContent`, `--no-images` degradation) |
-| `instructions.ts`        | `initialize.instructions` derived from `SLIDES_DIRECTOR_PERSONA_LINES`                 |
-| `transport-stdio.ts`     | newline-delimited JSON-RPC over stdin/stdout                                           |
-| `transport-http.ts`      | loopback Streamable HTTP (`POST`/`DELETE /mcp`)                                        |
-| `cli.ts`, `config.ts`    | `slides-mcp` binary and argument parsing                                               |
+| Module                       | Role                                                                                   |
+| ---------------------------- | -------------------------------------------------------------------------------------- |
+| `jsonrpc.ts`                 | JSON-RPC 2.0 classification, error codes, wire parsing                                 |
+| `session.ts`                 | `initialize` / `ping` / `tools/list` / `tools/call`, notifications, lease lifecycle    |
+| `server.ts`                  | shared presentation runtime and session registry (`createSlidesMcpServer`)             |
+| `schema-validator.ts`        | zero-dependency JSON Schema validator passed as `SlideToolRuntimeDeps.validateSchema`  |
+| `project-port.ts`            | `SlideProjectPort` for `open_project`, `bind_project` resolution, run binding          |
+| `import-material.ts`         | `import_material` path policy and materialization                                      |
+| `material-derivative.ts`     | pure-JS `material-derivative/v1` builders (text, csv/tsv, PNG/JPEG)                    |
+| `office-upload.ts`           | loopback Office, PDF and ZIP attachment upload and receipt reads                       |
+| `sidecar.ts`                 | session-owned native editor process and health check                                   |
+| `macro-tools.ts`             | seven macro tools over the canonical executors                                         |
+| `deck-card.ts`, `ui-card.ts` | read-only deck summary and MCP Apps resource                                           |
+| `mcp-tools.ts`               | `bind_project`, `reacquire_lease`                                                      |
+| `content.ts`                 | `SlideToolResult` → `CallToolResult` (text, `ImageContent`, `--no-images` degradation) |
+| `instructions.ts`            | mode-specific `initialize.instructions`                                                |
+| `transport-stdio.ts`         | newline-delimited JSON-RPC over stdin/stdout                                           |
+| `transport-http.ts`          | loopback Streamable HTTP (`POST`/`DELETE /mcp`)                                        |
+| `cli.ts`, `config.ts`        | `slides-mcp` binary and argument parsing                                               |
 
 ## Protocol
 
 - Protocol versions `2025-03-26` and `2024-11-05`: a supported requested version is
-  echoed, anything else gets `2025-03-26`. Capabilities: `{ tools: { listChanged: false } }`.
+  echoed, anything else gets `2025-03-26`. Both `tools` and `resources` advertise
+  `listChanged: false`.
 - `instructions` are the director persona with the DSH-only `ask_user_question`
   lines replaced: an external agent asks its user directly in the host conversation.
 - Notifications never get a response; `notifications/cancelled` aborts the call's signal.
@@ -42,6 +46,69 @@ External agents follow [`skills/slidestudio/SKILL.md`](../../skills/slidestudio/
 - The validator words violations like the DSH validator so the shared localizers
   (`localizePlanArgIssues`) apply unchanged. `minItems`/`maxItems` stay annotations,
   as for DSH, so every host accepts the same arguments.
+
+## Standalone startup
+
+```sh
+slides-mcp --data-root /absolute/slidestudio-data --repo-root /absolute/built-checkout \
+  --mode macro --auto-editor --allow-cwd --export-root /absolute/delivery
+```
+
+The binary accepts `SLIDESTUDIO_DATA_DIR` in place of `--data-root`. It locates
+the reference catalog from its installation or `--repo-root`. The catalog
+and the native editor app live in the built checkout or bundled resource root.
+Auto-editor requires `apps/native-web/src/server.mjs` and its runtime
+dependencies there.
+
+An explicit `--editor-url` takes precedence over `--auto-editor`. Otherwise,
+auto-editor starts one child per session on an available `127.0.0.1` port.
+The child receives `PORT` and `SLIDESTUDIO_DATA_DIR`. Auto-editor disables
+the retention sweep. Concurrent requests in that session share a single
+startup and wait for `/api/health`. Only project open/bind, macro start/preview,
+or Office/PDF/ZIP import can request startup. The handshake and catalog listing
+do not launch the editor. `slides_start` checks that a configured editor is
+reachable and serves the same data root before returning its link.
+Session closure, HTTP shutdown, stdio EOF and
+SIGINT/SIGTERM terminate a managed child before process exit.
+
+## Macro mode
+
+| Tool             | Canonical operation                                                                                                                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `slides_start`   | Create a deck or bind a `projectId`. New projects can set a catalog `themeId`, `language` and `pageCount` in the run.                                                                                   |
+| `slides_import`  | `import_material`. `label` sets the material display name. `role` accompanies the receipt and does not alter design adoption.                                                                           |
+| `slides_themes`  | List the catalog with `list` or read a theme's design reference with `read`. `reference` lists required chunks or reads a source by `reference` and `section` (section name or zero-based chunk index). |
+| `slides_plan`    | Capabilities, `commit_design`, `write_todo`, run status, and material list/read/query. Canonical fields may be inline or in `payload`.                                                                  |
+| `slides_page`    | Canonical page write, edit, patch, read, delete, layout and batch footer removal.                                                                                                                       |
+| `slides_preview` | `card` reads the current PPTD and run ledger. `render` renders the requested pages in order. `review` runs structural review, or visual review when its canonical arguments are supplied.               |
+| `slides_export`  | `export` (default), `compose`, or `compose_and_export`.                                                                                                                                                 |
+
+`slides_export.outputPath` resolves relative paths from the working directory
+and copies the verified native PPTX to an existing
+parent directory inside the bound project or an allowed export root. Roots
+default to the allowed import roots and can be set with repeatable
+`--export-root`. `--allow-cwd` adds the working directory to both lists.
+The copy requires a `.pptx` extension and refuses `..` segments, a symlink
+destination, or a parent that resolves outside all allowed roots. It
+checks the byte count and SHA-256 against the canonical export receipt before
+renaming a temporary file beside the destination. The result reports the
+canonical `exportedPath`, optional copy `outputPath`, bytes, native coverage
+and editor link.
+
+## MCP Apps deck card
+
+`resources/list` advertises `ui://slidestudio/deck-card` with MIME type
+`text/html;profile=mcp-app`. `resources/read` returns the self-contained card.
+`slides_start`, `slides_preview`, `slides_export`, `open_project` and
+`export_deck` link to it via `_meta.ui.resourceUri`.
+
+The card receives the tool result through the host's MCP Apps bridge.
+It shows the current deck phase and ordered pages, with data URLs for small
+PNG previews. Each PNG is capped at 32 KiB with a 192 KiB budget per card.
+The `--no-images` route omits those data URLs. Refresh and Export call back
+through the host. Full mode uses `open_in_editor` for refresh and
+`export_deck` for export. The full editor link uses `ui/open-link` when
+available and has a regular hyperlink fallback.
 
 ## Projects
 
@@ -96,8 +163,8 @@ still holds the project, and tells the agent to `read_page` before editing.
 
 ## `import_material`
 
-Disabled unless the operator passes `--allow-import-root <dir>` (repeatable) or
-`SLIDESTUDIO_MCP_IMPORT_ROOTS` (path-delimiter list); otherwise
+Disabled unless the operator passes `--allow-import-root <dir>` (repeatable),
+`--allow-cwd` or `SLIDESTUDIO_MCP_IMPORT_ROOTS` (path-delimiter list); otherwise
 `import_roots_not_configured`. Validation and commit run in three stages:
 
 - **Before acquiring the writer lease** (`resolveImportPath`): path must be
@@ -111,7 +178,8 @@ Disabled unless the operator passes `--allow-import-root <dir>` (repeatable) or
   (`O_NOFOLLOW`), re-checked for regular-file type, size, UTF-8/JSON/CSV/PNG/JPEG
   format validity, and image size limit (images over 70 % of
   `MATERIAL_MAX_ORIGINAL_BYTES` are refused because the derivative embeds the
-  normalized copy as base64), and the derivative is prepared in memory.
+  normalized copy as base64). Text and images prepare a derivative in memory.
+  Office, PDF and ZIP send the validated bytes to the editor for parsing.
 - **Inside `withProjectWriteLock` + `withProjectLeaseLock`**: the writer lease is
   re-verified before committing the material files and
   `_agent/materials/manifest.json`, so editor preemption during file reading
@@ -119,8 +187,8 @@ Disabled unless the operator passes `--allow-import-root <dir>` (repeatable) or
   unchanged (only `_agent/writer-lease.v1.json` reflects the earlier upfront
   renewal and the editor's preemption record).
 
-Accepted formats build a `PreparedMaterial` that `writeSessionMaterials` writes exactly
-like an editor upload: `_agent/materials/<id>/original.*`, `derivative.json`
+The in-process formats build a `PreparedMaterial` that `writeSessionMaterials`
+writes to `_agent/materials/<id>/original.*`, `derivative.json`
 (`material-derivative/v1`), `receipt.json`, the manifest entry, and for images
 `media/` plus `normalized.jpg`. The id is `mcp-<first 16 hex of the sha256>`, so a
 re-import of the same bytes replaces the entry. `.txt`/`.md`/`.json` are UTF-8 text
@@ -128,6 +196,16 @@ re-import of the same bytes replaces the entry. `.txt`/`.md`/`.json` are UTF-8 t
 `.png`/`.jpg`/`.jpeg` record their measured size. No codec runs: an image's normalized
 copy is the verified original (a PNG stays PNG), and `ImageContent.mimeType` is taken
 from the bytes. The result is verified with `verifyMaterial` before it returns.
+
+For `.docx`, `.xlsx`, `.pptx`, `.potx`, `.thmx`, `.pdf` and image
+`.zip` archives, the MCP server posts the raw file to the loopback editor's
+`/api/attachments/upload` route with `Content-Type: application/octet-stream`
+and the percent-encoded basename in `X-Attachment-Name`. It reads the full
+attachment receipt from `/api/attachments/<id>` and matches its original
+hash and byte count to the file. The canonical materializer verifies the
+stored receipt and derivative under both locks. Image archives materialize
+their verified image members. If the editor cannot be reached,
+the tool returns `editor_unavailable_for_office_import`.
 
 ## Images
 
@@ -173,3 +251,5 @@ paths, framing, EOF and SIGTERM lease release), loopback HTTP (sessions, images,
 recovery, and the full offline chain through `export_deck` with synthetic rasters
 standing in for the editor render (`SLIDESTUDIO_PLAYWRIGHT_RUNTIME` points at a
 missing runtime so no browser starts).
+The suite also exercises macro routing and export copies, MCP Apps resource
+metadata, native PDF import, and editor startup and cleanup.

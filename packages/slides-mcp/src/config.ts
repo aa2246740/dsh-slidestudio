@@ -13,11 +13,15 @@ Transport:
 Project:
   --data-root <dir>          SlideStudio data root owning output/dsh-slices (or SLIDESTUDIO_DATA_DIR)
   --editor-url <url>         Native editor origin (default ${DEFAULT_EDITOR_URL})
+  --auto-editor              Start a local editor on demand unless --editor-url is supplied
+  --mode full|macro           Canonical tool suite (default) or seven compact tools
   --repo-root <dir>          Checkout/package root holding the reference catalog (auto-detected)
   --config-b64 <base64url>   Base64url JSON overrides ({dataRoot, editorBaseUrl, repoRoot})
   --allow-import-root <dir>  Directory import_material may read (repeatable); or
                              SLIDESTUDIO_MCP_IMPORT_ROOTS (path-delimiter separated).
-                             Without one, import_material refuses every call.
+  --allow-cwd                Allow imports from and PPTX exports to the server's working directory
+  --export-root <dir>        Allow PPTX output under this absolute directory (repeatable);
+                             defaults to the allowed import roots
   --client-label <label>     Provider label recorded on projects (default: initialize clientInfo)
   --no-images                Never send image content; declare a text-only route
   --help                     Show this help
@@ -41,11 +45,14 @@ const VALUE_FLAGS = new Set([
   "--auth-token",
   "--data-root",
   "--editor-url",
+  "--mode",
   "--repo-root",
   "--config-b64",
   "--allow-import-root",
+  "--export-root",
   "--client-label",
 ]);
+const BOOLEAN_FLAGS = new Set(["--no-images", "--auto-editor", "--allow-cwd", "--help", "-h"]);
 
 type Raw = { values: Map<string, string[]>; flags: Set<string> };
 
@@ -60,7 +67,7 @@ function scan(argv: readonly string[]): Raw {
       const value = eq > 0 ? arg.slice(eq + 1) : argv[++index];
       if (value === undefined || value === "") throw new CliUsageError(`${name} needs a value`);
       values.set(name, [...(values.get(name) ?? []), value]);
-    } else if (name === "--no-images" || name === "--help" || name === "-h") {
+    } else if (eq < 0 && BOOLEAN_FLAGS.has(name)) {
       flags.add(name === "-h" ? "--help" : name);
     } else {
       throw new CliUsageError(`unknown argument ${arg}`);
@@ -73,13 +80,34 @@ function last(raw: Raw, name: string): string | undefined {
   return raw.values.get(name)?.at(-1);
 }
 
-function importRoots(raw: Raw, env: NodeJS.ProcessEnv): string[] {
+function absoluteRoots(roots: readonly string[], kind: "import" | "export", cwd: readonly string[]): string[] {
+  const resolved = roots.map((value) => {
+    const root = value.trim();
+    if (!path.isAbsolute(root)) throw new CliUsageError(`${kind} root must be absolute: ${root}`);
+    return path.resolve(root);
+  });
+  return [...new Set([...resolved, ...cwd])];
+}
+
+function modeOf(value: string | undefined): "full" | "macro" {
+  if (value === undefined || value === "full") return "full";
+  if (value === "macro") return "macro";
+  throw new CliUsageError(`--mode must be full or macro, not ${value}`);
+}
+
+function materialRoots(raw: Raw, env: NodeJS.ProcessEnv) {
+  const cwd = raw.flags.has("--allow-cwd") ? [path.resolve(process.cwd())] : [];
   const fromEnv = (env.SLIDESTUDIO_MCP_IMPORT_ROOTS ?? "").split(path.delimiter).filter((item) => item.trim());
-  const roots = [...(raw.values.get("--allow-import-root") ?? []), ...fromEnv].map((item) => item.trim());
-  for (const root of roots) {
-    if (!path.isAbsolute(root)) throw new CliUsageError(`import root must be absolute: ${root}`);
-  }
-  return [...new Set(roots.map((root) => path.resolve(root)))];
+  const allowedImportRoots = absoluteRoots(
+    [...(raw.values.get("--allow-import-root") ?? []), ...fromEnv],
+    "import",
+    cwd,
+  );
+  const exportRoots = raw.values.get("--export-root");
+  return {
+    allowedImportRoots,
+    allowedExportRoots: exportRoots ? absoluteRoots(exportRoots, "export", cwd) : allowedImportRoots,
+  };
 }
 
 function parsePort(value: string | undefined): number {
@@ -140,13 +168,18 @@ export function parseCliArgs(argv: readonly string[], env: NodeJS.ProcessEnv = p
   const repoRoot = last(raw, "--repo-root") ?? encoded.repoRoot;
   if (repoRoot && !path.isAbsolute(repoRoot)) throw new CliUsageError("--repo-root must be an absolute path");
   const clientLabel = last(raw, "--client-label");
+  const explicitEditor = last(raw, "--editor-url") ?? encoded.editorBaseUrl;
+  const autoEditor = raw.flags.has("--auto-editor");
+  const editorBaseUrl = explicitEditor ?? (autoEditor ? undefined : DEFAULT_EDITOR_URL);
   return {
     transport: transportOf(last(raw, "--transport")),
     host: last(raw, "--host") ?? "127.0.0.1",
     port: parsePort(last(raw, "--port")),
     dataRoot: path.resolve(dataRoot),
-    editorBaseUrl: last(raw, "--editor-url") ?? encoded.editorBaseUrl ?? DEFAULT_EDITOR_URL,
-    allowedImportRoots: importRoots(raw, env),
+    mode: modeOf(last(raw, "--mode")),
+    autoEditor,
+    ...(editorBaseUrl ? { editorBaseUrl } : {}),
+    ...materialRoots(raw, env),
     acceptsImages: !raw.flags.has("--no-images"),
     ...(authToken?.trim() ? { authToken: authToken.trim() } : {}),
     ...(repoRoot ? { repoRoot: path.resolve(repoRoot) } : {}),

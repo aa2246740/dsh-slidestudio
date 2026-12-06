@@ -39,7 +39,7 @@ export function serveStdio(server: SlidesMcpServer, input: Readable, output: Wri
     outputBroken = true;
     for (const fail of pendingWrites) fail();
     pendingWrites.clear();
-    void finish();
+    void finish(false);
   };
 
   const onOutputError = (error: NodeJS.ErrnoException) => {
@@ -143,21 +143,24 @@ export function serveStdio(server: SlidesMcpServer, input: Readable, output: Wri
     }
   };
 
-  const finish = async (): Promise<void> => {
+  const finish = async (drain: boolean): Promise<void> => {
+    if (!drain) server.closeSession(session.id);
     if (finished) return closed;
     finished = true;
     input.off("data", onData);
     input.off("end", onEnd);
     input.off("close", onEnd);
-    const rest = discardingOversized || outputBroken ? "" : (buffer + decoder.end()).replace(/\r$/, "").trim();
+    const rest =
+      !drain || discardingOversized || outputBroken ? "" : (buffer + decoder.end()).replace(/\r$/, "").trim();
     buffer = "";
     discardingOversized = false;
     if (rest) {
       if (Buffer.byteLength(rest, "utf8") > MAX_STDIO_LINE_BYTES) enqueueOversized();
       else enqueue(rest);
     }
-    await queue;
+    if (drain) await queue;
     server.closeSession(session.id);
+    await session.editorClosed;
     // Keep `onOutputError` attached after a broken-pipe write so Node's next-tick
     // `EPIPE` error event is absorbed instead of crashing the process before exit.
     output.off("close", onOutputClose);
@@ -165,10 +168,10 @@ export function serveStdio(server: SlidesMcpServer, input: Readable, output: Wri
     resolveClosed();
     return closed;
   };
-  const onEnd = () => void finish();
+  const onEnd = () => void finish(!session.hasInFlightEditorWork);
 
   input.on("data", onData);
   input.on("end", onEnd);
   input.on("close", onEnd);
-  return { session, closed, close: finish };
+  return { session, closed, close: () => finish(false) };
 }

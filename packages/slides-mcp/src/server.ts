@@ -5,6 +5,7 @@ import { createPresentationRun, resolveRepoRoot, type PresentationRun } from "@o
 import type { SlideToolDefinition, SlideToolRuntimeDeps } from "@open-slidestudio/slides-tools";
 import type { McpSessionState } from "./project-port.js";
 import { McpSession } from "./session.js";
+import { EditorSidecar, type SidecarOptions } from "./sidecar.js";
 
 export const DEFAULT_EDITOR_URL = "http://127.0.0.1:55200";
 
@@ -13,10 +14,14 @@ export type SlidesMcpConfig = {
   readonly dataRoot: string;
   /** Native editor origin used by `open_in_editor`. */
   readonly editorBaseUrl?: string;
+  readonly mode?: "full" | "macro";
+  readonly autoEditor?: boolean;
+  readonly sidecarOptions?: Pick<SidecarOptions, "spawnEditor" | "checkHealth" | "healthTimeoutMs">;
   /** Checkout or package root holding the reference catalog; discovered when omitted. */
   readonly repoRoot?: string;
   /** Directories `import_material` may read from. Empty (the default) refuses every import. */
   readonly allowedImportRoots?: readonly string[];
+  readonly allowedExportRoots?: readonly string[];
   /** False drops image content and declares a text-only provider route. */
   readonly acceptsImages?: boolean;
   readonly clientLabel?: string;
@@ -34,7 +39,7 @@ export type SlidesMcpServer = {
   /** Close one session and release its leases. Returns false for an unknown id. */
   closeSession(id: string): boolean;
   /** Close every session (process shutdown). */
-  closeAll(): void;
+  closeAll(): Promise<void>;
   readonly sessionCount: number;
 };
 
@@ -46,6 +51,12 @@ function moduleDir(): string {
   return path.dirname(fileURLToPath(import.meta.url));
 }
 
+function catalogRoot(config: SlidesMcpConfig, mode: "full" | "macro", autoEditor: boolean): string | undefined {
+  if (config.repoRoot) return config.repoRoot;
+  if (config.presentation && mode === "full" && !autoEditor) return undefined;
+  return resolveRepoRoot(moduleDir());
+}
+
 export function createSlidesMcpServer(config: SlidesMcpConfig): SlidesMcpServer {
   if (!config.dataRoot || !path.isAbsolute(config.dataRoot)) {
     throw new Error("slides-mcp needs an absolute --data-root");
@@ -54,24 +65,39 @@ export function createSlidesMcpServer(config: SlidesMcpConfig): SlidesMcpServer 
   const editorBaseUrl = (config.editorBaseUrl ?? DEFAULT_EDITOR_URL).replace(/\/+$/, "");
   const acceptsImages = config.acceptsImages !== false;
   const log = config.log ?? stderrLog;
-  const presentation =
-    config.presentation ?? createPresentationRun({ repoRoot: config.repoRoot ?? resolveRepoRoot(moduleDir()) });
+  const mode = config.mode ?? "full";
+  const autoEditor = config.autoEditor === true && config.editorBaseUrl === undefined;
+  const repoRoot = catalogRoot(config, mode, autoEditor);
+  const presentation = config.presentation ?? createPresentationRun(repoRoot ? { repoRoot } : {});
   const sessions = new Map<string, McpSession>();
+  const closing = new Set<Promise<void>>();
   const options = {
     dataRoot,
     editorBaseUrl,
     presentation,
     acceptsImages,
+    mode,
+    ...(repoRoot ? { repoRoot } : {}),
+    ...(config.sidecarOptions?.checkHealth ? { checkEditorHealth: config.sidecarOptions.checkHealth } : {}),
     allowedImportRoots: [...(config.allowedImportRoots ?? [])],
+    allowedExportRoots: [...(config.allowedExportRoots ?? config.allowedImportRoots ?? [])],
     log,
     ...(config.clientLabel ? { clientLabel: config.clientLabel } : {}),
     ...(config.writerLeaseTtlMs ? { writerLeaseTtlMs: config.writerLeaseTtlMs } : {}),
     ...(config.extraTools ? { extraTools: config.extraTools } : {}),
   };
+  function close(session: McpSession): void {
+    sessions.delete(session.id);
+    session.close();
+    const pending = session.editorClosed.finally(() => closing.delete(pending));
+    closing.add(pending);
+  }
   return {
     config: { dataRoot, editorBaseUrl, acceptsImages },
     createSession() {
-      const session = new McpSession(options);
+      const sidecar =
+        autoEditor && repoRoot ? new EditorSidecar({ ...config.sidecarOptions, dataRoot, repoRoot }) : undefined;
+      const session = new McpSession({ ...options, ...(sidecar ? { sidecar } : {}) });
       sessions.set(session.id, session);
       return session;
     },
@@ -79,13 +105,12 @@ export function createSlidesMcpServer(config: SlidesMcpConfig): SlidesMcpServer 
     closeSession(id) {
       const session = sessions.get(id);
       if (!session) return false;
-      sessions.delete(id);
-      session.close();
+      close(session);
       return true;
     },
-    closeAll() {
-      for (const session of sessions.values()) session.close();
-      sessions.clear();
+    async closeAll() {
+      for (const session of sessions.values()) close(session);
+      await Promise.all(closing);
     },
     get sessionCount() {
       return sessions.size;

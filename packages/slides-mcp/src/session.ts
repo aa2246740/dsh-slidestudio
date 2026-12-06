@@ -6,6 +6,8 @@
  * another owner's lease.
  */
 import crypto from "node:crypto";
+import path from "node:path";
+import { resolveRepoRoot } from "@open-slidestudio/presentation-run";
 import {
   createSlideTools,
   editorUrlFor,
@@ -18,6 +20,7 @@ import {
   type SlideToolRuntimeDeps,
 } from "@open-slidestudio/slides-tools";
 import { toCallToolResult, toolError, type MappedToolResult } from "./content.js";
+import { readDeckCard } from "./deck-card.js";
 import type { ImportPolicy } from "./import-material.js";
 import { mcpInstructions } from "./instructions.js";
 import {
@@ -34,9 +37,13 @@ import {
   type JsonRpcRequest,
   type JsonRpcResponse,
 } from "./jsonrpc.js";
-import { mcpOnlyTools } from "./mcp-tools.js";
+import { mcpOnlyTools, withManagedEditor } from "./mcp-tools.js";
+import { macroError, records } from "./macro-delivery.js";
+import { macroTools } from "./macro-tools.js";
 import { mcpProjectPort, type McpSessionState, type ProjectEnv } from "./project-port.js";
 import { slideSchemaValidator } from "./schema-validator.js";
+import { checkEditorHealth, type EditorSidecar, type SidecarOptions } from "./sidecar.js";
+import { carriesDeckCard, DECK_CARD_HTML, DECK_CARD_META, DECK_CARD_RESOURCE, DECK_CARD_URI } from "./ui-card.js";
 
 export const SERVER_NAME = "open-slidestudio-slides-mcp";
 export const SERVER_VERSION = "0.1.0";
@@ -47,6 +54,11 @@ const DEFAULT_CLIENT_LABEL = "mcp-client";
 export type SessionOptions = ProjectEnv &
   ImportPolicy & {
     readonly acceptsImages: boolean;
+    readonly mode?: "full" | "macro";
+    readonly repoRoot?: string;
+    readonly allowedExportRoots?: readonly string[];
+    readonly sidecar?: EditorSidecar;
+    readonly checkEditorHealth?: NonNullable<SidecarOptions["checkHealth"]>;
     /** Fixed provider label; otherwise taken from `initialize.clientInfo`. */
     readonly clientLabel?: string;
     readonly writerLeaseTtlMs?: number;
@@ -88,7 +100,9 @@ export class McpSession {
   private closed = false;
   private seq = 0;
   private readonly tools = new Map<string, SlideToolDefinition>();
+  private readonly canonicalTools = new Map<string, SlideToolDefinition>();
   private readonly inflight = new Map<JsonRpcId, AbortController>();
+  private editorShutdown = Promise.resolve();
 
   constructor(private readonly options: SessionOptions) {
     this.id = crypto.randomUUID();
@@ -99,21 +113,108 @@ export class McpSession {
       acceptsImages: options.acceptsImages,
       leasedRoots: new Set<string>(),
     };
+    const editorBaseUrl = () => this.editorBaseUrl;
+    const env: ProjectEnv = {
+      ...options,
+      managedEditor: Boolean(options.sidecar),
+      get editorBaseUrl() {
+        return editorBaseUrl();
+      },
+    };
     const deps: SlideToolRuntimeDeps = {
       presentation: options.presentation,
-      editorBaseUrl: options.editorBaseUrl,
+      get editorBaseUrl() {
+        return editorBaseUrl();
+      },
       validateSchema: slideSchemaValidator,
-      projects: mcpProjectPort(options, this.state),
+      projects: mcpProjectPort(env, this.state),
       // MCP serves external clients without a runtime delivery callback, so read_reference counts immediately.
       confirmReferenceDelivery: false,
       ...(options.writerLeaseTtlMs ? { writerLease: { ttlMs: options.writerLeaseTtlMs } } : {}),
     };
-    const all = [
-      ...createSlideTools(deps),
-      ...mcpOnlyTools(deps, options, this.state, options),
+    const macro = options.mode === "macro";
+    const canonical = [
+      ...createSlideTools(deps, macro ? { include: new Set(["patch_page_elements"]) } : undefined),
+      ...mcpOnlyTools(deps, env, this.state, {
+        ...options,
+        ensureEditor: (signal) => this.ensureEditor(signal),
+      }),
       ...(options.extraTools?.(deps, this.state) ?? []),
     ];
-    for (const def of all) this.tools.set(def.name, def);
+    for (const def of canonical) {
+      const tool = options.sidecar ? withManagedEditor(def, env, deps, (signal) => this.ensureEditor(signal)) : def;
+      this.canonicalTools.set(def.name, tool);
+    }
+    const exposed = macro
+      ? macroTools(
+          deps,
+          {
+            call: (name, args, ctx) => this.callCanonical(name, args, ctx),
+            ensureEditor: (signal) => this.ensureEditor(signal),
+            ensureLiveEditor: (signal) => this.ensureEditor(signal, true),
+            currentProjectId: () => this.state.binding?.projectId,
+            card: (ctx) => this.card(ctx),
+            allowedExportRoots: options.allowedExportRoots ?? options.allowedImportRoots,
+          },
+          options.repoRoot ?? resolveRepoRoot(),
+        )
+      : this.canonicalTools.values();
+    for (const def of exposed) this.tools.set(def.name, def);
+  }
+
+  get editorClosed(): Promise<void> {
+    return this.editorShutdown;
+  }
+
+  get hasInFlightEditorWork(): boolean {
+    return this.options.sidecar !== undefined && this.inflight.size > 0;
+  }
+
+  private get editorBaseUrl(): string {
+    return this.options.sidecar?.origin ?? this.options.editorBaseUrl;
+  }
+
+  private async ensureEditor(signal?: AbortSignal, requireLive = false): Promise<string> {
+    signal?.throwIfAborted();
+    try {
+      const origin = this.options.sidecar ? await this.options.sidecar.ensureRunning() : this.editorBaseUrl;
+      if (requireLive && !this.options.sidecar) {
+        const check = this.options.checkEditorHealth ?? checkEditorHealth;
+        if (!(await check(origin, this.options.dataRoot, signal ?? AbortSignal.timeout(1000)))) {
+          throw new Error("The configured editor failed its data-root health check.");
+        }
+      }
+      signal?.throwIfAborted();
+      return origin;
+    } catch (error) {
+      if (!signal?.aborted) this.options.log(`[slides-mcp] ${errorText(error)}`);
+      throw error;
+    }
+  }
+
+  private callCanonical(name: string, args: Record<string, unknown>, ctx: SlideToolContext): Promise<SlideToolResult> {
+    const def = this.canonicalTools.get(name);
+    if (!def) throw new Error(`Missing canonical tool: ${name}`);
+    if (def.requiresProject === false || ctx.projectRoot) return def.execute(args, ctx);
+    const binding = this.state.binding;
+    if (!binding) return Promise.resolve(macroError("project_not_bound", "Call slides_start first."));
+    return def.execute(args, {
+      ...ctx,
+      projectId: binding.displayRoot,
+      projectRoot: binding.projectRoot,
+      sessionId: binding.runSessionId,
+    });
+  }
+
+  private card(ctx?: SlideToolContext) {
+    const binding = ctx?.projectRoot
+      ? {
+          projectRoot: ctx.projectRoot,
+          displayRoot: ctx.projectId,
+          projectId: path.basename(ctx.projectRoot),
+        }
+      : this.state.binding;
+    return binding ? readDeckCard(binding, this.editorBaseUrl, this.state.acceptsImages) : undefined;
   }
 
   get isClosed(): boolean {
@@ -165,6 +266,13 @@ export class McpSession {
         return { result: {} };
       case "tools/list":
         return { result: { tools: this.listTools() } };
+      case "resources/list":
+        return { result: { resources: [DECK_CARD_RESOURCE] } };
+      case "resources/read":
+        if (params.uri !== DECK_CARD_URI) throw new RpcError(-32002, "Unknown resource URI");
+        return {
+          result: { contents: [{ uri: DECK_CARD_URI, mimeType: DECK_CARD_RESOURCE.mimeType, text: DECK_CARD_HTML }] },
+        };
       case "tools/call": {
         const mapped = await this.callTool(request.id, params);
         return {
@@ -183,9 +291,9 @@ export class McpSession {
     if (!this.options.clientLabel) this.state.label = clientLabelFrom(params) ?? DEFAULT_CLIENT_LABEL;
     return {
       protocolVersion: this.protocolVersion,
-      capabilities: { tools: { listChanged: false } },
+      capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-      instructions: mcpInstructions(),
+      instructions: mcpInstructions(this.options.mode),
     };
   }
 
@@ -195,6 +303,7 @@ export class McpSession {
       description: def.description,
       inputSchema: def.inputSchema,
       annotations: { readOnlyHint: def.readOnly, destructiveHint: false, openWorldHint: false },
+      ...(carriesDeckCard(def.name) ? { _meta: DECK_CARD_META } : {}),
     }));
   }
 
@@ -217,6 +326,15 @@ export class McpSession {
     if (typeof name !== "string" || !name) throw new RpcError(INVALID_PARAMS, "tools/call needs a tool name");
     const def = this.tools.get(name);
     if (!def) throw new RpcError(INVALID_PARAMS, `Unknown tool: ${name}`);
+    const expectedProject = records(params._meta)["slidestudio/expectedProjectId"];
+    if (typeof expectedProject === "string" && expectedProject !== this.state.binding?.projectId) {
+      return {
+        result: toolError(
+          "project_changed",
+          "This card is for a different project. Open a card for the current project.",
+        ),
+      };
+    }
     const args = params.arguments === undefined ? {} : params.arguments;
     if (!isPlainObject(args)) throw new RpcError(INVALID_PARAMS, "tools/call arguments must be an object");
     try {
@@ -231,7 +349,9 @@ export class McpSession {
       return {
         result: toolError(
           "project_not_bound",
-          "No project is bound to this session: call open_project or bind_project first.",
+          this.options.mode === "macro"
+            ? "No project is bound to this session: call slides_start first."
+            : "No project is bound to this session: call open_project or bind_project first.",
         ),
       };
     }
@@ -245,9 +365,10 @@ export class McpSession {
   ): Promise<MappedToolResult> {
     const controller = new AbortController();
     this.inflight.set(requestId, controller);
+    const ctx = this.contextFor(def, requestId, controller.signal);
     let result: SlideToolResult;
     try {
-      result = await def.execute(args, this.contextFor(def, requestId, controller.signal));
+      result = await def.execute(args, ctx);
     } catch (error) {
       if (isSlideToolArgsError(error)) {
         return { result: toolError("invalid_arguments", error.message, { violations: error.violations }) };
@@ -257,8 +378,30 @@ export class McpSession {
     } finally {
       this.inflight.delete(requestId);
     }
-    if (!def.readOnly) this.trackLease();
-    return toCallToolResult(def, this.annotate(def, result), this.state.acceptsImages);
+    if (!def.readOnly && !this.closed) this.trackLease();
+    const annotated = this.annotate(def, result);
+    const mapped = toCallToolResult(def, annotated, this.state.acceptsImages);
+    return this.withCardContent(def, annotated, mapped, ctx);
+  }
+
+  private withCardContent(
+    def: SlideToolDefinition,
+    result: SlideToolResult,
+    mapped: MappedToolResult,
+    ctx: SlideToolContext,
+  ): MappedToolResult {
+    if (!carriesDeckCard(def.name) && def.name !== "open_in_editor") return mapped;
+    const toolMode = this.options.mode ?? "full";
+    let structuredContent = { ...result.data, toolMode };
+    try {
+      if (toolMode === "full" && !result.isError && result.data.ok !== false) {
+        const card = this.card(ctx);
+        if (card) structuredContent = { ...structuredContent, ...{ card } };
+      }
+    } catch (error) {
+      this.options.log(`[slides-mcp] reading the deck card failed: ${errorText(error)}`);
+    }
+    return { ...mapped, result: { ...mapped.result, structuredContent } };
   }
 
   /** Remember a project root this session now holds the writer lease on. */
@@ -276,7 +419,7 @@ export class McpSession {
       data: {
         ...result.data,
         projectId: binding.projectId,
-        editorUrl: editorUrlFor(this.options.editorBaseUrl, binding.displayRoot),
+        editorUrl: editorUrlFor(this.editorBaseUrl, binding.displayRoot),
       },
     };
   }
@@ -285,6 +428,10 @@ export class McpSession {
   close(): string[] {
     if (this.closed) return [];
     this.closed = true;
+    this.editorShutdown =
+      this.options.sidecar?.close().catch((error: unknown) => {
+        this.options.log(`[slides-mcp] stopping the editor failed: ${errorText(error)}`);
+      }) ?? Promise.resolve();
     for (const controller of this.inflight.values()) controller.abort();
     this.inflight.clear();
     const roots = new Set(this.state.leasedRoots);
