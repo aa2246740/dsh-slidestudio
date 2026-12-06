@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
   # NOTE: no paths-ignore on purpose — `oracle:validate` / `oracle:baseline`
   # read docs/editor-oracle/**, so docs-only changes must still run the
   # native job.
@@ -44,6 +45,12 @@ jobs:
           -w @open-slidestudio/dsh-slides-host
           -w @open-slidestudio/dsh-slides-client
           -w @open-slidestudio/dsh-slides-bundle
+      - name: Pin Playwright runtime for presentation-run raster tests
+        run: npm run setup:browser
+      - name: Install Playwright OS libraries
+        run: node .runtime/playwright/node_modules/playwright/cli.js install-deps chromium
+        env:
+          DEBIAN_FRONTEND: noninteractive
       - name: Unit tests (native workspaces)
         run: npm run test:native
       - name: Native offline smoke (generate → session → PPTX)
@@ -121,7 +128,7 @@ jobs:
       - name: Install root and standalone plugin dependencies
         run: |
           npm ci
-          pnpm --dir dsh-slidestudio install --ignore-workspace --frozen-lockfile --config.auto-install-peers=false
+          pnpm --dir dsh-slidestudio install --ignore-workspace --frozen-lockfile --config.auto-install-peers=false --config.strict-dep-builds=false
       - name: Pack and externally verify dsh-slidestudio tarball
         run: |
           TMP_REL=$(mktemp -d)
