@@ -45,6 +45,12 @@ jobs:
           -w @open-slidestudio/dsh-slides-host
           -w @open-slidestudio/dsh-slides-client
           -w @open-slidestudio/dsh-slides-bundle
+      - name: Pin Playwright runtime for presentation-run raster tests
+        run: npm run setup:browser
+      - name: Install Playwright OS libraries
+        run: node .runtime/playwright/node_modules/playwright/cli.js install-deps chromium
+        env:
+          DEBIAN_FRONTEND: noninteractive
       - name: Unit tests (native workspaces)
         run: npm run test:native
       - name: Native offline smoke (generate → session → PPTX)
