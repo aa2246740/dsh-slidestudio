@@ -434,5 +434,45 @@ describe("export-native embedded fonts", () => {
       }
       assert.ok(part.byteLength < 250_000, `${family} subset ${part.byteLength}B stays compact`);
     }
+    // 校验 EOT 头保留字体自身 OS/2 usWeightClass（Noto Sans SC Black 为 900），不强行覆写为 400。
+    const blackIdx = embedded.findIndex((f) => f.typeface === "Noto Sans SC Black");
+    const blackEot = Buffer.from(await zip.file(`ppt/fonts/font${blackIdx + 1}.fntdata`)!.async("uint8array"));
+    assert.equal(blackEot.readUInt32LE(28), 900, "EOT header Weight preserves OS/2 usWeightClass 900");
+  });
+
+  it("embeds italic and boldItalic slots in ECMA-376 order when italic font faces are declared", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exp-fonts-italic-"));
+    const project = projectWithCover(dir, "Italic Slots");
+    project.pages[0]!.page.elements = [
+      {
+        elementId: "t1",
+        elementType: "text",
+        bounds: [40, 40, 500, 60],
+        content: { text: "Hello Italic", fontSize: 24, italic: true, fontFamily: "Inter" },
+      },
+    ];
+    saveProject(project);
+    const fontsDir = path.join(repoRoot, "apps/native-web/public/fonts");
+    const families = new Map([
+      [
+        "Inter",
+        [
+          { weight: 400, file: "Inter-Latin-400.woff2", style: "normal" as const },
+          { weight: 700, file: "Inter-Latin-700.woff2", style: "normal" as const },
+          { weight: 400, file: "Inter-Latin-400.woff2", style: "italic" as const },
+          { weight: 700, file: "Inter-Latin-700.woff2", style: "italic" as const },
+        ],
+      ],
+    ]);
+    const result = await exportProjectToPptx(project, { embedFonts: { fontsDir, families } });
+    const { default: JSZip } = await import("jszip");
+    const zip = await JSZip.loadAsync(result.data);
+    const pres = await zip.file("ppt/presentation.xml")!.async("string");
+    assert.match(
+      pres,
+      /<p:embeddedFont><p:font typeface="Inter"\/><p:regular r:id="rId\d+"\/><p:bold r:id="rId\d+"\/><p:italic r:id="rId\d+"\/><p:boldItalic r:id="rId\d+"\/><\/p:embeddedFont>/,
+    );
+    const italicEot = Buffer.from(await zip.file("ppt/fonts/font3.fntdata")!.async("uint8array"));
+    assert.equal(italicEot.readUInt8(27), 1, "EOT Italic flag set on italic slot");
   });
 });

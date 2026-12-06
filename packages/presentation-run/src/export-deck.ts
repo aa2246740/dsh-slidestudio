@@ -32,10 +32,11 @@ function parseBundledFontFamilies(fontsCssPath: string): Map<string, FontFaceSou
     const family = String(fam[1] ?? fam[2] ?? fam[3] ?? "").trim();
     if (!family) continue;
     const weightMatch = /font-weight:\s*(\d+)/.exec(block);
+    const style = /font-style:\s*italic\b/i.test(block) ? "italic" : undefined;
     const file = path.resolve(path.dirname(fontsCssPath), src[1].trim());
     if (!fs.existsSync(file)) continue;
     const list = families.get(family) ?? [];
-    list.push({ weight: weightMatch ? Number(weightMatch[1]) : 400, file });
+    list.push({ weight: weightMatch ? Number(weightMatch[1]) : 400, file, ...(style ? { style } : {}) });
     families.set(family, list);
   }
   return families;

@@ -8,19 +8,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createPlaybookBrain, runGenerateAsync } from "../../packages/agent-harness/dist/index.js";
 import { loadProject } from "@open-slidestudio/pptd-v2";
-import {
-  classifyBriefKind,
-  inferDeckIntent,
-} from "../../packages/presentation-run/dist/domain/compose-ir.js";
+import { classifyBriefKind, inferDeckIntent } from "../../packages/presentation-run/dist/domain/compose-ir.js";
 import { createPageRasterPort } from "../../packages/presentation-run/dist/domain/page-raster.js";
 import { kindThemePackIssue } from "../../packages/presentation-run/dist/domain/theme-pack.js";
 import { directorBrief } from "../../packages/dsh-slides-host/dist/director-brief.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURES = path.join(ROOT, "fixtures", "briefs", "office-acceptance");
-const OUT = path.resolve(
-  process.env.QA_SCENARIO_OUT || path.join(ROOT, "output", "qa-office-scenarios", "latest"),
-);
+const OUT = path.resolve(process.env.QA_SCENARIO_OUT || path.join(ROOT, "output", "qa-office-scenarios", "latest"));
 
 const SCENARIOS = [
   {
@@ -28,7 +23,7 @@ const SCENARIOS = [
     file: "management-monthly.md",
     kind: "retail-monthly",
     intent: "report",
-    design: "work/warm-jade-annual-report",
+    design: "work/verdigris-ledger-monthly",
     category: "management-report",
     minPages: 4,
     director: /Plan about 7 pages/,
@@ -38,8 +33,8 @@ const SCENARIOS = [
     file: "teaching-courseware.md",
     kind: "teaching",
     intent: "teach",
-    design: "academic/paper-white-courseware",
-    forbidden: "work/warm-jade-annual-report",
+    design: "academic/mochi-bento-workshop",
+    forbidden: "work/verdigris-ledger-monthly",
     category: "education-training",
     minPages: 6,
     director: /learning objective.*worked example.*guided practice/i,
@@ -49,8 +44,8 @@ const SCENARIOS = [
     file: "knowledge-sharing.md",
     kind: "learn-share",
     intent: "teach",
-    design: "consulting/pine-green-strategy",
-    forbidden: "academic/paper-white-courseware",
+    design: "consulting/atelier-mineral-daylight",
+    forbidden: "academic/oxford-meridian-defense",
     category: "education-training",
     minPages: 6,
     director: /purpose.*takeaway.*checklist.*apply at work/i,
@@ -60,8 +55,8 @@ const SCENARIOS = [
     file: "performance-review.md",
     kind: "performance-review",
     intent: "report",
-    design: "work/warm-jade-annual-report",
-    forbidden: "academic/paper-white-courseware",
+    design: "work/verdigris-ledger-monthly",
+    forbidden: "academic/oxford-meridian-defense",
     category: "management-report",
     minPages: 4,
     director: /personal contribution.*team outcomes/i,
@@ -71,8 +66,8 @@ const SCENARIOS = [
     file: "work-report.md",
     kind: "work-report",
     intent: "report",
-    design: "work/warm-jade-annual-report",
-    forbidden: "academic/paper-white-courseware",
+    design: "work/verdigris-ledger-monthly",
+    forbidden: "academic/oxford-meridian-defense",
     category: "management-report",
     minPages: 4,
     director: /issue and risk.*owner and date/i,
@@ -82,8 +77,8 @@ const SCENARIOS = [
     file: "project-proposal.md",
     kind: "project-proposal",
     intent: "decide",
-    design: "consulting/pine-green-strategy",
-    forbidden: "academic/paper-white-courseware",
+    design: "consulting/atelier-mineral-daylight",
+    forbidden: "academic/oxford-meridian-defense",
     category: "analysis-decision",
     minPages: 4,
     director: /options and recommendation.*risk and mitigation.*decision/i,
@@ -93,8 +88,8 @@ const SCENARIOS = [
     file: "training-guide.md",
     kind: "training",
     intent: "teach",
-    design: "academic/paper-white-courseware",
-    forbidden: "work/warm-jade-annual-report",
+    design: "academic/mochi-bento-workshop",
+    forbidden: "work/verdigris-ledger-monthly",
     category: "education-training",
     minPages: 6,
     director: /procedure.*worked example.*common errors.*checklist/i,
@@ -104,8 +99,8 @@ const SCENARIOS = [
     file: "academic-defense.md",
     kind: "academic",
     intent: "academic",
-    design: "academic/paper-white-courseware",
-    forbidden: "work/warm-jade-annual-report",
+    design: "academic/oxford-meridian-defense",
+    forbidden: "work/verdigris-ledger-monthly",
     category: "academic-research",
     minPages: 4,
     director: /开题\/答辩\/论文/,
@@ -121,7 +116,7 @@ async function reservePort() {
   const address = probe.address();
   assert.ok(address && typeof address === "object");
   const port = address.port;
-  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
+  await new Promise((resolve, reject) => probe.close((error) => (error ? reject(error) : resolve())));
   return port;
 }
 
@@ -150,10 +145,14 @@ function makeContactSheet(files, target) {
       "montage",
       ...files,
       ...(fs.existsSync(systemFont) ? ["-font", systemFont] : []),
-      "-pointsize", "14",
-      "-tile", "3x",
-      "-geometry", "480x270+18+26",
-      "-background", "#E9EBEF",
+      "-pointsize",
+      "14",
+      "-tile",
+      "3x",
+      "-geometry",
+      "480x270+18+26",
+      "-background",
+      "#E9EBEF",
       target,
     ],
     { cwd: ROOT, encoding: "utf8" },
@@ -176,8 +175,12 @@ const server = spawn(process.execPath, ["apps/native-web/src/server.mjs"], {
   env: { ...process.env, PORT: String(port) },
   stdio: ["ignore", "pipe", "pipe"],
 });
-server.stdout.on("data", (chunk) => { serverLog.value += chunk; });
-server.stderr.on("data", (chunk) => { serverLog.value += chunk; });
+server.stdout.on("data", (chunk) => {
+  serverLog.value += chunk;
+});
+server.stderr.on("data", (chunk) => {
+  serverLog.value += chunk;
+});
 
 const report = {
   schemaVersion: "open-slidestudio.office-scenario-acceptance.v1",

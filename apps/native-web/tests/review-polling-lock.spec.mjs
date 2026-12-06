@@ -81,11 +81,22 @@ test("warmed model and review GET polling does not acquire the project write loc
     }
     assert.equal(ready, true, "server did not become ready");
 
+    // 显式完成一次读路径预热，并等待 macOS FSEvents 冲刷掉 /api/health 首次 openLiveSession 留下的目录事件。
+    assert.equal((await fetch(`${base}/api/model?project=${encodeURIComponent(project)}`)).status, 200);
+    assert.equal(
+      (await fetch(`${base}/api/reviews?project=${encodeURIComponent(project)}&pagePath=pages%2F01.page`)).status,
+      200,
+    );
+    assert.equal(fs.existsSync(path.join(project, ".pptd-write.lock")), false);
+
     /** @type {string[]} */
     const lockEvents = [];
     watcher = fs.watch(project, (_event, filename) => {
       if (String(filename) === ".pptd-write.lock") lockEvents.push(String(filename));
     });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    lockEvents.length = 0;
+
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const model = await fetch(`${base}/api/model?project=${encodeURIComponent(project)}`);
       assert.equal(model.status, 200);
@@ -94,7 +105,7 @@ test("warmed model and review GET polling does not acquire the project write loc
       );
       assert.equal(reviews.status, 200);
     }
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await new Promise((resolve) => setTimeout(resolve, 60));
     assert.deepEqual(lockEvents, []);
   } finally {
     watcher?.close();

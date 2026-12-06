@@ -19,12 +19,12 @@ import {
 import { areaFillAttributes, chartFillPlan, injectChartDefs } from "./chart-paint-gradient.js";
 import { escapeHtmlText } from "./rich-text-editor.js";
 /** @import { RenderElement } from "@open-slidestudio/canvas-session" */
-/** @import { CategoricalChartModel } from "@open-slidestudio/pptd-v2" */
+/** @import { CategoricalChartModel, Theme } from "@open-slidestudio/pptd-v2" */
 /** @import { SpecialChartInput } from "./chart-paint-special.js" */
 
 export { canvasChartSwatch, configureChartRuntime } from "./chart-paint-layout.js";
 /** @typedef {RenderElement & {chartFocusRow?: number}} ChartRenderElement */
-/** @typedef {{elements: RenderElement[], backgroundCss: string, focusRow: number, neutralChrome?: boolean}} ChartPaintContext */
+/** @typedef {{elements: RenderElement[], backgroundCss: string, focusRow: number, neutralChrome?: boolean, chartChrome?: Theme["chartChrome"]}} ChartPaintContext */
 /**
  *  What the categorical painters below share: the special-chart input plus the value-axis helpers.
  * @typedef {SpecialChartInput & {type: string, yFor: (value: number) => number, zeroY: number, gridSvg: string, axisSvg: string}} CategoricalPaint
@@ -61,7 +61,7 @@ export function chartSurfaceOf(el, context) {
 /**
  *  The context a chart is painted with. Its surroundings (the element under it, the page background) and its chrome come from `page`, the page the chart sits on, so a history preview
  *  or thumbnail paints its own version, not the deck open in the editor.
- * @param {{elements?: RenderElement[], backgroundCss?: string, neutralChrome?: boolean} | null | undefined} page
+ * @param {{elements?: RenderElement[], backgroundCss?: string, neutralChrome?: boolean, chartChrome?: Theme["chartChrome"]} | null | undefined} page
  * @param {number} focusRow
  * @returns {ChartPaintContext}
  */
@@ -71,6 +71,7 @@ export function chartContextOf(page, focusRow) {
     backgroundCss: page?.backgroundCss || "",
     focusRow,
     neutralChrome: page?.neutralChrome === true,
+    ...(page?.chartChrome ? { chartChrome: page.chartChrome } : {}),
   };
 }
 
@@ -88,7 +89,7 @@ function chartInk(el, context) {
   const chrome = rt.chartChrome(context);
   return {
     ink: darkSurface ? chrome.ink.dark : chrome.ink.light,
-    gridColor: darkSurface ? chrome.grid.dark : chrome.grid.light,
+    gridColor: chrome.gridVisible === false ? "none" : darkSurface ? chrome.grid.dark : chrome.grid.light,
   };
 }
 

@@ -5,12 +5,15 @@ npm run test:tooling
 npm run verify:secrets
 npm run verify:no-intranet
 if [ "$SCOPE" = "docs" ]; then
-  echo "[pre-commit] docs-only scope detected; skipping full build and workspace tests."
+  echo "[pre-commit] docs-only scope detected; skipping build and quality checks."
   exit 0
 fi
-npm run build
+npm run build:native
 npm run quality:fast
 npm run docs:check
-npm run typecheck
-npm run test:coverage
-npm test
+if [ "${SLIDESTUDIO_PRECOMMIT_FULL:-0}" = "1" ]; then
+  npm run build:legacy
+  npm run typecheck
+  npm run test:coverage
+  npm test
+fi

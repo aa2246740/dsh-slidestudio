@@ -380,6 +380,7 @@ async function postProcessPptx(buffer: Buffer, patches: PostProcessPatches): Pro
     zip.file(rel, xml);
   }
   await patchUntouchedSlides(zip, bySlide);
+  await patchPresentationElementOrder(zip);
   if (charts.length) {
     await patchChartXml(zip, charts);
   }
@@ -417,6 +418,25 @@ function groupSlidePatches(bucket: (slideIndex: number) => SlidePatchBucket, pat
   for (const patch of patches.shadows ?? []) bucket(patch.slideIndex).shadows.push(patch);
   for (const patch of patches.backgrounds ?? []) bucket(patch.slideIndex).backgrounds.push(patch);
   for (const patch of patches.pageNumbers ?? []) bucket(patch.slideIndex).pageNumbers.push(patch);
+}
+
+/**
+ * 按 ECMA-376 §19.2.1.26 (CT_Presentation) 将 `<p:notesMasterIdLst>` 移至
+ * `<p:sldMasterIdLst>` 之后、`<p:sldIdLst>` 之前，修复 pptxgenjs 的顺序错位。
+ */
+async function patchPresentationElementOrder(zip: JSZip): Promise<void> {
+  const file = zip.file("ppt/presentation.xml");
+  if (!file) return;
+  const xml = await file.async("string");
+  const match = xml.match(/<p:notesMasterIdLst>[\s\S]*?<\/p:notesMasterIdLst>/);
+  if (!match) return;
+  const notesBlock = match[0];
+  const sldIdIdx = xml.indexOf("<p:sldIdLst");
+  const notesIdx = xml.indexOf(notesBlock);
+  if (sldIdIdx < 0 || notesIdx < sldIdIdx) return;
+  const stripped = xml.replace(notesBlock, "");
+  const fixed = stripped.replace(/(<\/p:sldMasterIdLst>)/, `$1${notesBlock}`);
+  if (fixed !== xml) zip.file("ppt/presentation.xml", fixed);
 }
 
 async function patchUntouchedSlides(zip: JSZip, bySlide: Map<number, SlidePatchBucket>): Promise<void> {
@@ -826,6 +846,16 @@ function comboLineAreaOptions(pptxType: string): Record<string, unknown> {
   return {};
 }
 
+function chartAxisChrome(chrome: ReturnType<typeof chartChrome>, grid: string) {
+  return {
+    patch: {
+      ...(chrome.tickMarks ? { tickMarks: chrome.tickMarks } : {}),
+      ...(chrome.axisLineVisible !== undefined ? { axisLineVisible: chrome.axisLineVisible } : {}),
+    },
+    valGridLine: chrome.gridVisible === false ? ({ style: "none" } as const) : { color: grid, size: HAIRLINE_PT },
+  };
+}
+
 function mapChart(
   slide: PptxGenJS.Slide,
   el: ChartElement,
@@ -919,6 +949,7 @@ function mapChart(
     // Pie and doughnut slices both label as "name pct%", so both take the separator and the
     // percent format (a value format would print "0" for a share).
     const sliced = mapped.pptxType === "pie" || mapped.pptxType === "doughnut";
+    const axisChrome = chartAxisChrome(chrome, grid);
     const patch: ChartPatch = {
       slideIndex,
       elementId: el.elementId,
@@ -930,6 +961,7 @@ function mapChart(
       radar: mapped.pptxType === "radar",
       labels: mapped.showValue,
       barHorizontal: mapped.barDir === "bar",
+      ...axisChrome.patch,
       seriesFills: chartSeriesFills(mapped, theme),
       plotLayout: {
         x: fractionOfChart(mapped.layout.plot.x, w),
@@ -981,7 +1013,7 @@ function mapChart(
       valAxisTitleColor: ink,
       valAxisTitleFontFace: chartFontFace,
       valAxisTitleFontSize: axisTitlePt,
-      valGridLine: { color: grid, size: HAIRLINE_PT },
+      valGridLine: axisChrome.valGridLine,
       valAxisLabelFormatCode: chartNumberFormatCode(mapped.scale.tickDecimals),
       valAxisMinVal: mapped.scale.min,
       valAxisMaxVal: mapped.scale.max,

@@ -93,9 +93,13 @@ function assertMatchesGolden(actual: Map<string, string>, expectedDir: string): 
   const expected = readTree(expectedDir);
   assert.deepEqual([...actual.keys()].sort(), [...expected.keys()].sort(), "same parts");
   for (const [name, xml] of expected) {
-    // The archived 2D bars carried an undeclared 3D series axis.
+    // The archived 2D bars carried an undeclared 3D series axis and placed dLbls before dPt (both invalid in ECMA-376).
     const validXml =
-      name.endsWith(".xml") && name.startsWith("ppt/charts/") ? xml.replace('<c:axId val="2094734556"/>', "") : xml;
+      name.endsWith(".xml") && name.startsWith("ppt/charts/")
+        ? xml
+            .replace('<c:axId val="2094734556"/>', "")
+            .replace(/(<c:dLbls>[\s\S]*?<\/c:dLbls>)((?:\s*<c:dPt>[\s\S]*?<\/c:dPt>)+)/g, "$2$1")
+        : xml;
     assert.equal(
       actual.get(name),
       validXml,
@@ -150,5 +154,58 @@ describe("export chrome follows the neutralChrome flag", () => {
       /D1D5DB|CBD5E1|475569|E5E7EB/,
       "no legacy chrome colour survives the flag",
     );
+  });
+
+  it("applies optional theme.chartChrome grid, ink, tickMarks, and axisLineVisible overrides", async () => {
+    const { createEmptyProject, listComposedPage, saveProject, titleOnlyCoverPage } =
+      await import("@open-slidestudio/pptd-v2");
+    const { exportProjectToPptx } = await import("./export-pptd.js");
+    const { default: JSZip } = await import("jszip");
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), "exp-chart-chrome-"));
+    try {
+      const project = createEmptyProject(work, { title: "自定义图表装饰线" });
+      project.presentation.theme = {
+        chartChrome: {
+          ink: { light: "#484A50" },
+          grid: { light: "#D9D5CC" },
+          gridVisible: false,
+          axisLineVisible: false,
+          tickMarks: "none",
+        },
+      };
+      const page = titleOnlyCoverPage("自定义图表装饰线");
+      page.elements = [
+        {
+          elementId: "ch-1",
+          elementType: "chart",
+          bounds: [60, 100, 640, 320],
+          data: {
+            cols: ["季度", "收入"],
+            rows: [
+              ["Q1", 10],
+              ["Q2", 18],
+            ],
+          },
+          series: [{ type: "bar", name: "收入", encode: { x: "季度", y: "收入" } }],
+        },
+      ];
+      listComposedPage(project, "pages/01.page", page);
+      saveProject(project);
+      const exported = await exportProjectToPptx(project);
+      assert.equal(exported.report.ok, true);
+      const zip = await JSZip.loadAsync(exported.data);
+      const chartXml = await zip.file("ppt/charts/chart1.xml")!.async("string");
+      assert.match(chartXml, /484A50/, "custom light ink applied");
+      assert.doesNotMatch(chartXml, /<c:majorGridlines>/, "gridVisible=false omits valAxis majorGridlines");
+      assert.doesNotMatch(chartXml, /<c:majorTickMark val="out"\/>/, "tickMarks=none replaces default outward ticks");
+      assert.match(chartXml, /<c:majorTickMark val="none"\/>/);
+      assert.match(
+        chartXml,
+        /<c:tickLblPos val="[^"]*"\/>\s*<c:spPr><a:ln><a:noFill\/><\/a:ln><\/c:spPr>/,
+        "axisLineVisible=false hides axis spine line",
+      );
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
   });
 });

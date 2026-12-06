@@ -38,6 +38,9 @@ jobs:
           -w @open-slidestudio/canvas-session
           -w @open-slidestudio/presentation-run
           -w @open-slidestudio/agent-harness
+          -w @open-slidestudio/slides-tools
+          -w @open-slidestudio/slides-runtime
+          -w @open-slidestudio/slides-mcp
           -w @open-slidestudio/dsh-slides-host
           -w @open-slidestudio/dsh-slides-client
           -w @open-slidestudio/dsh-slides-bundle
@@ -55,6 +58,77 @@ jobs:
         run: npm run verify:no-fake-path
       - name: Verify no Kimi runtime in production UI
         run: npm run verify:no-kimi-runtime
+
+  pptx-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Install LibreOffice Impress and poppler-utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-impress libreoffice-writer poppler-utils
+        env:
+          DEBIAN_FRONTEND: noninteractive
+      - name: Install dependencies
+        run: npm ci
+      - name: Build native packages
+        run: npm run build:native
+      - name: Verify clean-room probe EOT embedding, LibreOffice fonts, and OOXML schema
+        run: npm run verify:pptx-parity -- --require-tools --skip-browser --schema --out output/qa-pptx-parity/ci
+      - name: Verify exported fixture OOXML schema
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import { exportProjectToPptx } from "./packages/exporter-native/dist/export-pptd.js";
+            const res = await exportProjectToPptx("fixtures/okp-yu7-ppt");
+            fs.writeFileSync("/tmp/ci-yu7.pptx", res.data);
+          '
+          npm run verify:ooxml -- /tmp/ci-yu7.pptx
+      - name: Upload PPTX parity evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pptx-parity-${{ github.run_id }}
+          path: output/qa-pptx-parity/ci/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      npm_config_auto_install_peers: "false"
+      PNPM_CONFIG_AUTO_INSTALL_PEERS: "false"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.9.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root and standalone plugin dependencies
+        run: |
+          npm ci
+          pnpm --dir dsh-slidestudio install --ignore-workspace --frozen-lockfile --config.auto-install-peers=false
+      - name: Pack and externally verify dsh-slidestudio tarball
+        run: |
+          TMP_REL=$(mktemp -d)
+          trap 'rm -rf "$TMP_REL"' EXIT
+          SLIDES_RELEASE_OUTPUT="$TMP_REL" npm run release:package
+          LEAKED=$(tar -tzf "$TMP_REL"/dsh-slidestudio-*.tgz | grep -cE '^package/themes/.*/(assets|slices|slices-zh|preview-strip-zh\.jpg)' || true)
+          test "$LEAKED" -eq 0
 
   # Legacy stack — packages/pptd, design-brain, agent-core, exporter-pptx,
   # apps/web. Non-production; kept as separate jobs so it cannot gate the

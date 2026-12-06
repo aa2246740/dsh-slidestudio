@@ -84,4 +84,80 @@ describe("exported pptx xml well-formedness", () => {
     assert.match(core, /<dcterms:created[^>]*>2000-01-01T00:00:00Z</);
     assert.deepEqual(a.data, b.data);
   });
+
+  it("enforces ECMA-376 child element order in presentation, paragraphs, and bar/line charts", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pptd-export-schema-"));
+    try {
+      const project = createEmptyProject(dir, { title: "Schema order" });
+      listComposedPage(project, "pages/p1.page", {
+        background: { type: "solid", color: "#FFFFFF" },
+        elements: [
+          {
+            elementId: "multi",
+            elementType: "text",
+            bounds: [40, 20, 400, 90],
+            content: { text: "第一行\n第二行\n第三行", fontSize: 16, lineHeight: 1.4, color: "#111111" },
+          },
+          {
+            elementId: "line",
+            elementType: "chart",
+            bounds: [40, 120, 400, 240],
+            data: {
+              cols: ["X", "Y"],
+              rows: [
+                ["A", 1],
+                ["B", 2],
+              ],
+            },
+            series: [{ type: "line", name: "Y", encode: { x: "X", y: "Y" } }],
+            labels: true,
+          },
+          {
+            elementId: "bar",
+            elementType: "chart",
+            bounds: [480, 120, 400, 240],
+            data: {
+              cols: ["X", "Y"],
+              rows: [
+                ["A", 3],
+                ["B", 5],
+              ],
+            },
+            series: [{ type: "bar", name: "Y", encode: { x: "X", y: "Y" } }],
+            colors: ["#111111", "#BF3911"],
+            labels: true,
+          },
+        ],
+      });
+      saveProject(project);
+      const { data } = await exportProjectToPptx(dir);
+      const zip = await JSZip.loadAsync(data);
+      const pres = await zip.file("ppt/presentation.xml")!.async("string");
+      const notesIdx = pres.indexOf("<p:notesMasterIdLst>");
+      const sldIdx = pres.indexOf("<p:sldIdLst>");
+      assert.ok(notesIdx > 0 && sldIdx > notesIdx, "notesMasterIdLst precedes sldIdLst");
+
+      const slide = await zip.file("ppt/slides/slide1.xml")!.async("string");
+      for (const [, pBody] of slide.matchAll(/<a:p>([\s\S]*?)<\/a:p>/g)) {
+        const pPrCount = [...(pBody ?? "").matchAll(/<a:pPr\b/g)].length;
+        assert.ok(pPrCount <= 1, `expected at most one a:pPr per paragraph, got ${pPrCount}`);
+      }
+
+      const charts = await Promise.all(
+        Object.keys(zip.files)
+          .filter((name) => /^ppt\/charts\/chart\d+\.xml$/.test(name))
+          .map((name) => zip.file(name)!.async("string")),
+      );
+      const lineXml = charts.find((c) => c.includes("<c:lineChart>"))!;
+      assert.match(lineXml, /<c:lineChart><c:grouping val="standard"\/>/);
+      assert.doesNotMatch(lineXml, /<c:invertIfNegative\b/);
+      assert.ok(lineXml.indexOf("<c:marker>") < lineXml.indexOf("<c:dLbls>"), "line marker precedes dLbls");
+
+      const barXml = charts.find((c) => c.includes("<c:barChart>"))!;
+      const barSer = barXml.match(/<c:ser>[\s\S]*?<\/c:ser>/)![0];
+      assert.ok(barSer.indexOf("<c:dPt>") < barSer.indexOf("<c:dLbls>"), "bar dPt precedes dLbls");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

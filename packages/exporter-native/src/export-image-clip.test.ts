@@ -107,6 +107,70 @@ describe("preset cropShape export (VAL-PPTD-005)", () => {
       lintXml(xml, "slide1.xml");
     });
   }
+
+  it("preserves explicit cropShape.adjustments on roundRect (including zero) and multi-handle presets", async () => {
+    const { xml, result } = await exported([
+      {
+        elementId: "photo-r16",
+        elementType: "image",
+        src: "media/photo.png",
+        bounds: [40, 40, 344, 176],
+        fit: { mode: "fill" },
+        cropShape: { shapeName: "roundRect", adjustments: [9091] },
+      },
+      {
+        elementId: "photo-r0",
+        elementType: "image",
+        src: "media/photo.png",
+        bounds: [40, 230, 200, 120],
+        fit: { mode: "fill" },
+        cropShape: { shapeName: "roundRect", adjustments: [0] },
+      },
+      {
+        elementId: "photo-clamped",
+        elementType: "image",
+        src: "media/photo.png",
+        bounds: [260, 230, 200, 120],
+        fit: { mode: "fill" },
+        cropShape: { shapeName: "roundRect", adjustments: [90000] },
+      },
+      {
+        elementId: "photo-default",
+        elementType: "image",
+        src: "media/photo.png",
+        bounds: [480, 230, 200, 120],
+        fit: { mode: "fill" },
+        cropShape: { shapeName: "roundRect" },
+      },
+      {
+        elementId: "photo-multi",
+        elementType: "image",
+        src: "media/photo.png",
+        bounds: [480, 40, 200, 120],
+        fit: { mode: "fill" },
+        cropShape: { shapeName: "round2SameRect", adjustments: [12000, 0] },
+      },
+    ]);
+    assert.match(
+      elementByName(xml, "pic", "photo-r16")!,
+      /<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 9091"\/><\/a:avLst><\/a:prstGeom>/,
+    );
+    assert.match(
+      elementByName(xml, "pic", "photo-r0")!,
+      /<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 0"\/><\/a:avLst><\/a:prstGeom>/,
+    );
+    assert.match(
+      elementByName(xml, "pic", "photo-clamped")!,
+      /<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 50000"\/><\/a:avLst><\/a:prstGeom>/,
+    );
+    assert.doesNotMatch(elementByName(xml, "pic", "photo-default")!, /<a:gd name="adj"/);
+    assert.match(
+      elementByName(xml, "pic", "photo-multi")!,
+      /<a:prstGeom prst="round2SameRect"><a:avLst><a:gd name="adj1" fmla="val 12000"\/><a:gd name="adj2" fmla="val 0"\/><\/a:avLst><\/a:prstGeom>/,
+    );
+    assert.deepEqual(result.report.degradations, []);
+    lintXml(xml, "slide1.xml");
+  });
 });
 
 describe("image clipped by a custom path (VAL-PPTD-004)", () => {

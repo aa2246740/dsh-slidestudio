@@ -314,6 +314,14 @@ export type Theme = {
    * legacy greys, so decks saved before the flag keep their exact output.
    */
   neutralChrome?: boolean;
+  /** 可选图表坐标轴与网格线覆写；省略时保持原有默认输出不变。 */
+  chartChrome?: {
+    ink?: { light?: string; dark?: string };
+    grid?: { light?: string; dark?: string };
+    gridVisible?: boolean;
+    axisLineVisible?: boolean;
+    tickMarks?: "none" | "out" | "in" | "cross";
+  };
 };
 
 export type Presentation = {

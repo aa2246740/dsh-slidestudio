@@ -36,6 +36,10 @@ export type ChartPatch = {
   seriesFills?: ChartSeriesFill[];
   /** Bundled CJK faces need matching ea/cs typefaces for CJK labels. */
   fontFace: string;
+  /** 可选刻度线样式（如 "none" 消除 LibreOffice 默认外凸短刻度）。 */
+  tickMarks?: "none" | "out" | "in" | "cross";
+  /** 设为 false 时隐藏 catAx/valAx 轴脊线，不影响主网格线。 */
+  axisLineVisible?: boolean;
 };
 
 /** Escape an XML attribute value the same way pptxgenjs does. */
@@ -241,6 +245,55 @@ export function assertPlotAxes(xml: string, part: string): void {
   }
 }
 
+function patchAxisChrome(
+  xml: string,
+  tickMarks: ChartPatch["tickMarks"],
+  axisLineVisible: ChartPatch["axisLineVisible"],
+): string {
+  if (!tickMarks && axisLineVisible !== false) return xml;
+  return xml.replace(/<c:(catAx|valAx|dateAx|serAx)>([\s\S]*?)<\/c:\1>/g, (match, tag: string, body: string) => {
+    let next = body;
+    if (tickMarks) {
+      next = next.replace(/<c:majorTickMark val="[^"]*"\/>/g, `<c:majorTickMark val="${tickMarks}"/>`);
+    }
+    if (axisLineVisible === false) {
+      // 跳过 <c:majorGridlines> 内部的 <c:spPr>，仅隐藏坐标轴自身轴脊线。
+      next = next.replace(
+        /(<c:tickLblPos val="[^"]*"\/>\s*)<c:spPr>[\s\S]*?<\/c:spPr>/,
+        "$1<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>",
+      );
+    }
+    return `<c:${tag}>${next}</c:${tag}>`;
+  });
+}
+
+/**
+ * 修正 pptxgenjs 在图表 XML 中的三处 ECMA-376 Schema 顺序/非法子节点缺陷：
+ * 1) CT_LineChart 缺少必填的首子节点 `<c:grouping val="standard"/>`；
+ * 2) CT_LineSer 不允许出现 `<c:invertIfNegative>`；
+ * 3) CT_BarSer 要求 `<c:dPt>*` 位于 `<c:dLbls>` 之前。
+ */
+function patchChartSchemaOrder(xml: string): string {
+  const fixedLine = xml.replace(/<c:lineChart>([\s\S]*?)<\/c:lineChart>/g, (_m, body: string) => {
+    let next = /^\s*<c:grouping\b/.test(body) ? body : `<c:grouping val="standard"/>${body}`;
+    next = next.replace(/<c:ser>([\s\S]*?)<\/c:ser>/g, (_sm, ser: string) => {
+      const cleaned = ser
+        .replace(/\s*<c:invertIfNegative val="[^"]*"\/>/g, "")
+        .replace(/(<c:dLbls>[\s\S]*?<\/c:dLbls>)(\s*<c:marker>[\s\S]*?<\/c:marker>)/, "$2$1")
+        .replace(/(<c:dLbls>[\s\S]*?<\/c:dLbls>)((?:\s*<c:dPt>[\s\S]*?<\/c:dPt>)+)/, "$2$1");
+      return `<c:ser>${cleaned}</c:ser>`;
+    });
+    return `<c:lineChart>${next}</c:lineChart>`;
+  });
+  return fixedLine.replace(/<c:barChart>([\s\S]*?)<\/c:barChart>/g, (_m, body: string) => {
+    const next = body.replace(/<c:ser>([\s\S]*?)<\/c:ser>/g, (_sm, ser: string) => {
+      const reordered = ser.replace(/(<c:dLbls>[\s\S]*?<\/c:dLbls>)((?:\s*<c:dPt>[\s\S]*?<\/c:dPt>)+)/, "$2$1");
+      return `<c:ser>${reordered}</c:ser>`;
+    });
+    return `<c:barChart>${next}</c:barChart>`;
+  });
+}
+
 /** Apply every chart patch to `ppt/charts/chart*.xml`, in slide order. */
 export async function patchChartXml(zip: JSZip, charts: ChartPatch[]): Promise<void> {
   if (!charts.length) return;
@@ -285,6 +338,8 @@ export async function patchChartXml(zip: JSZip, charts: ChartPatch[]): Promise<v
     if (patch.labels === false) xml = patchHiddenLabels(xml);
     if (patch.radar) xml = patchRadarSeries(xml);
     if (patch.barHorizontal) xml = patchHorizontalBarCrossing(xml);
+    xml = patchAxisChrome(xml, patch.tickMarks, patch.axisLineVisible);
+    xml = patchChartSchemaOrder(xml);
     xml = patchPlotAxes(xml);
     assertPlotAxes(xml, rel);
     zip.file(rel, xml);

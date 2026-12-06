@@ -32,7 +32,7 @@ import type { Degradation } from "./export-pptd.js";
 export type SourceCrop = { l: number; t: number; r: number; b: number };
 
 export type SlideImageClipPatch =
-  | { kind: "preset"; slideIndex: number; objectName: string; prst: string }
+  | { kind: "preset"; slideIndex: number; objectName: string; prst: string; adjustments?: readonly number[] }
   | { kind: "custom"; slideIndex: number; objectName: string; path: ExportCustomPath }
   | FillPatch;
 
@@ -88,7 +88,33 @@ export function pictureClipPatch(
     });
     return undefined;
   }
-  return prst === "rect" ? undefined : { kind: "preset", ...target, prst };
+  if (prst === "rect") return undefined;
+  const adjustments = normalizePresetAdjustments(prst, clip.adjustments);
+  return adjustments ? { kind: "preset", ...target, prst, adjustments } : { kind: "preset", ...target, prst };
+}
+
+/** 规范化预设裁切图形的 OOXML avLst 调节值，roundRect 遵循 0..50000 半径范围。 */
+function normalizePresetAdjustments(prst: string, raw: readonly number[] | undefined): number[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: number[] = [];
+  for (const value of raw) {
+    if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+    const clamped =
+      prst === "roundRect" ? Math.max(0, Math.min(value, 50000)) : Math.max(-100000, Math.min(value, 100000));
+    out.push(Math.round(clamped));
+  }
+  return out;
+}
+
+function presetAvLstXml(adjustments: readonly number[] | undefined): string {
+  if (!adjustments?.length) return "<a:avLst/>";
+  const guides = adjustments
+    .map((val, index) => {
+      const name = adjustments.length === 1 ? "adj" : `adj${index + 1}`;
+      return `<a:gd name="${name}" fmla="val ${val}"/>`;
+    })
+    .join("");
+  return `<a:avLst>${guides}</a:avLst>`;
 }
 
 /**
@@ -189,9 +215,17 @@ function editObject(xml: string, tag: "p:pic" | "p:sp", objectName: string, edit
   return xml.slice(0, target.index) + edit(block) + xml.slice(target.index + block.length);
 }
 
-function patchPresetPicture(xml: string, patch: { objectName: string; prst: string }): string {
+function patchPresetPicture(
+  xml: string,
+  patch: { objectName: string; prst: string; adjustments?: readonly number[] },
+): string {
   return editObject(xml, "p:pic", patch.objectName, (block) => {
-    const patched = block.replace(/<a:prstGeom prst="rect">/, `<a:prstGeom prst="${patch.prst}">`);
+    const patched = patch.adjustments?.length
+      ? block.replace(
+          /<a:prstGeom prst="rect">(?:<a:avLst(?:\s*\/>|>[\s\S]*?<\/a:avLst>))?/,
+          `<a:prstGeom prst="${patch.prst}">${presetAvLstXml(patch.adjustments)}`,
+        )
+      : block.replace(/<a:prstGeom prst="rect">/, `<a:prstGeom prst="${patch.prst}">`);
     if (patched === block) {
       throw new Error(`picture ${patch.objectName} has no rectangle geometry to clip`);
     }

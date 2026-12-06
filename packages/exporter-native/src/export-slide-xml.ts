@@ -48,7 +48,25 @@ function dropPictureDescr(xml: string): string {
   return xml.replace(/<p:pic>[\s\S]*?<\/p:pic>/g, (pic) => pic.replace(/(<p:cNvPr\b[^>]*?)\sdescr="[^"]*"/, "$1"));
 }
 
-/** One slide part, patched or not: font markers split, picture descr dropped. */
+/**
+ * pptxgenjs 在含 `<a:br/>` 的多行段落里会在每次换行后重复写出 `<a:pPr>`。
+ * 按 ECMA-376 CT_TextParagraph，`<a:pPr>` 只能作为 `<a:p>` 的首个可选子节点出现一次。
+ */
+function stripDuplicateParagraphProps(xml: string): string {
+  return xml.replace(/<a:p>([\s\S]*?)<\/a:p>/g, (_full, body: string) => {
+    let seenFirst = false;
+    const cleaned = body.replace(/<a:pPr\b[^>]*(?:\/>|>[\s\S]*?<\/a:pPr>)/g, (tag, offset: number) => {
+      if (!seenFirst && /^\s*$/.test(body.slice(0, offset))) {
+        seenFirst = true;
+        return tag;
+      }
+      return "";
+    });
+    return `<a:p>${cleaned}</a:p>`;
+  });
+}
+
+/** One slide part, patched or not: font markers split, picture descr dropped, illegal extra a:pPr removed. */
 export function patchSlideXml(xml: string): string {
-  return dropPictureDescr(splitFontMarkers(xml));
+  return stripDuplicateParagraphProps(dropPictureDescr(splitFontMarkers(xml)));
 }

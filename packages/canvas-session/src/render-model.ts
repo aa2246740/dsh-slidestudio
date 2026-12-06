@@ -332,6 +332,7 @@ export function renderModel(session: CanvasSession) {
     themeColors: theme?.colors ?? {},
     // Table rules and chart chrome switch to the neutral set only for palette-adopted decks.
     neutralChrome: theme?.neutralChrome === true,
+    ...(theme?.chartChrome ? { chartChrome: theme.chartChrome } : {}),
     animations: page.animations ?? [],
     layoutPanel: layoutPanel(session),
   };

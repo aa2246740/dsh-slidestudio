@@ -53,6 +53,8 @@ fixtures/**/.versions/
 fixtures/**/_agent/
 .local/
 .artifacts/
+scripts/ooxml-validator/bin/
+scripts/ooxml-validator/obj/
 
 # local credentials / per-machine MCP config
 .devin/*.local.json

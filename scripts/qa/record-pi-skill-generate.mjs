@@ -75,7 +75,7 @@ if (!notes.errors.length) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       brief: BRIEF,
-      design: "consulting/pine-green-strategy",
+      design: "consulting/atelier-mineral-daylight",
       category: "All",
       kind: "Slides",
       layout: "16:9",
@@ -175,10 +175,16 @@ try {
 } catch {
   /* ignore */
 }
-console.log(JSON.stringify({
-  errors: notes.errors,
-  afterLogin: notes.afterLogin?.auth || null,
-  generate: notes.generate,
-  out: OUT,
-}, null, 2));
+console.log(
+  JSON.stringify(
+    {
+      errors: notes.errors,
+      afterLogin: notes.afterLogin?.auth || null,
+      generate: notes.generate,
+      out: OUT,
+    },
+    null,
+    2,
+  ),
+);
 if (notes.errors.length) process.exitCode = 1;
