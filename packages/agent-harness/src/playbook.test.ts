@@ -90,18 +90,20 @@ describe("open-kimi playbook", () => {
     );
     assert.equal(atelier.background, "#FCFBF9");
     assert.notEqual(atelier.background, "#FFFFFF");
+    assert.equal(atelier.primary, "#18181B");
+    assert.equal(atelier.accent, "#BF3911");
     assert.equal(atelier.danger, "#BF3911");
     assert.ok(contrastRatio(atelier.primary, atelier.background) >= 4.5);
 
     const indigo = extractPalette(loadPlaybook({ designSystemId: "enterprise/indigo-pulse-board" }).designMarkdown);
     assert.equal(indigo.background, "#FFFFFF");
-    assert.equal(indigo.primary, "#1E1B4B");
-    assert.equal(indigo.accent, "#0284C7");
+    assert.equal(indigo.primary, "#181A2A");
+    assert.equal(indigo.accent, "#3730A3");
 
     const verdigris = extractPalette(loadPlaybook({ designSystemId: "work/verdigris-ledger-monthly" }).designMarkdown);
     assert.equal(verdigris.background, "#FFFFFF");
-    assert.equal(verdigris.primary, "#083A35");
-    assert.equal(verdigris.accent, "#15803D");
+    assert.equal(verdigris.primary, "#162220");
+    assert.equal(verdigris.accent, "#0D5C54");
 
     const blackGold = extractPalette("Light #F7F4EC\nDark background #151515\nPrimary gold #D6A000");
     assert.equal(blackGold.primary, "#151515");

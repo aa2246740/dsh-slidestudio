@@ -137,80 +137,95 @@ export function resolveDesignSystemFile(skillRoot: string, id: string): string {
   );
 }
 
+const ACCENT_LABEL_PATTERNS = [
+  /`?#([0-9A-Fa-f]{6})`?[^\n]*`accent1`/i,
+  /Primary gold\s+#?([0-9A-Fa-f]{6})/i,
+  /Copper brown\s+#?([0-9A-Fa-f]{6})/i,
+  /Primary accent\s+#?([0-9A-Fa-f]{6})/i,
+  /secondary accent\s+#?([0-9A-Fa-f]{6})/i,
+];
+const TITLE_LABEL_PATTERNS = [
+  /`?#([0-9A-Fa-f]{6})`?[^\n]*`dk1`/i,
+  /Title color\s+#?([0-9A-Fa-f]{6})/i,
+  /\btitles?\s+#?([0-9A-Fa-f]{6})/i,
+];
+
+function firstLabeledHex(markdown: string, patterns: readonly RegExp[]): string | undefined {
+  for (const re of patterns) {
+    const m = markdown.match(re);
+    if (m) return `#${m[1]!.toUpperCase()}`;
+  }
+  return undefined;
+}
+
+function accessibleInk(candidates: readonly (string | undefined)[], background: string): string {
+  const hit = candidates.find((c): c is string => Boolean(c && contrastRatio(c, background) >= 4.5));
+  if (hit) return hit;
+  return contrastRatio("#111111", background) >= contrastRatio("#FFFFFF", background) ? "#111111" : "#FFFFFF";
+}
+
+function classifyHex(hex: string) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const span = Math.max(r, g, b) - Math.min(r, g, b);
+  const sat = span / 255;
+  let hue: "red" | "green" | "blue" | "neutral" | "other" = "other";
+  if (span < 24) hue = "neutral";
+  else if (g >= r && g >= b) hue = "green";
+  else if (b >= r && b >= g) hue = "blue";
+  else if (r >= g && r >= b) hue = "red";
+  return { hex, lum, sat, hue };
+}
+
 /** Pull a usable 6-color palette from a design.md hex soup. */
 export function extractPalette(markdown: string): Palette {
-  const hexes = [...markdown.matchAll(/#([0-9A-Fa-f]{6})\b/g)].map((m) => `#${m[1]!.toUpperCase()}`);
-  const unique = [...new Set(hexes)];
-  const scored = unique.map((hex) => {
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
-    const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-    const sat = (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
-    let hue: "red" | "green" | "blue" | "neutral" | "other" = "other";
-    const span = Math.max(r, g, b) - Math.min(r, g, b);
-    if (span < 24) hue = "neutral";
-    else if (g >= r && g >= b) hue = "green";
-    else if (b >= r && b >= g) hue = "blue";
-    else if (r >= g && r >= b) hue = "red";
-    return { hex, lum, sat, hue };
-  });
+  const unique = [...new Set([...markdown.matchAll(/#([0-9A-Fa-f]{6})\b/g)].map((m) => `#${m[1]!.toUpperCase()}`))];
+  const scored = unique.map(classifyHex);
 
   const lights = scored.filter((c) => c.lum > 0.85).sort((a, b) => b.lum - a.lum);
   const structural = scored
     .filter((c) => c.lum < 0.38 && c.sat > 0.15 && (c.hue === "green" || c.hue === "blue"))
     .sort((a, b) => a.lum - b.lum);
   const darks = scored.filter((c) => c.lum < 0.35 && c.sat > 0.15 && c.hue !== "red").sort((a, b) => a.lum - b.lum);
+  const anyDarks = scored.filter((c) => c.lum < 0.28).sort((a, b) => a.lum - b.lum);
   const accents = scored
     .filter((c) => c.lum >= 0.35 && c.lum <= 0.75 && c.sat > 0.25 && c.hue !== "red")
+    .sort((a, b) => b.sat - a.sat);
+  const warmAccents = scored
+    .filter((c) => c.lum >= 0.22 && c.lum <= 0.78 && c.sat > 0.22)
     .sort((a, b) => b.sat - a.sat);
   const midGray = scored.filter((c) => c.sat < 0.12 && c.lum > 0.25 && c.lum < 0.55).sort((a, b) => a.lum - b.lum);
   const reds = scored.filter((c) => c.hue === "red" && c.sat > 0.3).sort((a, b) => b.sat - a.sat);
 
-  const label = (re: RegExp): string | undefined => {
-    const m = markdown.match(re);
-    return m ? `#${m[1]!.toUpperCase()}` : undefined;
-  };
-  const labeledAccent =
-    label(/Primary gold\s+#?([0-9A-Fa-f]{6})/i) ??
-    label(/Copper brown\s+#?([0-9A-Fa-f]{6})/i) ??
-    label(/Primary accent\s+#?([0-9A-Fa-f]{6})/i) ??
-    label(/secondary accent\s+#?([0-9A-Fa-f]{6})/i);
-  const labeledDark = label(/Dark background\s+#?([0-9A-Fa-f]{6})/i);
-  const labeledTitle = label(/Title color\s+#?([0-9A-Fa-f]{6})/i) ?? label(/\btitles?\s+#?([0-9A-Fa-f]{6})/i);
+  const labeledAccent = firstLabeledHex(markdown, ACCENT_LABEL_PATTERNS);
+  const labeledDark = firstLabeledHex(markdown, [/Dark background\s+#?([0-9A-Fa-f]{6})/i]);
+  const labeledTitle = firstLabeledHex(markdown, TITLE_LABEL_PATTERNS);
 
-  const isCream = lights[0] ? lights[0].hex !== "#FFFFFF" : false;
   const background = lights[0]?.hex ?? "#FFFFFF";
+  const isCream = background !== "#FFFFFF";
   const text = midGray[0]?.hex ?? "#333333";
-  const primaryCandidate =
-    labeledTitle ??
-    structural[0]?.hex ??
-    darks[0]?.hex ??
-    labeledDark ??
-    (isCream && labeledAccent ? labeledAccent : "#03522C");
-  const primary =
-    [primaryCandidate, labeledTitle, structural[0]?.hex, darks[0]?.hex, labeledDark, text, "#111111", "#FFFFFF"].find(
-      (candidate): candidate is string => Boolean(candidate && contrastRatio(candidate, background) >= 4.5),
-    ) ?? (contrastRatio("#111111", background) >= contrastRatio("#FFFFFF", background) ? "#111111" : "#FFFFFF");
-  const accent = labeledAccent && labeledAccent !== primary ? labeledAccent : (accents[0]?.hex ?? "#29B974");
-
-  const mutedCandidate = midGray[1]?.hex ?? "#7E7E7E";
-  const muted =
-    contrastRatio(mutedCandidate, background) >= 4.5
-      ? mutedCandidate
-      : contrastRatio(text, background) >= 4.5
-        ? text
-        : contrastRatio("#111111", background) >= contrastRatio("#FFFFFF", background)
-          ? "#111111"
-          : "#FFFFFF";
-  return {
+  const primary = accessibleInk(
+    [
+      labeledTitle,
+      structural[0]?.hex,
+      darks[0]?.hex,
+      labeledDark,
+      isCream ? labeledAccent : undefined,
+      anyDarks[0]?.hex,
+      "#1B1A17",
+      text,
+    ],
     background,
-    text,
-    muted,
-    primary,
-    accent,
-    danger: reds[0]?.hex ?? "#E71C56",
-  };
+  );
+  const accent =
+    (labeledAccent && labeledAccent !== primary ? labeledAccent : undefined) ??
+    accents[0]?.hex ??
+    warmAccents.find((c) => c.hex !== primary)?.hex ??
+    "#C45C26";
+  const muted = accessibleInk([midGray[1]?.hex ?? "#7E7E7E", text], background);
+  return { background, text, muted, primary, accent, danger: reds[0]?.hex ?? "#E71C56" };
 }
 
 function skillExcerpt(skillRoot: string): string {

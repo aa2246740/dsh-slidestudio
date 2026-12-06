@@ -17,6 +17,21 @@ describe("presentation playbook palette", () => {
     assert.equal(palette.primary, "#13294B");
     assert.ok(contrastRatio(palette.primary, palette.background) >= 4.5);
   });
+
+  it("never falls back to legacy pine-green hexes across all 16 clean-room themes", () => {
+    const root = loadPlaybook().skillRoot;
+    for (const system of listDesignSystems(root)) {
+      const palette = extractPalette(fs.readFileSync(system.file, "utf8"));
+      assert.notEqual(palette.primary, "#03522C", `${system.id} leaked legacy #03522C primary`);
+      assert.notEqual(palette.accent, "#29B974", `${system.id} leaked legacy #29B974 accent`);
+      assert.ok(contrastRatio(palette.primary, palette.background) >= 4.5, `${system.id} primary contrast`);
+    }
+    const atelier = extractPalette(
+      fs.readFileSync(resolveDesignSystemFile(root, "consulting/atelier-mineral-daylight"), "utf8"),
+    );
+    assert.equal(atelier.primary, "#18181B");
+    assert.equal(atelier.accent, "#BF3911");
+  });
 });
 
 describe("design system resolution", () => {

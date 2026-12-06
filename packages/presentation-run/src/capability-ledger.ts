@@ -28,7 +28,7 @@ export const CAPABILITY_LEDGER: readonly CapabilityLedgerRow[] = [
     id: "list_references",
     owner: "presentation-run",
     fate: "adapted",
-    notes: "Exact required/missing chunks first, followed by the full 76-file catalog",
+    notes: "Exact required/missing chunks first, followed by the full 29-file catalog",
   },
   {
     id: "read_reference",

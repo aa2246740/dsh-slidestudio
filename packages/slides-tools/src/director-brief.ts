@@ -46,7 +46,7 @@ export function pagesHintForBrief(brief: string): string {
     return "This brief is 开题/答辩/论文, not a 经营月报 and not a product pitch. commit_design must adopt an academic/* pack from the catalog before write_page; empty adopt / agent-self-directed-plan is refused. Do not adopt work/* monthly chrome. Host does not pick a preset.";
   }
   if (kind === "teach-pythagoras") {
-    return "This brief is 勾股定理 (Pythagorean theorem) for elementary students. Explain with triangles and area, not a courseware/academic template and not a pointless bar chart. Host did not pick academic/paper-white-courseware.";
+    return "This brief is 勾股定理 (Pythagorean theorem) for elementary students. Explain with triangles and area, not a courseware/academic template and not a pointless bar chart. Host did not pick an academic defense or courseware preset.";
   }
   if (kind === "teaching") {
     return `This brief is teaching courseware / 教学课件, not an academic defense and not an office report. ${pagePlanLine(brief)} Structure: learning objective → prior knowledge or hook → concept → worked example → guided practice → independent practice → recap and check. One page should have one teaching job; prompts and answers must not accidentally reveal at the same time. Use academic, consulting, or promotion packs suited to the audience; do not adopt finance ledger or work-report chrome. commit_design must adopt a matching pack before write_page; empty adopt / agent-self-directed-plan is refused.`;

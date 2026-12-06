@@ -14,6 +14,7 @@ test-fixtures/
 .dsh/
 .runtime/
 .local/
+.artifacts/
 .scratch/
 .ultimate-design/
 .idea/
@@ -28,6 +29,9 @@ pnpm-lock.yaml
 dsh-slidestudio/pnpm-lock.yaml
 # Generated API contracts are checked by docs:check, not a second formatter.
 docs/api/
+# DSH bundle patch and dumped profile baseline rely on single-quoted YAML scalars.
+packages/dsh-slides-bundle/cordis.patch.yml
+packages/dsh-slides-bundle/profile.baseline.yaml
 
 # Legacy sources that were never Prettier-formatted. Reformatting them would rewrite
 # thousands of lines and conflict with open PRs; format them in a dedicated change.

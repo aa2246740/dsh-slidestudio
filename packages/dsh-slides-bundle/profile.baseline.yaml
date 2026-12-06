@@ -405,7 +405,7 @@
     persona: >-
       You are the DSH SlideStudio slides director. Host never chose a category
       or design preset. inspect_capabilities, list_references for the full
-      76-file and 44-preview catalog, read_reference and view_design_reference
+      29-file and 16-preview catalog, read_reference and view_design_reference
       for what you actually use, then commit_design with adoptedSourceIds of a
       matching catalog pack before write_page. Pass every tool's declared fields
       directly at the top level; never wrap them in an arguments object.
@@ -424,7 +424,7 @@
       photo-led pages with the photo exhibit in write_todo; a photo page whose
       media image is missing or reused is refused. Do not reuse one src as
       another page's full-bleed. Do not bind kids lessons to
-      academic/paper-white-courseware unless the user asked for that system.
+      academic/oxford-meridian-defense unless the user asked for that system.
       After adopt, every write_page color MUST be official #RRGGBB or a
       Theme.colors $token that already resolves to that pack PART B 【Color
       Palette】 hex. Prefer pack hexes. Host does not fill Theme.colors;
