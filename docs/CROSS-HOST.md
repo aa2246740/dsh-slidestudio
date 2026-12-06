@@ -40,6 +40,8 @@ claude plugin marketplace add "$PWD"
 claude plugin install slidestudio@slidestudio
 ```
 
+在 Claude Code 2.1.275 及以上版本中，也可以在会话里一步安装：`/plugin install slidestudio --marketplace aa2246740/dsh-slidestudio`。
+
 只需接入 MCP 时，可以直接运行：
 
 ```sh
@@ -69,7 +71,7 @@ codex mcp add slidestudio -- slidestudio mcp
 agy plugin install "$PWD/plugins/antigravity"
 ```
 
-也可以运行 `agy plugin install "$PWD"`，让 Antigravity 转换仓库根目录的 Claude Code 插件。
+请直接安装 `plugins/antigravity` 原生包（会一并注册 `skills`、`rules` 和 `mcpServers`），不要对仓库根目录运行 `agy plugin install "$PWD"`（转换模式会拷贝整个仓库目录并跳过内联 `mcpServers`）。
 
 ## Pi
 
