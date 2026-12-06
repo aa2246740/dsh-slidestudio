@@ -33,5 +33,5 @@ slidestudio assets install --from slidestudio-assets-v0.4.0.tar.gz
 
 1. 用有权限的 npm 账户首次发布干跑中验证过的 `slidestudio` tarball，保留同一次构建的资源包和校验文件。包登记后在 npmjs.org 打开 `slidestudio` 的 **Settings → Trusted publishing**。
 2. 选择 GitHub Actions，填写所有者 `aa2246740`、仓库 `dsh-slidestudio` 和工作流文件名 `publish-standalone.yml`。允许直接执行 `npm publish`，并在保存后两天内发出首个受信任版本。[npm 文档](https://docs.npmjs.com/trusted-publishers/)
-3. 手动运行工作流时，`dry_run` 默认开启，只构建、验证并上传工作流产物。关闭 `dry_run` 或推送 `cli-v<version>` 标签可发布至 npm。工作流跳过已发布版本。
-4. 把与 npm tarball 配套的资源包和校验文件传到同版本的 `v<version>` GitHub Release。也可以在手动发布时关闭 `dry_run` 并启用 `upload_release_assets`，由工作流上传同一次构建的这两个文件。精简包会按包内 SHA-256 验证下载。
+3. 手动运行工作流时，`dry_run` 默认开启，只构建、验证并上传工作流产物。关闭 `dry_run` 或推送 `v<version>` / `cli-v<version>` 标签时，工作流会自动发布至 npm（跳过已发布版本），并默认上传配套资源包与 `.sha256` 到 `v<version>` GitHub Release。
+4. 若 `v<version>` GitHub Release 尚不存在，工作流会自动创建再上传；若同名文件已存在，会按字节比对一致后跳过。精简包会按包内 SHA-256 验证下载。
