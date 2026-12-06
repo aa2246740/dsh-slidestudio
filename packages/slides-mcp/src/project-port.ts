@@ -10,11 +10,17 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createEmptyProject, loadProject } from "@open-slidestudio/pptd-v2";
-import { persistPresentationRunProvider, type PresentationRun } from "@open-slidestudio/presentation-run";
+import {
+  persistPresentationRunProvider,
+  writeDomainRuntime,
+  type PresentationRun,
+} from "@open-slidestudio/presentation-run";
 import {
   readProjectLease,
+  releaseProjectLease,
   withProjectLeaseLock,
   type OpenedSlideProject,
+  type SlideToolContext,
   type SlideProjectPort,
 } from "@open-slidestudio/slides-tools";
 
@@ -48,9 +54,18 @@ export type ProjectEnv = {
   readonly dataRoot: string;
   readonly editorBaseUrl: string;
   readonly presentation: PresentationRun;
+  readonly managedEditor?: boolean;
 };
 
 type Design = OpenedSlideProject["design"];
+type ProjectStart = { readonly design: Design; readonly brief: string };
+const projectStarts = new WeakMap<SlideToolContext, ProjectStart>();
+
+export function withProjectStart(ctx: SlideToolContext, start: ProjectStart): SlideToolContext {
+  const context = { ...ctx };
+  projectStarts.set(context, start);
+  return context;
+}
 
 export function slicesRoot(dataRoot: string): string {
   return path.join(dataRoot, SLICES_REL);
@@ -72,14 +87,26 @@ function writeJsonAtomic(file: string, value: unknown): void {
   fs.renameSync(temp, file);
 }
 
-function readRunBinding(projectRoot: string): Record<string, unknown> | undefined {
+function readProjectJson(projectRoot: string, relative: string): Record<string, unknown> | undefined {
   try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(projectRoot, RUN_BINDING_REL), "utf8")) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
+    const parsed: unknown = JSON.parse(fs.readFileSync(path.join(projectRoot, relative), "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { ...parsed } : undefined;
   } catch {
     return undefined;
+  }
+}
+
+function readRunBinding(projectRoot: string): Record<string, unknown> | undefined {
+  return readProjectJson(projectRoot, RUN_BINDING_REL);
+}
+
+/** 在租约锁内刷新已有项目的编辑器端口，保留运行计划和回执。 */
+export function updateProjectEditor(env: ProjectEnv, projectRoot: string): void {
+  for (const file of [RUN_BINDING_REL, "_agent/runtime.json", "_agent/dsh-runtime.json"]) {
+    const record = readProjectJson(projectRoot, file);
+    if (record && record.editorBaseUrl !== env.editorBaseUrl) {
+      writeJsonAtomic(path.join(projectRoot, file), { ...record, editorBaseUrl: env.editorBaseUrl });
+    }
   }
 }
 
@@ -98,13 +125,14 @@ function writeRunBinding(
   targetDir: string,
   brief: string,
   recordedRoot = targetDir,
+  design: Design = { kind: "self-directed" },
 ): void {
   writeJsonAtomic(path.join(targetDir, RUN_BINDING_REL), {
     projectRoot: recordedRoot,
     sessionId: state.sessionId,
     brief,
     editorBaseUrl: env.editorBaseUrl,
-    design: { kind: "self-directed" },
+    design,
     provider: mcpProvider(state),
     runId: state.sessionId,
     contextEpochId: `mcp-${crypto.randomUUID()}`,
@@ -124,6 +152,7 @@ export function adoptRunBinding(
   const existing = readRunBinding(projectRoot);
   if (!existing) writeRunBinding(env, state, projectRoot, brief);
   else persistPresentationRunProvider(projectRoot, mcpProvider(state));
+  if (env.managedEditor) updateProjectEditor(env, projectRoot);
   env.presentation.hydrate(projectRoot);
   const recorded = readRunBinding(projectRoot);
   const runSessionId = typeof recorded?.sessionId === "string" && recorded.sessionId ? recorded.sessionId : "";
@@ -218,10 +247,11 @@ function publishStagedProject(
 /** The `SlideProjectPort` bound to one MCP session. */
 export function mcpProjectPort(env: ProjectEnv, state: McpSessionState): SlideProjectPort {
   return {
-    peekExisting: () => state.binding?.projectRoot,
-    open({ title, initialize }) {
+    peekExisting: (ctx) => (projectStarts.has(ctx) ? undefined : state.binding?.projectRoot),
+    open({ title, ctx, initialize }) {
       const bound = state.binding;
-      if (bound) {
+      const start = projectStarts.get(ctx);
+      if (bound && !start) {
         return {
           created: false,
           projectId: bound.displayRoot,
@@ -231,12 +261,13 @@ export function mcpProjectPort(env: ProjectEnv, state: McpSessionState): SlidePr
         };
       }
       const staging = createStagingDir(env.dataRoot);
-      const design: Design = { kind: "self-directed" };
+      const design: Design = start?.design ?? { kind: "self-directed" };
       let publishedDir: string | undefined;
       try {
         createEmptyProject(staging, { title });
         const finalDir = allocateFinalDir(env.dataRoot);
-        writeRunBinding(env, state, staging, title, finalDir);
+        writeRunBinding(env, state, staging, start?.brief ?? title, finalDir, design);
+        if (start) writeDomainRuntime(staging, { brief: start.brief });
         const refusal = initialize?.(staging, design);
         if (refusal) {
           removeCreatedProject(env.dataRoot, staging);
@@ -260,6 +291,10 @@ export function mcpProjectPort(env: ProjectEnv, state: McpSessionState): SlidePr
       const binding = bindingFor(publishedDir, state.sessionId);
       state.binding = binding;
       if (initialize) state.leasedRoots.add(publishedDir);
+      if (bound) {
+        releaseProjectLease(bound.projectRoot, state.callerId);
+        state.leasedRoots.delete(bound.projectRoot);
+      }
       return {
         created: true,
         projectId: binding.displayRoot,

@@ -33,7 +33,7 @@ test("initialize echoes a supported protocol version and falls back to 2025-03-2
     });
     const result = reply.result as Record<string, unknown>;
     assert.equal(result.protocolVersion, expected);
-    assert.deepEqual(result.capabilities, { tools: { listChanged: false } });
+    assert.deepEqual(result.capabilities, { tools: { listChanged: false }, resources: { listChanged: false } });
     assert.deepEqual(result.serverInfo, { name: "open-slidestudio-slides-mcp", version: "0.1.0" });
     assert.match(String(result.instructions), /ask the user directly/);
     assert.equal(c.session.state.label, "Probe@2");
@@ -45,7 +45,7 @@ test("notifications get no response, ping returns {}, bad messages map to JSON-R
   assert.deepEqual(await c.session.handle({ jsonrpc: "2.0", method: "notifications/initialized" }), {});
   assert.equal(c.session.initialized, true);
   assert.deepEqual((await c.request("ping")).result, {});
-  assert.equal((await c.request("resources/list")).error?.code, METHOD_NOT_FOUND);
+  assert.equal((await c.request("unsupported/method")).error?.code, METHOD_NOT_FOUND);
   const invalid = await c.session.handle({ jsonrpc: "1.0", id: 9, method: "ping" });
   assert.equal((invalid.response as { error: { code: number } }).error.code, INVALID_REQUEST);
   assert.deepEqual(await c.session.handle({ jsonrpc: "2.0", id: 4, result: {} }), {}, "client responses are ignored");

@@ -154,7 +154,19 @@ export function createHttpTransport(server: SlidesMcpServer, options: HttpTransp
   }
   const token = options.authToken?.trim() || undefined;
   const httpSessions = new Set<string>();
+  const closingEditors = new Set<Promise<void>>();
   const log = (line: string) => process.stderr.write(`${line}\n`);
+  let closing = false;
+
+  function closeSession(id: string): Promise<void> {
+    const session = server.session(id);
+    httpSessions.delete(id);
+    server.closeSession(id);
+    if (!session) return Promise.resolve();
+    const pending = session.editorClosed.finally(() => closingEditors.delete(pending));
+    closingEditors.add(pending);
+    return pending;
+  }
 
   const respond = (res: http.ServerResponse, outcomes: SessionOutcome[], batch: boolean, extra = {}) => {
     const responses = outcomes.flatMap((outcome) => (outcome.response ? [outcome.response] : []));
@@ -182,6 +194,7 @@ export function createHttpTransport(server: SlidesMcpServer, options: HttpTransp
     const messages: unknown[] = batch ? (parsed.value as unknown[]) : [parsed.value];
     if (!messages.length) return sendStatus(res, 400, "empty batch");
     if (messages.some(isInitialize)) {
+      if (closing) return sendStatus(res, 503, "MCP server is shutting down");
       if (messages.length !== 1) return sendStatus(res, 400, "initialize must be sent alone");
       const session = server.createSession();
       httpSessions.add(session.id);
@@ -200,12 +213,11 @@ export function createHttpTransport(server: SlidesMcpServer, options: HttpTransp
     respond(res, await runAll(session, messages), batch);
   };
 
-  const handleDelete = (req: http.IncomingMessage, res: http.ServerResponse) => {
+  const handleDelete = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const id = req.headers[SESSION_HEADER];
     if (typeof id !== "string" || !httpSessions.has(id))
       return sendStatus(res, 404, "unknown or terminated MCP session");
-    httpSessions.delete(id);
-    server.closeSession(id);
+    await closeSession(id);
     res.writeHead(204);
     res.end();
   };
@@ -235,7 +247,14 @@ export function createHttpTransport(server: SlidesMcpServer, options: HttpTransp
       });
       return;
     }
-    if (req.method === "DELETE") return handleDelete(req, res);
+    if (req.method === "DELETE") {
+      void handleDelete(req, res).catch((error: unknown) => {
+        log(`[slides-mcp] HTTP session close failed: ${String(error)}`);
+        if (!res.headersSent) sendStatus(res, 500, "internal error");
+        else res.end();
+      });
+      return;
+    }
     sendStatus(res, 405, "method not allowed", { allow: "POST, DELETE" });
   });
 
@@ -256,12 +275,14 @@ export function createHttpTransport(server: SlidesMcpServer, options: HttpTransp
       const shown = address.family === "IPv6" ? `[${address.address}]` : address.address;
       return `http://${shown}:${address.port}${MCP_PATH}`;
     },
-    close: () =>
-      new Promise((resolve) => {
-        for (const id of httpSessions) server.closeSession(id);
-        httpSessions.clear();
+    async close() {
+      closing = true;
+      for (const id of httpSessions) void closeSession(id);
+      const closed = new Promise<void>((resolve) => {
         httpServer.close(() => resolve());
         httpServer.closeAllConnections?.();
-      }),
+      });
+      await Promise.all([closed, ...closingEditors]);
+    },
   };
 }

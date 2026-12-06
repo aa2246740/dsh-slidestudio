@@ -4,10 +4,12 @@
  * after the human editor preempted and released it, and `import_material`
  * (see import-material.ts) copies an allowed local file into the materials.
  */
+import { withProjectWriteLock } from "@open-slidestudio/pptd-v2";
 import {
   acquireProjectLease,
   defineSlideTool,
   editorUrlFor,
+  leaseRefusal,
   releaseProjectLease,
   validateArgs,
   withProjectLeaseLock,
@@ -21,9 +23,11 @@ import {
   adoptRunBinding,
   bindSession,
   resolveExistingProject,
+  updateProjectEditor,
   type McpSessionState,
   type ProjectEnv,
 } from "./project-port.js";
+import type { EditorOrigin } from "./sidecar.js";
 
 export const MCP_ONLY_TOOL_NAMES = ["import_material", "reacquire_lease", "bind_project"] as const;
 
@@ -149,4 +153,49 @@ export function mcpOnlyTools(
   policy: ImportPolicy,
 ): SlideToolDefinition[] {
   return [importMaterialTool(deps, policy), reacquireLeaseTool(deps, state), bindProjectTool(deps, env, state)];
+}
+
+export function withManagedEditor(
+  tool: SlideToolDefinition,
+  env: ProjectEnv,
+  deps: SlideToolRuntimeDeps,
+  ensureEditor: EditorOrigin,
+): SlideToolDefinition {
+  if (tool.name === "render_page") {
+    return {
+      ...tool,
+      execute(args, ctx) {
+        tool.validate?.(args);
+        if (ctx.signal?.aborted) return tool.execute(args, ctx);
+        const refusal = withProjectWriteLock(ctx.projectRoot, () =>
+          withProjectLeaseLock(ctx.projectRoot, () => {
+            const denied = leaseRefusal(deps, ctx);
+            if (denied) return denied;
+            updateProjectEditor(env, ctx.projectRoot);
+            return undefined;
+          }),
+        );
+        return refusal ? Promise.resolve(refusal) : tool.execute(args, ctx);
+      },
+    };
+  }
+  if (tool.name !== "open_project" && tool.name !== "bind_project") return tool;
+  return {
+    ...tool,
+    async execute(args, ctx) {
+      try {
+        await ensureEditor(ctx.signal);
+      } catch {
+        return {
+          isError: true,
+          data: {
+            ok: false,
+            error: "editor_unavailable",
+            detail: "The local editor could not start. Check the slides-mcp diagnostics.",
+          },
+        };
+      }
+      return tool.execute(args, ctx);
+    },
+  };
 }
