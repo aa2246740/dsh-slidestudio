@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FontEmbedOptions, FontFaceSource } from "@open-slidestudio/exporter-native";
+import { resolveFontFile, resolveFontsDir, warnMissingAssets } from "./assets.js";
 import { printJson, projectsDir, repoRoot } from "./paths.js";
 
 export async function newDeck({ title, dataRoot, json }: { title: string; dataRoot: string; json: boolean }) {
@@ -22,8 +23,10 @@ export async function newDeck({ title, dataRoot, json }: { title: string; dataRo
   else process.stdout.write(`${projectId}\t${projectRoot}\n`);
 }
 
-async function bundledFonts(): Promise<FontEmbedOptions> {
-  const publicDir = path.join(repoRoot(), "apps", "native-web", "public");
+async function bundledFonts(dataRoot: string): Promise<FontEmbedOptions> {
+  const root = repoRoot();
+  const publicDir = path.join(root, "apps", "native-web", "public");
+  warnMissingAssets(root, dataRoot);
   const css = (await readFile(path.join(publicDir, "fonts.css"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
   const families = new Map<string, FontFaceSource[]>();
   for (const [, block = ""] of css.matchAll(/@font-face\s*\{([^}]+)\}/g)) {
@@ -36,11 +39,15 @@ async function bundledFonts(): Promise<FontEmbedOptions> {
     const weight = Number(/font-weight:\s*(\d+)/.exec(block)?.[1] ?? 400);
     const style = /font-style:\s*italic\s*;/.test(block) ? "italic" : "normal";
     const faces = families.get(family) ?? [];
-    faces.push({ weight, style, file: path.resolve(publicDir, src) });
+    const file = src.startsWith("./fonts/")
+      ? resolveFontFile(root, dataRoot, path.basename(src))
+      : path.resolve(publicDir, src);
+    if (!existsSync(file)) continue;
+    faces.push({ weight, style, file });
     families.set(family, faces);
   }
   if (families.size === 0) throw new Error("No bundled font faces found in fonts.css");
-  return { fontsDir: path.join(publicDir, "fonts"), families };
+  return { fontsDir: resolveFontsDir(root, dataRoot), families };
 }
 
 function resolveProject(project: string, dataRoot: string): string {
@@ -60,7 +67,7 @@ export async function exportDeck(options: {
 }) {
   const { exportProjectToPptx } = await import("@open-slidestudio/exporter-native");
   const project = resolveProject(options.project, options.dataRoot);
-  const embedFonts = options.embedFonts ? await bundledFonts() : undefined;
+  const embedFonts = options.embedFonts ? await bundledFonts(options.dataRoot) : undefined;
   const { data, report } = await exportProjectToPptx(project, { embedFonts });
 
   const parent = path.dirname(options.out);

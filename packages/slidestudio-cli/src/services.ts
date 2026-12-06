@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { constants } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { assetDir, warnMissingAssets } from "./assets.js";
 import { repoRoot } from "./paths.js";
 
 function waitForChild(child: ChildProcess): Promise<number> {
@@ -19,15 +20,16 @@ function waitForChild(child: ChildProcess): Promise<number> {
   });
 }
 
-export function runMcp(args: string[]): Promise<number> {
+export function runMcp(args: string[], dataRoot: string): Promise<number> {
   const root = repoRoot();
   const entry = path.join(root, "packages", "slides-mcp", "dist", "cli.js");
   if (!existsSync(entry)) throw new Error(`MCP server missing at ${entry}. Run npm run build:native in ${root}.`);
+  warnMissingAssets(root, dataRoot);
 
   // 保留宿主 cwd，供 slides-mcp 的 --allow-cwd 使用。
   return waitForChild(
     spawn(process.execPath, [entry, ...args], {
-      env: { ...process.env, OPEN_SLIDESTUDIO_ROOT: root },
+      env: { ...process.env, OPEN_SLIDESTUDIO_ROOT: root, SLIDESTUDIO_ASSETS_DIR: assetDir(dataRoot) },
       stdio: "inherit",
     }),
   );
@@ -51,6 +53,7 @@ async function openBrowser(url: string): Promise<void> {
 
 export async function runServe(options: { port: number; dataRoot: string; open: boolean }): Promise<number> {
   const root = repoRoot();
+  warnMissingAssets(root, options.dataRoot);
   await mkdir(options.dataRoot, { recursive: true });
   const port = String(options.port);
   const child = spawn(process.execPath, [path.join(root, "apps", "native-web", "src", "server.mjs")], {
@@ -61,6 +64,7 @@ export async function runServe(options: { port: number; dataRoot: string; open: 
       PORT: port,
       SLIDES_EDITOR_PORT: port,
       SLIDESTUDIO_DATA_DIR: options.dataRoot,
+      SLIDESTUDIO_ASSETS_DIR: assetDir(options.dataRoot),
     },
     stdio: ["inherit", "pipe", "inherit"],
   });

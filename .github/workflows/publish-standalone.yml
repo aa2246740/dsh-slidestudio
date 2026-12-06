@@ -1,0 +1,133 @@
+name: Publish standalone SlideStudio
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build, verify and upload workflow artifacts only'
+        type: boolean
+        default: true
+      upload_release_assets:
+        description: 'Upload the asset pack and checksum to the existing v<version> GitHub Release'
+        type: boolean
+        default: false
+  push:
+    tags: ['cli-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-publish-slidestudio
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:native
+
+      - name: Pack and run the archive smoke test
+        id: pack
+        run: |
+          args=()
+          if [[ "$GITHUB_REF" == refs/tags/cli-v* ]]; then
+            args+=(--version "${GITHUB_REF_NAME#cli-v}")
+          fi
+          node scripts/release-standalone.mjs --out output/release-standalone "${args[@]}"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, readFileSync } from 'node:fs';
+          const dir = 'output/release-standalone/';
+          const manifest = JSON.parse(readFileSync(dir + 'standalone-release-manifest.json'));
+          assert.equal(manifest.smoke.passed, true);
+          for (const { filename, bytes, sha256 } of [manifest.tarball, manifest.assetPack]) {
+            const data = readFileSync(dir + filename);
+            assert.equal(data.length, bytes);
+            assert.equal(createHash('sha256').update(data).digest('hex'), sha256);
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `version=${manifest.version}\n`);
+          JS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: slidestudio-${{ steps.pack.outputs.version }}
+          path: output/release-standalone/
+          if-no-files-found: error
+
+  release-assets:
+    if: github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.upload_release_assets
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: slidestudio-${{ needs.build.outputs.version }}
+      - name: Upload the resource archive and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          base="slidestudio-assets-$tag"
+          gh release view "$tag" --json tagName --jq .tagName
+          for file in "$base.tar.gz" "$base.sha256"; do
+            existing=$(gh release view "$tag" --json assets --jq ".assets[] | select(.name == \"$file\") | .name")
+            if [[ -n "$existing" ]]; then
+              gh release download "$tag" --pattern "$file" --output "published-$file"
+              cmp "$file" "published-$file"
+            else
+              gh release upload "$tag" "$file"
+            fi
+          done
+
+  publish:
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+          (needs.release-assets.result == 'success' || needs.release-assets.result == 'skipped') &&
+          (github.event_name == 'push' || !inputs.dry_run) }}
+    needs: [build, release-assets]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: slidestudio-${{ needs.build.outputs.version }}
+      - name: Publish to npm with Trusted Publishing
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          state=$(node --input-type=module <<'JS'
+          const url = new URL(encodeURIComponent(process.env.VERSION), 'https://registry.npmjs.org/slidestudio/');
+          const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+          if (response.status === 404) console.log('unpublished');
+          else if (response.ok) console.log('published');
+          else throw new Error(`npm registry returned HTTP ${response.status}`);
+          JS
+          )
+          if [[ "$state" == published ]]; then
+            echo "slidestudio@$VERSION is already on npm"
+          else
+            npm publish "slidestudio-$VERSION.tgz" --access public
+          fi

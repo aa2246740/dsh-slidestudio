@@ -10,8 +10,10 @@ const USAGE = `Usage: slidestudio <command> [options]
       [--client-label <label>]
   serve [--port <n>] [--data-root <dir>] [--open]
   new <title> [--data-root <dir>] [--json]
-  themes [--json]
+  themes [--data-root <dir>] [--json]
   status [--data-root <dir>] [--json]
+  assets [status|install] [--data-root <dir>] [--from <local-tar.gz>]
+      [--url <https://...>] [--sha256 <hex>] [--version <ver>] [--json]
   export <projectPathOrId> --out <file.pptx> [--data-root <dir>] [--no-embed-fonts] [--json]
   setup-browser
   doctor [--json]
@@ -139,6 +141,36 @@ function parseExport(args: string[]) {
   };
 }
 
+function parseAssets(args: string[]) {
+  const { positionals, values } = parseArgs({
+    args,
+    options: {
+      ...dataOption,
+      ...jsonOption,
+      from: { type: "string" },
+      url: { type: "string" },
+      sha256: { type: "string" },
+      version: { type: "string" },
+    },
+    allowPositionals: true,
+  });
+  const [action = "status"] = positionals;
+  if (positionals.length > 1 || (action !== "status" && action !== "install")) {
+    throw new CliUsageError("assets expects status or install");
+  }
+  const { from, url, sha256, version, json } = values;
+  if (from !== undefined && url !== undefined) throw new CliUsageError("choose either --from or --url");
+  if (action === "status" && [from, url, sha256, version].some((value) => value !== undefined)) {
+    throw new CliUsageError("--from, --url, --sha256 and --version require assets install");
+  }
+  for (const [flag, value] of Object.entries({ from, url, sha256, version })) {
+    if (value !== undefined) required(value, `--${flag}`);
+  }
+  return { action, from, url, sha256, version, json, dataRoot: dataRoot(values["data-root"]) };
+}
+
+export type AssetArgs = ReturnType<typeof parseAssets>;
+
 export function parseCliArgs(argv: readonly string[]) {
   const [command, ...args] = argv;
   if (command === undefined || command === "--help" || command === "-h")
@@ -165,15 +197,17 @@ export function parseCliArgs(argv: readonly string[]) {
         json: values.json,
       };
     }
-    case "themes":
     case "doctor":
       return { kind: command, json: parseArgs({ args, options: jsonOption }).values.json };
+    case "themes":
     case "status": {
       const { values } = parseArgs({ args, options: { ...dataOption, ...jsonOption } });
       return { kind: command, dataRoot: dataRoot(values["data-root"]), json: values.json };
     }
     case "export":
       return { kind: command, options: parseExport(args) };
+    case "assets":
+      return { kind: command, options: parseAssets(args) };
     case "setup-browser":
       parseArgs({ args });
       return { kind: command };
