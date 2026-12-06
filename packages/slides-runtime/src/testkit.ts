@@ -102,7 +102,10 @@ export class ScriptedLlm implements LlmPort {
   ): void {
     if (reply.usage) shell = { ...shell, usage: { ...shell.usage, ...reply.usage } };
     if ("hang" in reply) {
+      // 真实挂起的 HTTP/LLM 流会持有活动 socket 句柄；测试替身需保持 ref 定时器，避免 unref 心跳触发 Node 事件循环提前排空。
+      const keepAlive = setInterval(() => undefined, 1_000);
       const onAbort = () => {
+        clearInterval(keepAlive);
         const aborted = attachLlmFailure({ ...shell, stopReason: "aborted" }, { code: "ABORTED", message: "aborted" });
         out.push({ type: "error", reason: "aborted", error: aborted });
       };
