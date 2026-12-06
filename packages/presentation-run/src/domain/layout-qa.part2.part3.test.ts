@@ -43,7 +43,7 @@ function textEl(
 describe("EDITH produce leaks", () => {
   it("allows only canonical page background color to leave the adopted pack under explicit override", () => {
     const pine = packColorWriteContextFrom({
-      designSystemId: "consulting/pine-green-strategy",
+      designSystemId: "enterprise/slate-executive-strategy",
     });
     const backgroundOnly: SkillPageInput = {
       id: "p1",
@@ -78,7 +78,7 @@ describe("EDITH produce leaks", () => {
       PACK_COLOR_ERROR,
     );
     const academic = packColorWriteContextFrom({
-      designSystemId: "academic/paper-white-courseware",
+      designSystemId: "academic/oxford-meridian-defense",
     });
     const whiteBackground: SkillPageInput = {
       ...backgroundOnly,
@@ -86,7 +86,7 @@ describe("EDITH produce leaks", () => {
       elements: [
         {
           ...backgroundOnly.elements[0]!,
-          content: { text: "整稿背景改为纯白", fontSize: 36, color: "#56687A" },
+          content: { text: "整稿背景改为纯白", fontSize: 36, color: "#424D5C" },
         },
       ],
     };
@@ -102,7 +102,7 @@ describe("EDITH produce leaks", () => {
 
     const foreignElement: SkillPageInput = {
       ...backgroundOnly,
-      background: { type: "solid", color: "#03522C" },
+      background: { type: "solid", color: "#0F3D3C" },
       elements: [
         {
           elementId: "accent",

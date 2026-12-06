@@ -134,7 +134,7 @@ describe("layout QA merge rules (VAL-LAYOUT-007)", () => {
       pageGeometryIssues(wideCopy).some((issue) => issue.code === "overflow"),
       false,
     );
-    const pine = packColorWriteContextFrom({ designSystemId: "consulting/pine-green-strategy" });
+    const pine = packColorWriteContextFrom({ designSystemId: "consulting/forest-transformation" });
     const copyRule = page("p3", [
       fromLayout(shape("rule", [80, 60, 800, 4], "#3366FF")),
       text("title", [80, 120, 600, 60], "标题"),

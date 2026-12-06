@@ -27,7 +27,7 @@ import { SliceSessionStore } from "./slice-session.js";
 
 function repoRoot(): string {
   let dir = process.cwd();
-  while (!fs.existsSync(path.join(dir, "vendor", "open-kimi-ppt"))) {
+  while (!fs.existsSync(path.join(dir, "playbook", "SKILL.md"))) {
     const parent = path.dirname(dir);
     if (parent === dir) break;
     dir = parent;

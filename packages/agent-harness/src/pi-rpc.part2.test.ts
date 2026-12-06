@@ -215,7 +215,7 @@ describe("pi brain", () => {
     assert.doesNotMatch(visual.note, /Host raster after Pi/);
   });
 
-  it("remaps a 讲一讲 classroom brief off Hub consulting pine-green", async () => {
+  it("remaps a 讲一讲 classroom brief off Hub consulting default", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-taste-"));
     const session: PiSessionLike = {
       async start() {},
@@ -234,7 +234,7 @@ describe("pi brain", () => {
     const brain = createPiBrain({
       createSession: () => session,
       fallback: false,
-      designSystemId: "consulting/pine-green-strategy",
+      designSystemId: "consulting/atelier-mineral-daylight",
       categoryId: "analysis-decision",
     });
     const result = await runGenerateAsync({
@@ -249,11 +249,11 @@ describe("pi brain", () => {
       designSystemId: string;
     };
     assert.equal(runtime.categoryId, "education-training");
-    assert.equal(runtime.designSystemId, "academic/paper-white-courseware");
+    assert.equal(runtime.designSystemId, "academic/mochi-bento-workshop");
     const playbook = fs.readFileSync(path.join(dir, "_agent", "playbook.md"), "utf8");
-    assert.match(playbook, /paper-white-courseware/);
+    assert.match(playbook, /mochi-bento-workshop/);
     assert.match(playbook, /K-12 classroom courseware/);
-    assert.doesNotMatch(playbook, /consulting\/pine-green-strategy/);
+    assert.doesNotMatch(playbook, /consulting\/atelier-mineral-daylight/);
   });
 
   it("fails closed when Pi dies after write_page — host does not salvage-compose", async () => {
@@ -373,9 +373,9 @@ describe("pi brain", () => {
     assert.equal(result.status, "failed");
     assert.equal(brain.usedPi, false);
     const playbook = fs.readFileSync(path.join(dir, "_agent", "playbook.md"), "utf8");
-    assert.match(playbook, /# Runtime routing promotion\/travel-green-handbook/);
+    assert.match(playbook, /# Runtime routing industry\/tidal-glow-health/);
     assert.match(playbook, /not an OpenKimi source/);
-    assert.doesNotMatch(playbook, /paper-white-courseware \+ education-training/);
+    assert.doesNotMatch(playbook, /mochi-bento-workshop \+ education-training/);
     const trace = JSON.parse(fs.readFileSync(path.join(dir, "_agent", "pi-trace.json"), "utf8")) as {
       produce?: string;
     };

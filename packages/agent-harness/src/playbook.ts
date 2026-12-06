@@ -1,13 +1,13 @@
 /**
- * Load open-kimi SKILL + design_system + slides_categories as a local playbook.
- * Content only — never executes export_pptx.py / official iframe.
+ * Load native DSH SlideStudio playbook + clean-room themes + slides_categories.
+ * Content only — never executes external desktop export scripts or iframes.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { contrastRatio } from "@open-slidestudio/pptd-v2";
 import { officialRecipesMarkdown } from "./playbook-recipes.js";
 
-export const DEFAULT_DESIGN_SYSTEM = "consulting/pine-green-strategy";
+export const DEFAULT_DESIGN_SYSTEM = "consulting/atelier-mineral-daylight";
 export const DEFAULT_CATEGORY = "analysis-decision";
 
 export type DesignSystemRef = {
@@ -37,7 +37,7 @@ export type PlaybookBundle = {
   palette: Palette;
 };
 
-const SKILL_REL = path.join("vendor", "open-kimi-ppt", "skill-1.2.0", "skills", "open-kimi-ppt");
+const SKILL_REL = "playbook";
 
 export function resolveSkillRoot(start = process.cwd()): string {
   const env = process.env.SLIDESTUDIO_SKILL_ROOT;
@@ -51,25 +51,40 @@ export function resolveSkillRoot(start = process.cwd()): string {
     if (parent === dir) break;
     dir = parent;
   }
-  throw new Error(
-    "open-kimi skill not found (expected vendor/open-kimi-ppt/skill-1.2.0/skills/open-kimi-ppt). Set SLIDESTUDIO_SKILL_ROOT.",
-  );
+  throw new Error("SlideStudio playbook not found (expected playbook/SKILL.md). Set SLIDESTUDIO_SKILL_ROOT.");
 }
 
 export function listDesignSystems(skillRoot: string): DesignSystemRef[] {
-  const root = path.join(skillRoot, "reference", "design_system");
   const found: DesignSystemRef[] = [];
-  if (!fs.existsSync(root)) return found;
-
-  for (const group of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!group.isDirectory()) continue;
-    // named folders: consulting/pine-green-strategy/design.md
-    const groupDir = path.join(root, group.name);
-    for (const child of fs.readdirSync(groupDir, { withFileTypes: true })) {
-      if (!child.isDirectory()) continue;
-      const design = path.join(groupDir, child.name, "design.md");
-      if (fs.existsSync(design)) {
-        found.push({ id: `${group.name}/${child.name}`, file: design });
+  const root = path.join(skillRoot, "reference", "design_system");
+  if (fs.existsSync(root)) {
+    for (const group of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!group.isDirectory()) continue;
+      // named folders: consulting/atelier-mineral-daylight/design.md
+      const groupDir = path.join(root, group.name);
+      for (const child of fs.readdirSync(groupDir, { withFileTypes: true })) {
+        if (!child.isDirectory()) continue;
+        const design = path.join(groupDir, child.name, "design.md");
+        if (fs.existsSync(design)) {
+          found.push({ id: `${group.name}/${child.name}`, file: design });
+        }
+      }
+    }
+  }
+  const themesRoot = process.env.SLIDESTUDIO_SKILL_ROOT?.trim()
+    ? path.join(skillRoot, "themes")
+    : path.resolve(skillRoot, "..", "themes");
+  if (fs.existsSync(themesRoot)) {
+    for (const group of fs.readdirSync(themesRoot, { withFileTypes: true })) {
+      if (!group.isDirectory()) continue;
+      const groupDir = path.join(themesRoot, group.name);
+      for (const child of fs.readdirSync(groupDir, { withFileTypes: true })) {
+        if (!child.isDirectory()) continue;
+        const design = path.join(groupDir, child.name, "design.md");
+        const id = `${group.name}/${child.name}`;
+        if (fs.existsSync(design) && !found.some((item) => item.id === id)) {
+          found.push({ id, file: design });
+        }
       }
     }
   }
@@ -77,23 +92,26 @@ export function listDesignSystems(skillRoot: string): DesignSystemRef[] {
   return found;
 }
 
-/** Hub tile slugs that are not playbook folder ids. */
+/** Short slugs that map onto canonical clean-room theme ids. */
 const DESIGN_ALIASES: Record<string, string> = {
-  "finance/indigo": "consulting/indigo-due-diligence",
-  indigo: "consulting/indigo-due-diligence",
-  "consulting/moss-green": "consulting/moss-green-transformation",
-  "moss-green": "consulting/moss-green-transformation",
-  "consulting/color-bars": "consulting/pine-green-strategy",
-  "color-bars": "consulting/pine-green-strategy",
-  "finance/fresh-brand": "finance/honey-orange-memo",
-  "fresh-brand": "finance/honey-orange-memo",
-  "work/lead-grey": "work/warm-jade-annual-report",
-  "lead-grey": "work/warm-jade-annual-report",
-  "lead-gray": "work/warm-jade-annual-report",
-  "promo/orange-tech": "promotion/cream-collage",
-  "orange-tech": "promotion/cream-collage",
-  "academic/meridian": "academic/paper-white-courseware",
-  meridian: "academic/paper-white-courseware",
+  "consulting/atelier": "consulting/atelier-mineral-daylight",
+  atelier: "consulting/atelier-mineral-daylight",
+  "consulting/forest": "consulting/forest-transformation",
+  forest: "consulting/forest-transformation",
+  "enterprise/indigo": "enterprise/indigo-pulse-board",
+  indigo: "enterprise/indigo-pulse-board",
+  "work/verdigris": "work/verdigris-ledger-monthly",
+  verdigris: "work/verdigris-ledger-monthly",
+  "work/terracotta": "work/terracotta-warm-annual",
+  terracotta: "work/terracotta-warm-annual",
+  "promotion/basalt": "promotion/basalt-optics-keynote",
+  basalt: "promotion/basalt-optics-keynote",
+  "promotion/cobalt": "promotion/cobalt-product-launch",
+  cobalt: "promotion/cobalt-product-launch",
+  "academic/meridian": "academic/oxford-meridian-defense",
+  meridian: "academic/oxford-meridian-defense",
+  "academic/mochi": "academic/mochi-bento-workshop",
+  mochi: "academic/mochi-bento-workshop",
 };
 
 export function resolveDesignSystemFile(skillRoot: string, id: string): string {

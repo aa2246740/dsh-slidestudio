@@ -30,7 +30,7 @@ export function probeTemplateDesignSourceFiles(here: string, failed: string[]): 
     "kindThemePackDisagreement",
     "kind_theme_pack",
     "missing_theme_pack",
-    "warm-jade-annual-report",
+    "verdigris-ledger-monthly",
     "pack_color",
     "extractColorPaletteHexes",
     "packColorWriteContextFrom",
@@ -166,7 +166,7 @@ export function probeTemplateDesignPaletteGate(boardBrief: string, failed: strin
   const sourceId = "material:produce-gate-design.pptx";
   const forbidden = kindThemePackIssue({
     brief: boardBrief,
-    adoptedSourceIds: [sourceId, "work/warm-jade-annual-report"],
+    adoptedSourceIds: [sourceId, "work/verdigris-ledger-monthly"],
   });
   if (forbidden?.code !== "kind_theme_pack") {
     failed.push("user-design-does-not-exempt-forbidden-catalog-family");
@@ -192,8 +192,8 @@ export function probeTemplateDesignPaletteGate(boardBrief: string, failed: strin
     ) {
       failed.push("user-design-palette");
     }
-    const mixed = packColorWriteContext([sourceId, "consulting/pine-green-strategy"], projectRoot);
-    if (!mixed.adoptedPackHexes?.has("#03522C")) failed.push("user-design-mixed-catalog");
+    const mixed = packColorWriteContext([sourceId, "consulting/atelier-mineral-daylight"], projectRoot);
+    if (!mixed.adoptedPackHexes?.has("#BF3911")) failed.push("user-design-mixed-catalog");
 
     fs.appendFileSync(path.join(materialDir, "design-source.md"), "\n- tampered: #3366FF\n");
     const tampered = packColorWriteContext([sourceId], projectRoot);

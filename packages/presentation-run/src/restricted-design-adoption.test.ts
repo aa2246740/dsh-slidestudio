@@ -24,7 +24,7 @@ import type { PresentationCommand } from "./types.js";
  * Host restores the deck when a turn changes the theme outside its grant but keeps runtime.json,
  * so commit_design has to refuse such an adoption before it writes anything.
  */
-const HUB_PACK = "finance/honey-orange-memo";
+const HUB_PACK = "finance/burgundy-equity-research";
 const BRAND_ACCENT = "#C8102E";
 
 function adoptBrand(): PresentationCommand {
@@ -109,7 +109,7 @@ describe("commit_design under a page or element edit lock", () => {
         args: {
           slidePlan: plan(),
           designAuthority: {
-            source: "consulting/pine-green-strategy",
+            source: "consulting/forest-transformation",
             origin: { kind: "user-request", text: "改用松绿咨询风格" },
           },
         },
@@ -168,13 +168,13 @@ describe("commit_design under a page or element edit lock", () => {
     // Releasing to a theme-authorized lock allows adopting the local theme pack.
     lock(root, { scope: { kind: "page", pageId: "cover", editableMeta: ["theme"] } });
     const references = await run.execute({ name: "list_references", args: {} }, ctx("scope-local-refs"));
-    for (const chunk of (references.payload.missingReferenceChunks ?? []) as {
-      sourceId: string;
-      chunkIndex: number;
-    }[]) {
+    for (const chunk of [
+      ...((references.payload.missingReferenceChunks ?? []) as { sourceId: string; chunkIndex: number }[]),
+      { sourceId: "openkimi:reference/design_system/work/terracotta-warm-annual/design.md", chunkIndex: 0 },
+    ]) {
       const read = await run.execute(
         { name: "read_reference", args: chunk },
-        ctx(`scope-local-ref-${chunk.chunkIndex}`),
+        ctx(`scope-local-ref-${chunk.sourceId}-${chunk.chunkIndex}`),
       );
       assert.equal(read.ok, true, read.detail);
     }

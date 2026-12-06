@@ -20,7 +20,7 @@ import { parseThemePackId } from "./domain/theme-pack.js";
 import { resolveRepoRoot } from "./catalog.js";
 
 export type DesignSystemCard = Readonly<{
-  /** Canonical pack id, e.g. `consulting/pine-green-strategy`. */
+  /** Canonical pack id, e.g. `consulting/atelier-mineral-daylight`. */
   id: string;
   /** The document to read_reference / adopt for this pack. */
   sourceId: string;
@@ -90,20 +90,34 @@ function paletteOf(markdown: string): string[] {
 
 function toneOf(markdown: string): string {
   const positioning = prose(paragraphs(h2Section(markdown, /Style Positioning/i)));
+  const partA = prose(paragraphs(h2Section(markdown, /PART A/i)));
+  const partARest = partA[0] ? partA[0].slice(firstSentence(partA[0]).length).trim() || undefined : undefined;
   const tone =
     labelled(markdown, /One-(?:line|sentence) style signature|Core (?:design|visuals?)|Primary tone/) ??
+    labelled(markdown, /\*\*Visual Ancestry\*\*|Visual Ancestry/) ??
     positioning[1] ??
     (positioning[0] ? positioning[0].slice(firstSentence(positioning[0]).length).trim() || undefined : undefined) ??
+    partARest ??
+    partA[0] ??
     labelled(markdown, /Aesthetic/) ??
     "";
   return clip(firstSentence(tone), TONE_CHARS);
 }
 
+function categoryFitOf(markdown: string): string | undefined {
+  const line = labelled(markdown, /\*\*Category\*\*|Category/);
+  if (!line) return undefined;
+  const parens = /\(([^)]+)\)/.exec(line)?.[1]?.trim();
+  return parens && parens.length > 10 ? parens : undefined;
+}
+
 function fitOf(markdown: string): string {
+  const partA = prose(paragraphs(h2Section(markdown, /PART A/i)));
   const fit =
     labelled(markdown, /Applicable scenarios/) ??
+    categoryFitOf(markdown) ??
     paragraphs(h2Section(markdown, /Style Positioning/i))[0] ??
-    paragraphs(h2Section(markdown, /PART A/i))[0] ??
+    partA[0] ??
     "";
   return clip(firstSentence(fit), FIT_CHARS);
 }

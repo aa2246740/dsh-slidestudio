@@ -14,6 +14,7 @@ import {
 } from "@open-slidestudio/pptd-v2";
 import {
   composeBodyRules,
+  DEFAULT_TEACH_DESIGN,
   extractReferenceLines,
   finalizeComposeDeck,
   inferDeckIntent,
@@ -516,7 +517,7 @@ function reviewCurrent(
     })),
     mode: classroom && mode === "compose" ? "compose" : classroom ? "strict" : mode,
     courseware:
-      state.playbook.designSystemId === "academic/paper-white-courseware" &&
+      state.playbook.designSystemId === DEFAULT_TEACH_DESIGN &&
       isClassroomBrief(state.brief),
     requireExplicitChartColors: Boolean(tasteContract),
     tasteGates: Boolean(tasteContract),

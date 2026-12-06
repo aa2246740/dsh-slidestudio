@@ -31,7 +31,8 @@ export const PUBLISHED_FILES = [
   "lib",
   "apps",
   "packages",
-  "vendor",
+  "playbook",
+  "themes",
   "scripts/lib",
   "config",
   "LICENSE",
@@ -80,8 +81,8 @@ async function main() {
   copy("packages/pptd-v2/src/data");
   copy("packages/agent-harness/reference/openkimi-source-manifest.v1.json");
   copy("packages/agent-harness/reference/openkimi-visual-manifest.v1.json");
-  copy("vendor/open-kimi-ppt/skill-1.2.0");
-  copy("vendor/open-kimi-ppt/git-pre-wipe");
+  copy("playbook");
+  copy("themes");
   // Use the separately managed pinned browser runtime; never copy a browser into the plugin.
   copy("scripts/lib");
   copyPackagedConfig(pkg);

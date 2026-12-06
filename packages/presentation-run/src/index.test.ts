@@ -657,10 +657,10 @@ describe("OpenKimi catalog", () => {
     assert.equal(catalog.sourceFiles, EXPECTED_SOURCE_FILES);
     assert.equal(catalog.visualFiles, EXPECTED_VISUAL_FILES);
     assert.equal(
-      catalog.visuals.some((row) => row.designSystemId === "academic/paper-white-courseware"),
+      catalog.visuals.some((row) => row.designSystemId === "academic/oxford-meridian-defense"),
       true,
     );
-    assert.equal(catalog.visuals.filter((row) => row.family === "academic").length >= 6, true);
+    assert.equal(catalog.visuals.filter((row) => row.family === "academic").length, 2);
   });
 });
 
@@ -803,7 +803,7 @@ describe("PresentationRun", () => {
       requirementsId: "candidate-adopt-v1",
       requirements: [],
     });
-    const sourceId = "openkimi:reference/design_system/academic/blue-line-courseware/design.md";
+    const sourceId = "openkimi:reference/design_system/enterprise/slate-executive-strategy/design.md";
     const context = {
       runId: handle.runId,
       sessionId: handle.sessionId,
@@ -866,7 +866,7 @@ describe("PresentationRun", () => {
     );
     assert.equal(listed.ok, true);
     assert.equal(listed.payload.sourceFiles, EXPECTED_SOURCE_FILES);
-    assert.equal(listed.payload.visualFiles, 44);
+    assert.equal(listed.payload.visualFiles, EXPECTED_VISUAL_FILES);
     const inspect = await run.inspect(handle.runId);
     assert.equal(inspect.hostDirected, false);
     assert.equal(inspect.categoryId, undefined);

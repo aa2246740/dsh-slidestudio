@@ -28,7 +28,7 @@ describe("Hub template path: commit_design then write_page", () => {
       path.join(root, "_agent", "runtime.json"),
       `${JSON.stringify({
         brief: "全行宣讲会",
-        designSystemId: "finance/honey-orange-memo",
+        designSystemId: "finance/burgundy-equity-research",
         strictExecution: true,
       })}\n`,
     );
@@ -54,7 +54,7 @@ describe("Hub template path: commit_design then write_page", () => {
       sessionId: "taste-hub-write",
       brief: "全行宣讲会",
       editorBaseUrl: "http://127.0.0.1:55200",
-      design: { kind: "explicit-style", designSystemId: "finance/honey-orange-memo" },
+      design: { kind: "explicit-style", designSystemId: "finance/burgundy-equity-research" },
       provider: { providerId: "pi-xai", modelId: "test-model" },
     });
     const ctx = (toolCallId: string) => ({
@@ -79,14 +79,14 @@ describe("Hub template path: commit_design then write_page", () => {
         args: {
           id: "cover",
           pageType: "cover",
-          background: { type: "solid", color: "#FAF8F6" },
+          background: { type: "solid", color: "#FAF6F0" },
           elements: [
             {
               elementId: "rail",
               elementType: "shape",
               shapeName: "rect",
               bounds: [0, 0, 10, 540],
-              fill: { type: "solid", color: "#FF5703" },
+              fill: { type: "solid", color: "#7C1D2E" },
               layoutRole: "decoration",
             },
             {
@@ -96,7 +96,7 @@ describe("Hub template path: commit_design then write_page", () => {
               content: {
                 text: "残缺污损人民币兑换全行讲解",
                 fontSize: 28,
-                color: "#172856",
+                color: "#1A1416",
                 fontFamily: { latin: "Liter", ea: "Noto Sans SC" },
                 bold: true,
                 align: ["left", "middle"],

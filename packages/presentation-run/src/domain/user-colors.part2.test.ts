@@ -15,7 +15,7 @@ import { commitAdoptedDesignSources } from "./design-adoption.js";
 import { writeDomainRuntime } from "./domain-hands.js";
 import { packColorWriteContext } from "./theme-pack.js";
 
-const PACK = "consulting/pine-green-strategy";
+const PACK = "consulting/forest-transformation";
 const USER_BLUE = "#1F4E9A";
 const REASON = "用户要求主色换成蓝色";
 const USER_COLORS = [{ hex: USER_BLUE, reason: REASON }];
@@ -43,12 +43,12 @@ describe("userColors never change how restrictive a project is", () => {
   });
 
   it("keeps a catalog pack's own palette and lifts a colour another pack prints out of the foreign set", (t) => {
-    const amber = { hex: "#FDC356", reason: "用户要求强调色用琥珀金" };
+    const amber = { hex: "#D4AF5A", reason: "用户要求强调色用琥珀金" };
     const plain = packColorWriteContext([PACK], rootWith(t, {}));
     assert.equal(plain.otherPackHexes?.has(amber.hex), true, "the colour belongs to another pack");
     assert.equal(plain.adoptedPackHexes?.has(amber.hex), false);
     const context = packColorWriteContext([PACK], rootWith(t, { userColors: [amber] }));
-    assert.equal(context.adoptedPackHexes?.has("#03522C"), true, "the pack's own palette stays");
+    assert.equal(context.adoptedPackHexes?.has("#0B241E"), true, "the pack's own palette stays");
     assert.equal(context.adoptedPackHexes?.has(amber.hex), true);
     assert.equal(context.otherPackHexes?.has(amber.hex) ?? false, false);
   });

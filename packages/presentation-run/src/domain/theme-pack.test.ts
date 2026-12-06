@@ -45,20 +45,21 @@ function textEl(
   id: string,
   text: string,
   bounds: [number, number, number, number],
+  color = "#FFFFFF",
 ): SkillPageInput["elements"][number] {
   return {
     elementId: id,
     elementType: "text",
     bounds,
-    content: { text, fontSize: 18, color: "#FFFFFF" },
+    content: { text, fontSize: 18, color },
   };
 }
 
-function coverPage(id: string, title: string, fillColor = "#06223F"): SkillPageInput {
+function coverPage(id: string, title: string, fillColor = "#06223F", textColor = "#FFFFFF"): SkillPageInput {
   return {
     id,
     pageType: "cover",
-    elements: [fillEl(fillColor), textEl("t", title, [80, 160, 800, 80])],
+    elements: [fillEl(fillColor), textEl("t", title, [80, 160, 800, 80], textColor)],
   };
 }
 
@@ -89,25 +90,25 @@ function stateFor(brief: string, designSystemId?: string): AgentToolState {
 }
 
 describe("theme pack parse from catalog ids", () => {
-  it("parses group/slug, preview, design.md, numbered 澄光, and lead-grey alias", () => {
-    assert.equal(parseThemePackId("work/warm-jade-annual-report"), "work/warm-jade-annual-report");
-    assert.equal(parseThemePackId("openkimi-preview:work/warm-jade-annual-report"), "work/warm-jade-annual-report");
+  it("parses group/slug, preview, design.md, numbered work guide, and verdigris alias", () => {
+    assert.equal(parseThemePackId("work/verdigris-ledger-monthly"), "work/verdigris-ledger-monthly");
+    assert.equal(parseThemePackId("openkimi-preview:work/verdigris-ledger-monthly"), "work/verdigris-ledger-monthly");
     assert.equal(
-      parseThemePackId("openkimi:reference/design_system/work/warm-jade-annual-report/design.md"),
-      "work/warm-jade-annual-report",
+      parseThemePackId("openkimi:reference/design_system/work/verdigris-ledger-monthly/design.md"),
+      "work/verdigris-ledger-monthly",
     );
     assert.equal(
-      parseThemePackId("reference/design_system/03_work/03/en/warm-jade-annual-report.md"),
-      "work/warm-jade-annual-report",
+      parseThemePackId("reference/design_system/03_work/03/en/verdigris-ledger-monthly.md"),
+      "work/verdigris-ledger-monthly",
     );
-    assert.equal(parseThemePackId("work/lead-grey"), "work/warm-jade-annual-report");
+    assert.equal(parseThemePackId("work/verdigris"), "work/verdigris-ledger-monthly");
     assert.equal(
-      parseThemePackId("openkimi:reference/design_system/02_business/04/en/lead-gray-quarterly.md"),
-      "work/warm-jade-annual-report",
+      parseThemePackId("openkimi:reference/design_system/02_business/04/en/verdigris.md"),
+      "work/verdigris-ledger-monthly",
     );
     assert.equal(
-      parseThemePackId("openkimi:reference/design_system/consulting/pine-green-strategy/design.md"),
-      "consulting/pine-green-strategy",
+      parseThemePackId("openkimi:reference/design_system/consulting/forest-transformation/design.md"),
+      "consulting/forest-transformation",
     );
     assert.equal(parseThemePackId("agent-self-directed-plan"), undefined);
     assert.equal(parseThemePackId("openkimi:SKILL.md"), undefined);
@@ -125,30 +126,34 @@ describe("kind vs chosen theme pack disagreement", () => {
 
     for (const brief of [performance, workReport]) {
       assert.equal(kindThemePackIssue({ brief })?.code, MISSING_THEME_PACK_ERROR);
-      assert.equal(kindThemePackIssue({ brief, adoptedSourceIds: ["work/sky-blue-wayfinding"] }), undefined);
-      assert.equal(kindThemePackIssue({ brief, adoptedSourceIds: ["consulting/apricot-white-brief"] }), undefined);
+      assert.equal(kindThemePackIssue({ brief, adoptedSourceIds: ["work/verdigris-ledger-monthly"] }), undefined);
+      assert.equal(kindThemePackIssue({ brief, adoptedSourceIds: ["consulting/atelier-mineral-daylight"] }), undefined);
       assert.equal(
-        kindThemePackIssue({ brief, adoptedSourceIds: ["academic/paper-white-courseware"] })?.code,
+        kindThemePackIssue({ brief, adoptedSourceIds: ["academic/oxford-meridian-defense"] })?.code,
         KIND_THEME_PACK_ERROR,
       );
     }
 
     for (const brief of [teaching, training]) {
       assert.equal(kindThemePackIssue({ brief })?.code, MISSING_THEME_PACK_ERROR);
-      assert.equal(kindThemePackIssue({ brief, adoptedSourceIds: ["academic/blue-line-courseware"] }), undefined);
-      assert.equal(kindThemePackIssue({ brief, adoptedSourceIds: ["consulting/apricot-white-brief"] }), undefined);
+      assert.equal(kindThemePackIssue({ brief, adoptedSourceIds: ["academic/mochi-bento-workshop"] }), undefined);
+      assert.equal(kindThemePackIssue({ brief, adoptedSourceIds: ["consulting/atelier-mineral-daylight"] }), undefined);
       assert.equal(
-        kindThemePackIssue({ brief, adoptedSourceIds: ["work/warm-jade-annual-report"] })?.code,
+        kindThemePackIssue({ brief, adoptedSourceIds: ["work/verdigris-ledger-monthly"] })?.code,
         KIND_THEME_PACK_ERROR,
       );
     }
 
     assert.equal(kindThemePackIssue({ brief: proposal })?.code, MISSING_THEME_PACK_ERROR);
-    for (const pack of ["consulting/pine-green-strategy", "finance/lake-blue-memo", "work/red-white-business"]) {
+    for (const pack of [
+      "consulting/forest-transformation",
+      "finance/burgundy-equity-research",
+      "work/terracotta-warm-annual",
+    ]) {
       assert.equal(kindThemePackIssue({ brief: proposal, adoptedSourceIds: [pack] }), undefined);
     }
     assert.equal(
-      kindThemePackIssue({ brief: proposal, adoptedSourceIds: ["academic/paper-white-courseware"] })?.code,
+      kindThemePackIssue({ brief: proposal, adoptedSourceIds: ["academic/oxford-meridian-defense"] })?.code,
       KIND_THEME_PACK_ERROR,
     );
   });
@@ -157,24 +162,24 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(classifyBriefKind(BEILU_H1), "board-h1");
     const jade = kindThemePackIssue({
       brief: BEILU_H1,
-      adoptedSourceIds: ["work/warm-jade-annual-report"],
+      adoptedSourceIds: ["work/verdigris-ledger-monthly"],
     });
     assert.equal(jade?.code, KIND_THEME_PACK_ERROR);
-    assert.equal(jade?.packId, "work/warm-jade-annual-report");
+    assert.equal(jade?.packId, "work/verdigris-ledger-monthly");
     const numbered = kindThemePackIssue({
       brief: BEILU_H1,
-      adoptedSourceIds: ["openkimi:reference/design_system/03_work/03/en/warm-jade-annual-report.md"],
+      adoptedSourceIds: ["openkimi:reference/design_system/03_work/03/en/verdigris-ledger-monthly.md"],
     });
-    assert.equal(numbered?.packId, "work/warm-jade-annual-report");
+    assert.equal(numbered?.packId, "work/verdigris-ledger-monthly");
     const academic = kindThemePackIssue({
       brief: BEILU_H1,
-      designSystemId: "academic/paper-white-courseware",
+      designSystemId: "academic/oxford-meridian-defense",
     });
     assert.equal(academic?.family, "academic");
     assert.equal(
       kindThemePackIssue({
         brief: BEILU_H1,
-        adoptedSourceIds: ["consulting/pine-green-strategy"],
+        adoptedSourceIds: ["consulting/forest-transformation"],
       }),
       undefined,
     );
@@ -192,14 +197,14 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(classifyBriefKind(QINGLAN_INTRO), "product-intro");
     const work = kindThemePackIssue({
       brief: QINGLAN_INTRO,
-      adoptedSourceIds: ["work/blue-flame-brand"],
+      adoptedSourceIds: ["work/terracotta-warm-annual"],
     });
     assert.equal(work?.code, KIND_THEME_PACK_ERROR);
     assert.equal(work?.family, "work");
     assert.equal(
       kindThemePackIssue({
         brief: QINGLAN_INTRO,
-        adoptedSourceIds: ["consulting/pine-green-strategy"],
+        adoptedSourceIds: ["consulting/forest-transformation"],
       }),
       undefined,
     );
@@ -210,7 +215,7 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(
       kindThemePackIssue({
         brief: CHENGGUANG_MONTHLY,
-        adoptedSourceIds: ["work/warm-jade-annual-report"],
+        adoptedSourceIds: ["work/verdigris-ledger-monthly"],
       }),
       undefined,
     );
@@ -218,7 +223,7 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(
       kindThemePackIssue({
         brief: HARNESS_NOT_MONTHLY,
-        adoptedSourceIds: ["work/warm-jade-annual-report"],
+        adoptedSourceIds: ["work/verdigris-ledger-monthly"],
       }),
       undefined,
     );
@@ -232,21 +237,21 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(
       kindThemePackIssue({
         brief: defense,
-        adoptedSourceIds: ["work/warm-jade-annual-report"],
+        adoptedSourceIds: ["work/verdigris-ledger-monthly"],
       })?.code,
       KIND_THEME_PACK_ERROR,
     );
     assert.equal(
       kindThemePackIssue({
         brief: defense,
-        adoptedSourceIds: ["academic/paper-white-courseware"],
+        adoptedSourceIds: ["academic/oxford-meridian-defense"],
       }),
       undefined,
     );
     assert.equal(
       kindThemePackIssue({
         brief: defense,
-        adoptedSourceIds: sourceIdList({ sourceId: "academic/paper-white-courseware" }),
+        adoptedSourceIds: sourceIdList({ sourceId: "academic/oxford-meridian-defense" }),
       }),
       undefined,
     );
@@ -254,7 +259,7 @@ describe("kind vs chosen theme pack disagreement", () => {
       kindThemePackIssue({
         brief: defense,
         adoptedSourceIds: sourceIdList({
-          item: { kind: "academic", name: "paper-white-courseware" },
+          item: { kind: "academic", name: "oxford-meridian-defense" },
         }),
       }),
       undefined,
@@ -269,7 +274,7 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(
       kindThemePackIssue({
         brief: defense,
-        adoptedSourceIds: sourceIdList({ kind: "promotion", name: "silk-yellow-magazine" }),
+        adoptedSourceIds: sourceIdList({ kind: "promotion", name: "cobalt-product-launch" }),
       })?.code,
       KIND_THEME_PACK_ERROR,
     );
@@ -293,21 +298,21 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(
       kindThemePackIssue({
         brief: personalDefense,
-        adoptedSourceIds: sourceIdList({ sourceId: "academic/paper-white-courseware" }),
+        adoptedSourceIds: sourceIdList({ sourceId: "academic/oxford-meridian-defense" }),
       }),
       undefined,
     );
     assert.equal(
       kindThemePackIssue({
         brief: personalDefense,
-        adoptedSourceIds: sourceIdList({ packId: "academic/paper-white-courseware" }),
+        adoptedSourceIds: sourceIdList({ packId: "academic/oxford-meridian-defense" }),
       }),
       undefined,
     );
     assert.equal(
       kindThemePackIssue({
         brief: personalDefense,
-        adoptedSourceIds: sourceIdList({ id: "academic/paper-white-courseware" }),
+        adoptedSourceIds: sourceIdList({ id: "academic/oxford-meridian-defense" }),
       }),
       undefined,
     );
@@ -333,64 +338,64 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: ["work/warm-jade-annual-report"],
+        adoptedSourceIds: ["work/verdigris-ledger-monthly"],
       })?.code,
       KIND_THEME_PACK_ERROR,
     );
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: ["academic/paper-white-courseware"],
+        adoptedSourceIds: ["academic/oxford-meridian-defense"],
       })?.family,
       "academic",
     );
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: ["finance/black-gold-ledger"],
+        adoptedSourceIds: ["finance/obsidian-gold-ledger"],
       })?.family,
       "finance",
     );
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: ["consulting/pine-green-strategy"],
+        adoptedSourceIds: ["consulting/forest-transformation"],
       }),
       undefined,
     );
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: ["promotion/silk-yellow-magazine"],
+        adoptedSourceIds: ["promotion/cobalt-product-launch"],
       }),
       undefined,
     );
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: ["openkimi:reference/design_system/01_strategy/04/en/red-black-business.md"],
+        adoptedSourceIds: ["openkimi:reference/design_system/01_strategy/04/en/forest-transformation.md"],
       }),
       undefined,
     );
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: ["openkimi:reference/design_system/04_promotion/02/en/silk-yellow-magazine.md"],
+        adoptedSourceIds: ["openkimi:reference/design_system/04_promotion/02/en/cobalt-product-launch.md"],
       }),
       undefined,
     );
-    assert.deepEqual(sourceIdList({ item: "consulting/pine-green-strategy" }), ["consulting/pine-green-strategy"]);
+    assert.deepEqual(sourceIdList({ item: "consulting/forest-transformation" }), ["consulting/forest-transformation"]);
     assert.deepEqual(
       sourceIdList({
-        item: "openkimi:reference/design_system/01_strategy/04/en/red-black-business.md",
+        item: "openkimi:reference/design_system/01_strategy/04/en/forest-transformation.md",
       }),
-      ["openkimi:reference/design_system/01_strategy/04/en/red-black-business.md"],
+      ["openkimi:reference/design_system/01_strategy/04/en/forest-transformation.md"],
     );
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
         adoptedSourceIds: sourceIdList({
-          item: "openkimi:reference/design_system/01_strategy/04/en/red-black-business.md",
+          item: "openkimi:reference/design_system/01_strategy/04/en/forest-transformation.md",
         }),
       }),
       undefined,
@@ -398,32 +403,36 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: sourceIdList({ item: "openkimi-preview:promotion/silk-yellow-magazine" }),
+        adoptedSourceIds: sourceIdList({ item: "openkimi-preview:promotion/cobalt-product-launch" }),
       }),
       undefined,
     );
-    assert.deepEqual(sourceIdList({ sourceId: "consulting/pine-green-strategy" }), ["consulting/pine-green-strategy"]);
-    assert.deepEqual(sourceIdList({ item: { sourceId: "promotion/silk-yellow-magazine" } }), [
-      "promotion/silk-yellow-magazine",
+    assert.deepEqual(sourceIdList({ sourceId: "consulting/forest-transformation" }), [
+      "consulting/forest-transformation",
     ]);
-    assert.deepEqual(sourceIdList({ kind: "promotion", name: "silk-yellow-magazine" }), [
-      "promotion/silk-yellow-magazine",
+    assert.deepEqual(sourceIdList({ item: { sourceId: "promotion/cobalt-product-launch" } }), [
+      "promotion/cobalt-product-launch",
     ]);
-    assert.deepEqual(sourceIdList({ item: { kind: "academic", name: "paper-white-courseware" } }), [
-      "academic/paper-white-courseware",
+    assert.deepEqual(sourceIdList({ kind: "promotion", name: "cobalt-product-launch" }), [
+      "promotion/cobalt-product-launch",
+    ]);
+    assert.deepEqual(sourceIdList({ item: { kind: "academic", name: "oxford-meridian-defense" } }), [
+      "academic/oxford-meridian-defense",
     ]);
     assert.deepEqual(sourceIdList({ kind: "academic", name: "meridian" }), ["academic/meridian"]);
-    assert.deepEqual(sourceIdList({ kind: "finance", name: "black-gold-ledger" }), ["finance/black-gold-ledger"]);
-    assert.deepEqual(sourceIdList({ kind: "01_strategy", name: "red-black-business" }), [
-      "consulting/red-black-business",
+    assert.deepEqual(sourceIdList({ kind: "finance", name: "obsidian-gold-ledger" }), ["finance/obsidian-gold-ledger"]);
+    assert.deepEqual(sourceIdList({ kind: "01_strategy", name: "forest-transformation" }), [
+      "consulting/forest-transformation",
     ]);
     assert.deepEqual(sourceIdList({ sourceId: {} }), []);
     assert.deepEqual(sourceIdList({ kind: "academic" }), []);
-    assert.deepEqual(sourceIdList({ name: "paper-white-courseware" }), []);
-    assert.deepEqual(sourceIdList({ id: "consulting/pine-green-strategy" }), ["consulting/pine-green-strategy"]);
-    assert.deepEqual(sourceIdList({ packId: "academic/paper-white-courseware" }), ["academic/paper-white-courseware"]);
-    assert.deepEqual(sourceIdList({ item: { packId: "promotion/silk-yellow-magazine" } }), [
-      "promotion/silk-yellow-magazine",
+    assert.deepEqual(sourceIdList({ name: "oxford-meridian-defense" }), []);
+    assert.deepEqual(sourceIdList({ id: "consulting/forest-transformation" }), ["consulting/forest-transformation"]);
+    assert.deepEqual(sourceIdList({ packId: "academic/oxford-meridian-defense" }), [
+      "academic/oxford-meridian-defense",
+    ]);
+    assert.deepEqual(sourceIdList({ item: { packId: "promotion/cobalt-product-launch" } }), [
+      "promotion/cobalt-product-launch",
     ]);
     assert.deepEqual(sourceIdList({ id: {} }), []);
     assert.deepEqual(sourceIdList({ packId: {} }), []);
@@ -431,7 +440,7 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: sourceIdList({ sourceId: "consulting/pine-green-strategy" }),
+        adoptedSourceIds: sourceIdList({ sourceId: "consulting/forest-transformation" }),
       }),
       undefined,
     );
@@ -439,7 +448,7 @@ describe("kind vs chosen theme pack disagreement", () => {
       kindThemePackIssue({
         brief: LEARN_SHARE,
         adoptedSourceIds: sourceIdList({
-          item: { sourceId: "openkimi-preview:promotion/silk-yellow-magazine" },
+          item: { sourceId: "openkimi-preview:promotion/cobalt-product-launch" },
         }),
       }),
       undefined,
@@ -447,14 +456,14 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: sourceIdList({ kind: "promotion", name: "silk-yellow-magazine" }),
+        adoptedSourceIds: sourceIdList({ kind: "promotion", name: "cobalt-product-launch" }),
       }),
       undefined,
     );
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: sourceIdList({ kind: "finance", name: "black-gold-ledger" }),
+        adoptedSourceIds: sourceIdList({ kind: "finance", name: "obsidian-gold-ledger" }),
       })?.family,
       "finance",
     );
@@ -475,14 +484,14 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: sourceIdList({ id: "consulting/pine-green-strategy" }),
+        adoptedSourceIds: sourceIdList({ id: "consulting/forest-transformation" }),
       }),
       undefined,
     );
     assert.equal(
       kindThemePackIssue({
         brief: LEARN_SHARE,
-        adoptedSourceIds: sourceIdList({ packId: "promotion/silk-yellow-magazine" }),
+        adoptedSourceIds: sourceIdList({ packId: "promotion/cobalt-product-launch" }),
       }),
       undefined,
     );
@@ -528,41 +537,41 @@ describe("kind vs chosen theme pack disagreement", () => {
     assert.equal(
       kindThemePackIssue({
         brief: BEILU_H1,
-        designSystemId: "work/warm-jade-annual-report",
+        designSystemId: "work/verdigris-ledger-monthly",
         userExplicitPack: true,
       }),
       undefined,
     );
     const extra = kindThemePackIssue({
       brief: BEILU_H1,
-      designSystemId: "consulting/pine-green-strategy",
+      designSystemId: "consulting/forest-transformation",
       userExplicitPack: true,
-      adoptedSourceIds: ["work/warm-jade-annual-report"],
+      adoptedSourceIds: ["work/verdigris-ledger-monthly"],
     });
-    assert.equal(extra?.packId, "work/warm-jade-annual-report");
+    assert.equal(extra?.packId, "work/verdigris-ledger-monthly");
   });
 
   it("treats mixed adopt lists as a disagreement when any pack is wrong", () => {
     const packs = chosenThemePacksFrom({
       adoptedSourceIds: [
         "openkimi:SKILL.md",
-        "consulting/pine-green-strategy",
-        "openkimi-preview:work/warm-jade-annual-report",
+        "consulting/forest-transformation",
+        "openkimi-preview:work/verdigris-ledger-monthly",
       ],
     });
     assert.equal(
-      packs.some((row) => row.id === "work/warm-jade-annual-report"),
+      packs.some((row) => row.id === "work/verdigris-ledger-monthly"),
       true,
     );
     const issue = kindThemePackIssue({
       brief: BEILU_H1,
       adoptedSourceIds: [
         "openkimi:SKILL.md",
-        "consulting/pine-green-strategy",
-        "openkimi-preview:work/warm-jade-annual-report",
+        "consulting/forest-transformation",
+        "openkimi-preview:work/verdigris-ledger-monthly",
       ],
     });
-    assert.equal(issue?.packId, "work/warm-jade-annual-report");
+    assert.equal(issue?.packId, "work/verdigris-ledger-monthly");
   });
 });
 
@@ -571,15 +580,15 @@ describe("write-time and compose-time kind/theme pack fail-closed", () => {
     const bad = executeGenerateTool(
       "write_page",
       coverPage("cover", "北麓制造 2026 上半年经营汇报"),
-      stateFor(BEILU_H1, "work/warm-jade-annual-report"),
+      stateFor(BEILU_H1, "work/verdigris-ledger-monthly"),
     );
     assert.equal(bad.ok, false);
     assert.equal((bad.payload as { error?: string }).error, KIND_THEME_PACK_ERROR);
     assert.equal((bad.payload as { painted?: boolean }).painted, false);
     const ok = executeGenerateTool(
       "write_page",
-      coverPage("cover", "北麓制造 2026 上半年经营汇报", "#03522C"),
-      stateFor(BEILU_H1, "consulting/pine-green-strategy"),
+      coverPage("cover", "北麓制造 2026 上半年经营汇报", "#0B241E", "#F4F6F1"),
+      stateFor(BEILU_H1, "consulting/forest-transformation"),
     );
     assert.equal(ok.ok, true, ok.detail);
   });
@@ -592,14 +601,14 @@ describe("write-time and compose-time kind/theme pack fail-closed", () => {
           { pageId: "cover", title: "青岚费控产品介绍", layoutFamily: "cover" },
           { pageId: "final", title: "结束页", layoutFamily: "final" },
         ],
-        adoptedSourceIds: ["work/warm-jade-annual-report"],
+        adoptedSourceIds: ["work/verdigris-ledger-monthly"],
       },
       stateFor(QINGLAN_INTRO),
     );
     assert.equal(todo.ok, false);
     assert.equal((todo.payload as { error?: string }).error, KIND_THEME_PACK_ERROR);
 
-    const composeState = stateFor(QINGLAN_INTRO, "work/electric-violet-business");
+    const composeState = stateFor(QINGLAN_INTRO, "work/terracotta-warm-annual");
     composeState.writtenPages = [coverPage("cover", "青岚费控 · 产品介绍"), closerPage("final")];
     const compose = executeGenerateTool("compose_deck", { title: "青岚费控" }, composeState);
     assert.equal(compose.ok, false);
@@ -611,8 +620,8 @@ describe("write-time and compose-time kind/theme pack fail-closed", () => {
     const monthly = "澄光生活 2026年7月经营月报。营收 1,860 万，预算达成 93%。约 20 页。";
     const write = executeGenerateTool(
       "write_page",
-      coverPage("cover", "澄光生活 2026年7月经营月报", "#FDC356"),
-      stateFor(monthly, "work/warm-jade-annual-report"),
+      coverPage("cover", "澄光生活 2026年7月经营月报", "#0D5C54"),
+      stateFor(monthly, "work/verdigris-ledger-monthly"),
     );
     assert.notEqual((write.payload as { error?: string }).error, KIND_THEME_PACK_ERROR);
     assert.notEqual((write.payload as { error?: string }).error, MISSING_THEME_PACK_ERROR);
@@ -645,15 +654,15 @@ describe("write-time and compose-time kind/theme pack fail-closed", () => {
 
     const consulting = executeGenerateTool(
       "write_page",
-      coverPage("cover", "把模糊问题变清晰", "#03522C"),
-      stateFor(LEARN_SHARE, "consulting/pine-green-strategy"),
+      coverPage("cover", "把模糊问题变清晰", "#0B241E", "#F4F6F1"),
+      stateFor(LEARN_SHARE, "consulting/forest-transformation"),
     );
     assert.equal(consulting.ok, true, consulting.detail);
 
     const promotion = executeGenerateTool(
       "write_page",
-      coverPage("cover", "把模糊问题变清晰", "#000000"),
-      stateFor(LEARN_SHARE, "promotion/silk-yellow-magazine"),
+      coverPage("cover", "把模糊问题变清晰", "#090E1A"),
+      stateFor(LEARN_SHARE, "promotion/cobalt-product-launch"),
     );
     assert.equal(promotion.ok, true, promotion.detail);
 

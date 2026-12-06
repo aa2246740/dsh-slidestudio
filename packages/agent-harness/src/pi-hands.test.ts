@@ -175,7 +175,7 @@ describe("pi hands", () => {
     writePiRuntime(dir, {
       brief: "澄光生活 2026年7月经营月报，深蓝、白色、琥珀金，营收 12,860 万",
       categoryId: "management-report",
-      designSystemId: "work/warm-jade-annual-report",
+      designSystemId: "work/verdigris-ledger-monthly",
       designDirection: "user-design",
       strictExecution: true,
     });
@@ -255,7 +255,7 @@ describe("pi hands", () => {
     writePiRuntime(dir, {
       brief,
       categoryId: "education-training",
-      designSystemId: "academic/paper-white-courseware",
+      designSystemId: "academic/mochi-bento-workshop",
       strictExecution: true,
       tasteExecution: true,
     });
@@ -351,7 +351,7 @@ describe("pi hands", () => {
     writePiRuntime(dir, {
       brief: "核验技能工具",
       categoryId: "education-training",
-      designSystemId: "academic/paper-white-courseware",
+      designSystemId: "academic/mochi-bento-workshop",
     });
     const titles = ["封面", "水分", "阳光", "土壤", "展板", "收束"];
     const todo = await runPiHand(
@@ -380,7 +380,7 @@ describe("pi hands", () => {
     writePiRuntime(dir, {
       brief: "澄光生活 2026年7月经营月报，严格生成 20 页，营收 12,860 万",
       categoryId: "management-report",
-      designSystemId: "consulting/pine-green-strategy",
+      designSystemId: "consulting/atelier-mineral-daylight",
     });
     const items = Array.from({ length: 20 }, (_, index) => ({
       title: `第${index + 1}页`,
@@ -402,7 +402,7 @@ describe("pi hands", () => {
     writePiRuntime(dir, {
       brief: "澄光生活 7月经营月报，营收 1860万",
       categoryId: "management-report",
-      designSystemId: "consulting/pine-green-strategy",
+      designSystemId: "consulting/atelier-mineral-daylight",
     });
     const todo = await runPiHand(
       "write_todo",
@@ -426,7 +426,7 @@ describe("pi hands", () => {
       brief:
         "「星河零售 2026年7月经营月报」营收 1860万。列固定为：营收/环比/同比/毛利/库存天/退货率/渠道/负责人。SKU01 晨光纯奶 186 +3.1 -1.2 28.4 41 1.8 线上 刘洋 SKU02 星河鲜肉 172 +1.4 -4.6 18.2 52 2.4 线下 陈凯 SKU03 青禾蔬菜 154 +6.8 +2.1 22.0 9 3.1 线下 王敏",
       categoryId: "management-report",
-      designSystemId: "work/warm-jade-annual-report",
+      designSystemId: "work/verdigris-ledger-monthly",
     });
     const todo = await runPiHand(
       "write_todo",
@@ -474,7 +474,7 @@ describe("pi hands", () => {
     writePiRuntime(dir, {
       brief: "做一份公司经营月报",
       categoryId: "management-report",
-      designSystemId: "work/warm-jade-annual-report",
+      designSystemId: "work/verdigris-ledger-monthly",
     });
     const page = await runPiHand("write_page", textPage("page-01", "封面", "本月收入达成 94%，缺口在北区续约"), dir);
     assert.equal(page.ok, false);

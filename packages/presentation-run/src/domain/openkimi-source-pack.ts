@@ -7,13 +7,22 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { OpenKimiSourcePackError, assertSamePaths } from "./openkimi-source-pack-paths.js";
+import {
+  OpenKimiSourcePackError,
+  assertSafeRelativePath,
+  assertSamePaths,
+  listThemeDesignPaths,
+  resolveSourceFile,
+  safeLstat as lstat,
+} from "./openkimi-source-pack-paths.js";
 export { OpenKimiSourcePackError };
 
 export const OPENKIMI_SOURCE_MANIFEST_VERSION = "openkimi-source-manifest-v1";
 export const OPENKIMI_SOURCE_CHUNK_BYTES = 12 * 1024;
 
-const VENDOR_RELATIVE_ROOT = path.join("vendor", "open-kimi-ppt", "skill-1.2.0", "skills", "open-kimi-ppt");
+const PLAYBOOK_RELATIVE_ROOT = "playbook";
+const THEMES_RELATIVE_ROOT = "themes";
+const CANONICAL_DESIGN_PATH = /^reference\/design_system\/([a-z0-9-]+)\/([a-z0-9-]+)\/design\.md$/;
 
 const MANIFEST_RELATIVE_PATH = path.join("packages", "agent-harness", "reference", "openkimi-source-manifest.v1.json");
 
@@ -47,6 +56,7 @@ export type OpenKimiSourceManifest = Readonly<{
 
 export type VerifiedOpenKimiPack = Readonly<{
   sourceRoot: string;
+  themesRoot?: string;
   manifestPath: string;
   manifest: OpenKimiSourceManifest;
   entriesById: ReadonlyMap<string, SourceManifestEntry>;
@@ -86,6 +96,7 @@ export type ResolveSourceRequirementsInput = Readonly<{
 
 export type VerifyOpenKimiPackOptions = Readonly<{
   sourceRoot?: string;
+  themesRoot?: string;
   manifestPath?: string;
 }>;
 
@@ -94,19 +105,24 @@ export function openKimiSourceId(relativePath: string): string {
 }
 
 export function resolveOpenKimiSourceRoot(repoRoot: string): string {
-  return path.resolve(repoRoot, VENDOR_RELATIVE_ROOT);
+  return path.resolve(repoRoot, PLAYBOOK_RELATIVE_ROOT);
+}
+
+export function resolveOpenKimiThemesRoot(repoRoot: string): string {
+  return path.resolve(repoRoot, THEMES_RELATIVE_ROOT);
 }
 
 export function resolveOpenKimiSourceManifestPath(repoRoot: string): string {
   return path.resolve(repoRoot, MANIFEST_RELATIVE_PATH);
 }
 
-/** Generate the checked manifest. Commit its JSON output, never the vendor files. */
-export function createOpenKimiSourceManifest(sourceRoot: string): OpenKimiSourceManifest {
+/** Generate the checked manifest across the native playbook docs and clean-room themes. */
+export function createOpenKimiSourceManifest(sourceRoot: string, themesRoot?: string): OpenKimiSourceManifest {
   const absoluteRoot = path.resolve(sourceRoot);
-  const relativePaths = listRegularRelativePaths(absoluteRoot);
+  const absoluteThemesRoot = themesRoot ? path.resolve(themesRoot) : undefined;
+  const relativePaths = listPackRelativePaths(absoluteRoot, absoluteThemesRoot);
   const files = relativePaths.map((relativePath) => {
-    const bytes = readRegularFile(absoluteRoot, relativePath);
+    const bytes = readRegularFile(absoluteRoot, relativePath, absoluteThemesRoot);
     assertUtf8(bytes, relativePath);
     const chunks = chunkBytes(bytes, OPENKIMI_SOURCE_CHUNK_BYTES).map((chunk, index) => ({
       index,
@@ -141,6 +157,12 @@ export function verifyOpenKimiPack(repoRoot: string): VerifiedOpenKimiPack {
 
 export function verifyOpenKimiPackAt(repoRoot: string, options: VerifyOpenKimiPackOptions = {}): VerifiedOpenKimiPack {
   const sourceRoot = path.resolve(options.sourceRoot ?? resolveOpenKimiSourceRoot(repoRoot));
+  const themesRoot =
+    options.themesRoot !== undefined
+      ? path.resolve(options.themesRoot)
+      : options.sourceRoot === undefined
+        ? resolveOpenKimiThemesRoot(repoRoot)
+        : undefined;
   const manifestPath = path.resolve(options.manifestPath ?? resolveOpenKimiSourceManifestPath(repoRoot));
   const manifest = loadOpenKimiSourceManifest(manifestPath);
   verifyManifestShape(manifest);
@@ -158,15 +180,16 @@ export function verifyOpenKimiPackAt(repoRoot: string, options: VerifyOpenKimiPa
     entriesByPath.set(entry.relativePath, entry);
   }
 
-  const actualPaths = listRegularRelativePaths(sourceRoot);
+  const actualPaths = listPackRelativePaths(sourceRoot, themesRoot);
   const expectedPaths = [...entriesByPath.keys()].sort();
   assertSamePaths(expectedPaths, actualPaths, sourceRoot);
   for (const entry of manifest.files) {
-    verifyEntryBytes(sourceRoot, entry);
+    verifyEntryBytes(sourceRoot, entry, themesRoot);
   }
 
   return {
     sourceRoot,
+    ...(themesRoot !== undefined ? { themesRoot } : {}),
     manifestPath,
     manifest,
     entriesById,
@@ -198,7 +221,7 @@ export function readOpenKimiSourceChunk(
   if (!chunk || chunk.index !== index) {
     throw new OpenKimiSourcePackError(`unknown chunk ${index} for ${sourceId}`);
   }
-  const bytes = verifyEntryBytes(pack.sourceRoot, entry);
+  const bytes = verifyEntryBytes(pack.sourceRoot, entry, pack.themesRoot);
   const chunkBytes = bytes.subarray(chunk.byteStart, chunk.byteEndExclusive);
   if (sha256(chunkBytes) !== chunk.sha256) {
     throw new OpenKimiSourcePackError(`chunk hash mismatch: ${sourceId}#${index}`);
@@ -369,8 +392,8 @@ function verifyManifestEntryShape(entry: SourceManifestEntry): void {
   }
 }
 
-function verifyEntryBytes(sourceRoot: string, entry: SourceManifestEntry): Buffer {
-  const bytes = readRegularFile(sourceRoot, entry.relativePath);
+function verifyEntryBytes(sourceRoot: string, entry: SourceManifestEntry, themesRoot?: string): Buffer {
+  const bytes = readRegularFile(sourceRoot, entry.relativePath, themesRoot);
   if (bytes.length !== entry.byteLength) {
     throw new OpenKimiSourcePackError(`byte length mismatch: ${entry.relativePath}`);
   }
@@ -389,8 +412,22 @@ function verifyEntryBytes(sourceRoot: string, entry: SourceManifestEntry): Buffe
 }
 
 function assertCurrentPackPaths(pack: VerifiedOpenKimiPack): void {
-  const actualPaths = listRegularRelativePaths(pack.sourceRoot);
+  const actualPaths = listPackRelativePaths(pack.sourceRoot, pack.themesRoot);
   assertSamePaths([...pack.entriesByPath.keys()].sort(), actualPaths, pack.sourceRoot);
+}
+
+function listPackRelativePaths(sourceRoot: string, themesRoot?: string): string[] {
+  const found = listRegularRelativePaths(sourceRoot);
+  if (!themesRoot) return found;
+  const seen = new Set(found);
+  for (const rel of listThemeDesignPaths(themesRoot)) {
+    if (seen.has(rel)) {
+      throw new OpenKimiSourcePackError(`duplicate source path: ${rel}`);
+    }
+    seen.add(rel);
+    found.push(rel);
+  }
+  return found.sort();
 }
 
 function listRegularRelativePaths(sourceRoot: string): string[] {
@@ -423,38 +460,18 @@ function listRegularRelativePaths(sourceRoot: string): string[] {
   return found.sort();
 }
 
-function readRegularFile(sourceRoot: string, relativePath: string): Buffer {
+function readRegularFile(sourceRoot: string, relativePath: string, themesRoot?: string): Buffer {
   const safePath = assertSafeRelativePath(relativePath);
-  const absolutePath = resolveSourceFile(sourceRoot, safePath);
+  const designMatch = themesRoot ? CANONICAL_DESIGN_PATH.exec(safePath) : null;
+  const absolutePath =
+    designMatch && themesRoot
+      ? resolveSourceFile(themesRoot, `${designMatch[1]}/${designMatch[2]}/design.md`)
+      : resolveSourceFile(sourceRoot, safePath);
   const stat = lstat(absolutePath, safePath);
   if (stat.isSymbolicLink() || !stat.isFile()) {
     throw new OpenKimiSourcePackError(`source entry is not a regular file: ${safePath}`);
   }
   return fs.readFileSync(absolutePath);
-}
-
-function resolveSourceFile(sourceRoot: string, relativePath: string): string {
-  const safePath = assertSafeRelativePath(relativePath);
-  const absoluteRoot = path.resolve(sourceRoot);
-  const candidate = path.resolve(absoluteRoot, ...safePath.split("/"));
-  if (candidate === absoluteRoot || !candidate.startsWith(`${absoluteRoot}${path.sep}`)) {
-    throw new OpenKimiSourcePackError(`source path escapes root: ${relativePath}`);
-  }
-  return candidate;
-}
-
-function assertSafeRelativePath(value: string): string {
-  if (typeof value !== "string" || value.length === 0 || value.includes("\\") || value.includes("\0")) {
-    throw new OpenKimiSourcePackError(`invalid source relative path: ${String(value)}`);
-  }
-  if (path.posix.isAbsolute(value)) {
-    throw new OpenKimiSourcePackError(`absolute source path is forbidden: ${value}`);
-  }
-  const parts = value.split("/");
-  if (parts.some((part) => part.length === 0 || part === "." || part === "..")) {
-    throw new OpenKimiSourcePackError(`unsafe source relative path: ${value}`);
-  }
-  return value;
 }
 
 function assertCategoryId(value: string): string {
@@ -536,15 +553,6 @@ function assertUtf8(bytes: Uint8Array, label: string): void {
 function assertSha256(value: string, label: string): void {
   if (!/^[a-f0-9]{64}$/.test(value)) {
     throw new OpenKimiSourcePackError(`invalid sha256 for ${label}`);
-  }
-}
-
-function lstat(filePath: string, label: string): fs.Stats {
-  try {
-    return fs.lstatSync(filePath);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new OpenKimiSourcePackError(`cannot stat ${label}: ${detail}`);
   }
 }
 

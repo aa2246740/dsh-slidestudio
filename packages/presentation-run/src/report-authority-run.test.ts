@@ -281,7 +281,7 @@ describe("planning requirements at the Host command seam", () => {
 
   it("does not let a clarification answer widen the selected style pack's palette", async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "report-authority-pack-run-"));
-    const designSystemId = "finance/honey-orange-memo";
+    const designSystemId = "finance/burgundy-equity-research";
     const root = syntheticProject(scratch, { designSystemId });
     addTemplateMaterial(root);
     const { run, ctx, epoch } = await openRun(root, "requirements-pack", { designSystemId });
@@ -317,7 +317,7 @@ describe("planning requirements at the Host command seam", () => {
       ctx("pack-palette"),
     );
     assert.equal(rejected.ok, false);
-    assert.match(rejected.detail, /风格「蜜橙备忘」/);
+    assert.match(rejected.detail, /风格「酒红研报」/);
     assert.match(rejected.detail, /designAuthority: material:<id>/);
     assert.equal(runtime(root).designSystemId, designSystemId);
     assert.equal("reportRequirements" in runtime(root), false);

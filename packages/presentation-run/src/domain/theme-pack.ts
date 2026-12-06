@@ -26,15 +26,16 @@ export const PACK_COLOR_ERROR = "pack_color";
 
 const PACK_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** Hub tile slugs and numbered-catalog names that are not folder ids. */
+/** Short slugs that map onto canonical clean-room theme ids. */
 const PACK_ALIASES: Record<string, string> = {
-  "work/lead-grey": "work/warm-jade-annual-report",
-  "work/lead-gray": "work/warm-jade-annual-report",
-  "lead-grey": "work/warm-jade-annual-report",
-  "lead-gray": "work/warm-jade-annual-report",
-  "lead-gray-quarterly": "work/warm-jade-annual-report",
-  "academic/meridian": "academic/paper-white-courseware",
-  meridian: "academic/paper-white-courseware",
+  "work/verdigris": "work/verdigris-ledger-monthly",
+  verdigris: "work/verdigris-ledger-monthly",
+  "work/terracotta": "work/terracotta-warm-annual",
+  terracotta: "work/terracotta-warm-annual",
+  "academic/meridian": "academic/oxford-meridian-defense",
+  meridian: "academic/oxford-meridian-defense",
+  "consulting/atelier": "consulting/atelier-mineral-daylight",
+  atelier: "consulting/atelier-mineral-daylight",
 };
 
 const NUMBERED_FAMILY: Record<string, string> = {
@@ -328,7 +329,7 @@ export function kindThemePackDisagreement(
       kind,
       packId: pack.id,
       family: pack.family,
-      detail: `Director kind ${kind} disagrees with theme pack ${pack.id} (${hit.why}). Host did not pick a preset. Choose a non-${pack.family} pack from the 76/44 catalog.`,
+      detail: `Director kind ${kind} disagrees with theme pack ${pack.id} (${hit.why}). Host did not pick a preset. Choose a non-${pack.family} pack from the 29/16 catalog.`,
     };
   }
   return undefined;
@@ -367,7 +368,7 @@ export function kindThemePackIssue(input: KindThemePackInput): KindThemePackIssu
   return {
     code: MISSING_THEME_PACK_ERROR,
     kind,
-    detail: `Director kind ${kind} requires commit_design adoptedSourceIds of a matching ${allowed} pack from the 76/44 catalog before write_page. Empty adopt / agent-self-directed-plan is refused. Host did not pick a preset.`,
+    detail: `Director kind ${kind} requires commit_design adoptedSourceIds of a matching ${allowed} pack from the 29/16 catalog before write_page. Empty adopt / agent-self-directed-plan is refused. Host did not pick a preset.`,
   };
 }
 

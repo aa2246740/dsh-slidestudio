@@ -114,7 +114,8 @@ For plugin packaging or a real Harness integration, read `INSTALL-DSH.md`.
 - `packages/slides-mcp` — host-agnostic MCP server (stdio + loopback HTTP) over the canonical slide tools; external-agent skill in `skills/slidestudio/SKILL.md` (see `docs/architecture/slides-mcp.md`)
 - `packages/agent-harness` — offline generate tools timeline
 - `docs/wayfinder/`, `docs/editor-oracle/`, `docs/specs/` — law
-- `vendor/open-kimi-ppt/` — pinned skill note
+- `playbook/` — native DSH SlideStudio workflow & PPTD reference docs (pure SIL OFL 1.1 fonts)
+- `themes/` — 16 clean-room design systems (`design.md`, `preview-strip.jpg`, `slices/`, bespoke `assets/`)
 
 ### Legacy (do not extend as SSOT)
 

@@ -60,7 +60,7 @@ All bundled pure SIL OFL 1.1 faces in `SLIDE_FONTS` (subset-embedded as real Tru
 
 【Architectural Facet Geometry Recipes】
 
-All custom paths use straight absolute `M / L / Z` commands only (`viewBox: [960, 540]`, zero curved ribbons, zero `H`/`V`/`A`). Overlap white masks by `4px` beneath facet blades to eliminate hairline anti-alias gaps in both Chromium and LibreOffice.
+All custom paths use straight absolute `M / L / Z` commands only (`viewBox: [960, 540]`, zero curved ribbons, zero `H`/`V`/`A`). Overlap white masks by `4px` beneath facet blades to eliminate hairline anti-alias gaps in both the native editor canvas and LibreOffice.
 
 - **Cover Left White Stepped Mask** (over full-bleed `assets/verdigris-ledger-arch.jpg` `[0,0,960,540]`): `M 0 0 L 548 0 L 456 290 L 488 290 L 412 540 L 0 540 Z`, solid `#FFFFFF`.
 - **Cover Deep Verdigris Stepped Blade** (gradient `#083A35` -> `#0D5C54` -> `#157A70`, `angle: 45`): `M 544 0 L 578 0 L 486 290 L 518 290 L 442 540 L 408 540 L 484 290 L 452 290 Z`.

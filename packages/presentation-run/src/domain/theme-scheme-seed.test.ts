@@ -219,6 +219,14 @@ describe("commit_design theme token seeding", () => {
       abortSignal: new AbortController().signal,
     };
     await readMissingReferences(run, context, "theme-seed-terracotta");
+    const terracottaRead = await run.execute(
+      {
+        name: "read_reference",
+        args: { sourceId: "openkimi:reference/design_system/work/terracotta-warm-annual/design.md", chunkIndex: 0 },
+      },
+      { ...context, toolCallId: "terracotta-read-0" },
+    );
+    assert.equal(terracottaRead.ok, true, terracottaRead.detail);
     const plan = [{ pageId: "cover", title: "Q4 Operating Review", layoutFamily: "cover", exhibits: [] }];
     const committed = await run.execute(
       {

@@ -4,7 +4,9 @@ import path from "node:path";
 
 export const OPENKIMI_VISUAL_MANIFEST_VERSION = "openkimi-visual-manifest-v1";
 
-const VISUAL_ROOT_REL = path.join("vendor", "open-kimi-ppt", "git-pre-wipe", "docs", "themes");
+const VISUAL_ROOT_REL = "themes";
+const PREVIEW_FILENAME = "preview-strip.jpg";
+const ALLOWED_THEME_SIBLINGS = new Set(["design.md", "preview-strip-zh.jpg", "assets", "slices", "slices-zh"]);
 
 const MANIFEST_REL = path.join("packages", "agent-harness", "reference", "openkimi-visual-manifest.v1.json");
 
@@ -54,7 +56,7 @@ export function resolveOpenKimiVisualManifestPath(repoRoot: string): string {
 export function createOpenKimiVisualManifest(sourceRoot: string): OpenKimiVisualManifest {
   const absoluteRoot = path.resolve(sourceRoot);
   const files = listRegularJpegs(absoluteRoot).map((relativePath) => {
-    const designSystemId = relativePath.replace(/\.jpg$/i, "");
+    const designSystemId = designSystemIdFromVisualPath(relativePath);
     const bytes = readVisualFile(absoluteRoot, relativePath);
     return {
       sourceId: openKimiVisualSourceId(designSystemId),
@@ -167,7 +169,7 @@ function parseEntry(value: unknown): OpenKimiVisualManifestEntry {
 
 function verifyEntryShape(entry: OpenKimiVisualManifestEntry): void {
   const relativePath = assertSafeVisualPath(entry.relativePath);
-  const designSystemId = relativePath.replace(/\.jpg$/i, "");
+  const designSystemId = designSystemIdFromVisualPath(relativePath);
   if (entry.designSystemId !== designSystemId) {
     throw new OpenKimiVisualPackError(`visual design id mismatch: ${relativePath}`);
   }
@@ -214,26 +216,44 @@ function listRegularJpegs(sourceRoot: string): string[] {
     throw new OpenKimiVisualPackError(`visual source root is not a directory: ${absoluteRoot}`);
   }
   const found: string[] = [];
-  const walk = (directory: string, relativeDirectory: string): void => {
-    for (const child of fs
-      .readdirSync(directory, { withFileTypes: true })
-      .sort((a, b) => a.name.localeCompare(b.name))) {
-      const relativePath = relativeDirectory ? `${relativeDirectory}/${child.name}` : child.name;
-      const absolutePath = resolveVisualEntry(absoluteRoot, relativePath);
-      const childStat = safeLstat(absolutePath, relativePath);
-      if (childStat.isSymbolicLink()) {
-        throw new OpenKimiVisualPackError(`symbolic links are forbidden: ${relativePath}`);
+  for (const group of fs
+    .readdirSync(absoluteRoot, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))) {
+    const groupAbs = resolveVisualEntry(absoluteRoot, group.name);
+    const groupStat = safeLstat(groupAbs, group.name);
+    if (groupStat.isSymbolicLink()) {
+      throw new OpenKimiVisualPackError(`symbolic links are forbidden: ${group.name}`);
+    }
+    if (!groupStat.isDirectory()) {
+      throw new OpenKimiVisualPackError(`unexpected visual pack entry: ${group.name}`);
+    }
+    for (const slug of fs.readdirSync(groupAbs, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const slugRel = `${group.name}/${slug.name}`;
+      const slugAbs = resolveVisualEntry(absoluteRoot, slugRel);
+      const slugStat = safeLstat(slugAbs, slugRel);
+      if (slugStat.isSymbolicLink()) {
+        throw new OpenKimiVisualPackError(`symbolic links are forbidden: ${slugRel}`);
       }
-      if (childStat.isDirectory()) {
-        walk(absolutePath, relativePath);
-      } else if (childStat.isFile() && /\.jpg$/i.test(child.name)) {
-        found.push(assertSafeVisualPath(relativePath));
-      } else {
-        throw new OpenKimiVisualPackError(`unexpected visual pack entry: ${relativePath}`);
+      if (!slugStat.isDirectory()) {
+        throw new OpenKimiVisualPackError(`unexpected visual pack entry: ${slugRel}`);
+      }
+      for (const child of fs
+        .readdirSync(slugAbs, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name))) {
+        const childRel = `${slugRel}/${child.name}`;
+        const childAbs = resolveVisualEntry(absoluteRoot, childRel);
+        const childStat = safeLstat(childAbs, childRel);
+        if (childStat.isSymbolicLink()) {
+          throw new OpenKimiVisualPackError(`symbolic links are forbidden: ${childRel}`);
+        }
+        if (child.name === PREVIEW_FILENAME && childStat.isFile()) {
+          found.push(assertSafeVisualPath(childRel));
+        } else if (!ALLOWED_THEME_SIBLINGS.has(child.name)) {
+          throw new OpenKimiVisualPackError(`unexpected visual pack entry: ${childRel}`);
+        }
       }
     }
-  };
-  walk(absoluteRoot, "");
+  }
   return found.sort();
 }
 
@@ -261,9 +281,13 @@ function resolveVisualEntry(sourceRoot: string, relativePath: string): string {
   return candidate;
 }
 
+function designSystemIdFromVisualPath(relativePath: string): string {
+  return relativePath.slice(0, -(PREVIEW_FILENAME.length + 1));
+}
+
 function assertSafeVisualPath(value: string): string {
   const safe = assertSafeVisualEntryPath(value);
-  if (!/^[a-z0-9-]+\/[a-z0-9-]+\.jpg$/.test(safe)) {
+  if (!/^[a-z0-9-]+\/[a-z0-9-]+\/preview-strip\.jpg$/.test(safe)) {
     throw new OpenKimiVisualPackError(`unexpected visual path shape: ${value}`);
   }
   return safe;

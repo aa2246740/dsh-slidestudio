@@ -51,10 +51,10 @@ describe("open-kimi playbook", () => {
 
   it("lists consulting design systems and extracts a dark primary", () => {
     const bundle = loadPlaybook({
-      designSystemId: "consulting/pine-green-strategy",
+      designSystemId: "consulting/forest-transformation",
       categoryId: "analysis-decision",
     });
-    assert.match(bundle.designSystemId, /pine-green-strategy/);
+    assert.match(bundle.designSystemId, /forest-transformation/);
     assert.ok(bundle.designMarkdown.includes("PART B"));
     assert.equal(bundle.skillExcerpt, fs.readFileSync(path.join(bundle.skillRoot, "SKILL.md"), "utf8"));
     assert.doesNotMatch(bundle.skillExcerpt, /\[truncated\]/);
@@ -63,51 +63,75 @@ describe("open-kimi playbook", () => {
     assert.equal(bundle.pptdExcerpt, fs.readFileSync(path.join(bundle.skillRoot, "reference", "pptd.md"), "utf8"));
     assert.doesNotMatch(bundle.pptdExcerpt, /\[truncated\]/);
     const ids = listDesignSystems(bundle.skillRoot).map((s) => s.id);
-    assert.ok(ids.includes("consulting/pine-green-strategy"));
-    assert.ok(ids.includes("finance/lake-blue-memo"));
-    const indigo = loadPlaybook({ designSystemId: "finance/indigo" });
-    assert.match(indigo.designMarkdown, /indigo|尽调|due diligence/i);
+    assert.equal(ids.length, 16);
+    assert.ok(ids.includes("consulting/atelier-mineral-daylight"));
+    assert.ok(ids.includes("consulting/forest-transformation"));
+    assert.ok(ids.includes("finance/obsidian-gold-ledger"));
+    const indigo = loadPlaybook({ designSystemId: "enterprise/indigo" });
+    assert.match(indigo.designMarkdown, /indigo|靛脉看板/i);
     const pal = extractPalette(bundle.designMarkdown);
     assert.match(pal.primary, /^#[0-9A-F]{6}$/);
-    assert.ok(["#03522C", "#04512C"].includes(pal.primary));
+    assert.equal(pal.primary, "#144D3D");
+    assert.ok(contrastRatio(pal.primary, pal.background) >= 4.5);
     assert.notEqual(pal.primary, "#E71C56");
   });
 
-  it("does not invent pine-green or analysis-decision when hostDefaults is false", () => {
+  it("does not invent default design or analysis-decision when hostDefaults is false", () => {
     const bundle = loadPlaybook({ hostDefaults: false });
     assert.equal(bundle.designSystemId, "");
     assert.equal(bundle.categoryId, "");
-    assert.doesNotMatch(bundle.designMarkdown, /pine-green-strategy was selected/);
+    assert.doesNotMatch(bundle.designMarkdown, /atelier-mineral-daylight was selected/);
     assert.match(bundle.designMarkdown, /Host did not select a design system/);
   });
 
-  it("extractPalette honors black-gold and red-black signatures", () => {
-    const root = loadPlaybook().skillRoot;
-    const blackGold = extractPalette(
-      fs.readFileSync(path.join(root, "reference/design_system/finance/black-gold-ledger/design.md"), "utf8"),
+  it("extractPalette honors clean-room structural palettes and explicit markdown labels", () => {
+    const atelier = extractPalette(
+      loadPlaybook({ designSystemId: "consulting/atelier-mineral-daylight" }).designMarkdown,
     );
+    assert.equal(atelier.background, "#FCFBF9");
+    assert.notEqual(atelier.background, "#FFFFFF");
+    assert.equal(atelier.danger, "#BF3911");
+    assert.ok(contrastRatio(atelier.primary, atelier.background) >= 4.5);
+
+    const indigo = extractPalette(loadPlaybook({ designSystemId: "enterprise/indigo-pulse-board" }).designMarkdown);
+    assert.equal(indigo.background, "#FFFFFF");
+    assert.equal(indigo.primary, "#1E1B4B");
+    assert.equal(indigo.accent, "#0284C7");
+
+    const verdigris = extractPalette(loadPlaybook({ designSystemId: "work/verdigris-ledger-monthly" }).designMarkdown);
+    assert.equal(verdigris.background, "#FFFFFF");
+    assert.equal(verdigris.primary, "#083A35");
+    assert.equal(verdigris.accent, "#15803D");
+
+    const blackGold = extractPalette("Light #F7F4EC\nDark background #151515\nPrimary gold #D6A000");
     assert.equal(blackGold.primary, "#151515");
     assert.equal(blackGold.accent, "#D6A000");
-    const cream = extractPalette(
-      fs.readFileSync(path.join(root, "reference/design_system/promotion/cream-collage/design.md"), "utf8"),
-    );
+    const cream = extractPalette("Canvas #F3E8D4\nPrimary accent #2657D7");
     assert.equal(cream.background, "#F3E8D4");
-    assert.ok(["#F05A39", "#2657D7"].includes(cream.primary));
-    const redBlack = extractPalette(
-      fs.readFileSync(path.join(root, "reference/design_system/consulting/red-black-growth/design.md"), "utf8"),
-    );
-    assert.ok(["#1C0B0B", "#0F0605"].includes(redBlack.primary));
+    assert.equal(cream.primary, "#2657D7");
+    const redBlack = extractPalette("Canvas #F5F5F2\nDark background #1C0B0B\nPrimary accent #FF4D4D");
+    assert.equal(redBlack.primary, "#1C0B0B");
     assert.equal(redBlack.accent, "#FF4D4D");
   });
 
-  it("uses an accessible title color instead of a light accent on paper-white courseware", () => {
+  it("uses accessible title and text colors across clean-room themes instead of a light accent", () => {
     const root = loadPlaybook().skillRoot;
-    const paperWhite = extractPalette(
-      fs.readFileSync(path.join(root, "reference/design_system/academic/paper-white-courseware/design.md"), "utf8"),
-    );
-    assert.equal(paperWhite.background, "#FDFAF5");
-    assert.equal(paperWhite.primary, "#44712E");
-    assert.ok(contrastRatio(paperWhite.primary, paperWhite.background) >= 4.5);
+    const systems = listDesignSystems(root);
+    assert.equal(systems.length, 16);
+    for (const system of systems) {
+      const pal = extractPalette(fs.readFileSync(system.file, "utf8"));
+      assert.ok(contrastRatio(pal.primary, pal.background) >= 4.5, `${system.id} primary contrast`);
+      assert.ok(contrastRatio(pal.text, pal.background) >= 4.5, `${system.id} text contrast`);
+      assert.ok(contrastRatio(pal.muted, pal.background) >= 4.5, `${system.id} muted contrast`);
+    }
+    const mochi = extractPalette(loadPlaybook({ designSystemId: "academic/mochi-bento-workshop" }).designMarkdown);
+    assert.equal(mochi.background, "#FFFAF2");
+    assert.ok(contrastRatio(mochi.primary, mochi.background) >= 4.5);
+
+    const labeled = extractPalette("Canvas #FFFAF2\nPrimary accent #F5B700\nTitle color #262338");
+    assert.equal(labeled.background, "#FFFAF2");
+    assert.equal(labeled.primary, "#262338");
+    assert.ok(contrastRatio(labeled.primary, labeled.background) >= 4.5);
   });
 
   it("rejects thin compose IR and accepts a 2-page object", () => {
@@ -470,13 +494,10 @@ describe("open-kimi playbook", () => {
   });
 
   it("classroom briefs do not inherit the Hub consulting default design", () => {
+    assert.equal(resolveGenerateDesign("介绍一下勾股定理，面向小学生", HUB_DEFAULT_DESIGN), DEFAULT_TEACH_DESIGN);
     assert.equal(
-      resolveGenerateDesign("介绍一下勾股定理，面向小学生", "consulting/pine-green-strategy"),
-      DEFAULT_TEACH_DESIGN,
-    );
-    assert.equal(
-      resolveGenerateDesign("介绍一下勾股定理，面向小学生", "consulting/moss-green"),
-      "consulting/moss-green",
+      resolveGenerateDesign("介绍一下勾股定理，面向小学生", "consulting/forest-transformation"),
+      "consulting/forest-transformation",
     );
     assert.equal(inferDeckIntent("给二年级讲一讲种子怎么发芽"), "teach");
     assert.equal(inferDeckIntent("种子怎么发芽"), "teach");
@@ -490,10 +511,7 @@ describe("open-kimi playbook", () => {
     );
     assert.equal(inferDeckIntent("这不是科普。管理层决策是否批准试点，预算含培训与变更费用"), "decide");
     assert.equal(resolvePlaybookCategory("给二年级讲一讲种子怎么发芽", "analysis-decision"), "education-training");
-    assert.equal(
-      resolveGenerateDesign("给二年级讲一讲种子怎么发芽", "consulting/pine-green-strategy"),
-      DEFAULT_TEACH_DESIGN,
-    );
+    assert.equal(resolveGenerateDesign("给二年级讲一讲种子怎么发芽", HUB_DEFAULT_DESIGN), DEFAULT_TEACH_DESIGN);
   });
 
   it("document-type markers beat audience words and remap Hub Freestyle", () => {
@@ -577,7 +595,7 @@ describe("open-kimi playbook", () => {
   });
 
   it("deterministic deck never fabricates a source citation", () => {
-    const deck = deterministicDeck("仅有一句话主题", "consulting/pine-green-strategy");
+    const deck = deterministicDeck("仅有一句话主题", HUB_DEFAULT_DESIGN);
     const blob = JSON.stringify(deck);
     assert.doesNotMatch(blob, /Gartner|McKinsey|Bloomberg/i);
     assert.match(blob, /待补|示意|占位/);
@@ -590,7 +608,7 @@ describe("open-kimi playbook", () => {
   });
 
   it("classroom briefs use a lesson outline instead of the consulting skeleton", () => {
-    const deck = deterministicDeck("介绍一下勾股定理，面向小学生", "consulting/pine-green-strategy");
+    const deck = deterministicDeck("介绍一下勾股定理，面向小学生", HUB_DEFAULT_DESIGN);
     const roles = deck.pages.map((p) => p.role);
     assert.deepEqual(roles, ["cover", "toc", "content", "content", "evidence", "close"]);
     assert.equal(deck.pages.length, 6);
@@ -610,8 +628,8 @@ describe("open-kimi playbook", () => {
     assert.equal(inferDeckIntent("介绍一下勾股定理，面向小学生"), "teach");
     assert.equal(resolvePlaybookCategory("介绍一下勾股定理，面向小学生", "analysis-decision"), "education-training");
     assert.equal(inferDeckIntent("华北区域 Q3 增长复盘：试点成效与下周动作"), "decide");
-    const recap = deterministicDeck("华北区域 Q3 增长复盘：试点成效与下周动作", "consulting/pine-green-strategy");
-    const thin = deterministicDeck("仅有一句话主题", "consulting/pine-green-strategy");
+    const recap = deterministicDeck("华北区域 Q3 增长复盘：试点成效与下周动作", HUB_DEFAULT_DESIGN);
+    const thin = deterministicDeck("仅有一句话主题", HUB_DEFAULT_DESIGN);
     assert.notEqual(recap.pages.length, thin.pages.length);
     assert.ok(recap.pages.some((p) => p.role === "evidence"));
     assert.ok(recap.pages.some((p) => p.role === "timeline"));
@@ -687,7 +705,7 @@ describe("open-kimi playbook", () => {
     assert.deepEqual(parsed.names, ["brand-voice.md", "brand-palette.md"]);
     assert.ok(parsed.lines[0]?.includes("松绿主色贯穿封面"));
 
-    const deck = deterministicDeck("季度复盘主题说明文字", "consulting/pine-green-strategy", referenceText);
+    const deck = deterministicDeck("季度复盘主题说明文字", HUB_DEFAULT_DESIGN, referenceText);
     const content = deck.pages.find((p) => p.role === "content");
     assert.ok(content?.bullets?.some((b) => b.includes("松绿主色贯穿封面")));
     const ev = deck.pages.find((p) => p.role === "evidence");

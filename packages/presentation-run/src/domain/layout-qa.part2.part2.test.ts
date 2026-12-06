@@ -225,7 +225,7 @@ describe("EDITH produce leaks", () => {
 
   it("write_page refuses another pack's Color Palette hex after adopt and skips when no pack is adopted", () => {
     const pine = packColorWriteContextFrom({
-      designSystemId: "consulting/pine-green-strategy",
+      designSystemId: "enterprise/slate-executive-strategy",
     });
     const foreign: SkillPageInput = {
       id: "cover",
@@ -253,7 +253,7 @@ describe("EDITH produce leaks", () => {
           elementType: "shape",
           shapeName: "rect",
           bounds: [0, 0, 960, 540],
-          fill: { type: "solid", color: "#03522C" },
+          fill: { type: "solid", color: "#0F3D3C" },
         },
         textEl("t", "北麓制造 2026 上半年经营汇报", [80, 160, 800, 80], 36),
         {
@@ -275,7 +275,7 @@ describe("EDITH produce leaks", () => {
           elementType: "shape",
           shapeName: "rect",
           bounds: [0, 0, 960, 540],
-          fill: { type: "solid", color: "#03522C" },
+          fill: { type: "solid", color: "#0F3D3C" },
         },
         textEl("t", "北麓制造 2026 上半年经营汇报", [80, 160, 800, 80], 36),
       ],
@@ -325,7 +325,7 @@ describe("EDITH produce leaks", () => {
         textEl("t", "北麓制造 2026 上半年经营汇报", [80, 160, 800, 80], 36),
       ],
     };
-    const packTheme = { theme: { colors: { primary: "#03522C" } }, ...pine };
+    const packTheme = { theme: { colors: { primary: "#0F3D3C" } }, ...pine };
     assert.equal(
       writePageSchemaError(writePageSchemaIssues(packPrimary, packTheme), packPrimary, packTheme),
       undefined,
@@ -339,7 +339,7 @@ describe("EDITH produce leaks", () => {
 
   it("checks a string chart series fill against a catalog-only palette", () => {
     const pine = packColorWriteContextFrom({
-      designSystemId: "consulting/pine-green-strategy",
+      designSystemId: "enterprise/slate-executive-strategy",
     });
     const page = (fill: string): SkillPageInput => ({
       id: "revenue",
@@ -359,7 +359,7 @@ describe("EDITH produce leaks", () => {
         textEl("title", "目录色板图表", [40, 24, 600, 40], 24),
       ],
     });
-    const allowed = page("#03522C");
+    const allowed = page("#0F3D3C");
     assert.equal(
       writePageSchemaIssues(allowed, pine).some((issue) => issue.code === "pack_color"),
       false,

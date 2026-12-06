@@ -13,7 +13,7 @@ import { packColorSourceIds, projectPackColorContext, runtimeDesignSystemId } fr
 import { catalogPackPaletteHexes, packColorWriteContext } from "./theme-pack.js";
 
 const context = { commandId: "layout-fixture", contextEpochId: "layout-epoch" };
-const PINE_GREEN = "consulting/pine-green-strategy";
+const PINE_GREEN = "consulting/forest-transformation";
 
 /** Tool payloads are JSON receipts; each test reads the named fields it asserts. */
 type Receipt = Omit<ToolExecution, "payload"> & { payload: Record<string, unknown> };

@@ -4,7 +4,7 @@
  * Not the product path. Hub generate is DSH POST /slides/sessions.
  * Usage:
  *   node scripts/native-generate.mjs "brief" -o ./output/demo
- *   --design consulting/pine-green-strategy
+ *   --design consulting/atelier-mineral-daylight
  *   --category analysis-decision
  *   --brain playbook|mock|pi|agent
  * LLM (optional, OOP-20): SLIDESTUDIO_LLM_BASE_URL / _API_KEY / _MODEL
@@ -34,7 +34,7 @@ let out = "./output/native-demo";
 let brief = "示例：经营复盘与下周动作";
 let doExport = true;
 let brainName = "playbook";
-let design = "consulting/pine-green-strategy";
+let design = "consulting/atelier-mineral-daylight";
 let category = "analysis-decision";
 let piModel;
 for (let i = 0; i < args.length; i++) {

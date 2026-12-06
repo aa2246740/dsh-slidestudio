@@ -16,7 +16,7 @@ import { imageFixture, writeMaterialFixture } from "./material-testkit.js";
 import { ensureRunLedger, type DeckComposedFact } from "./run-ledger.js";
 
 const CONTEXT = { commandId: "style-conflicts", contextEpochId: "style-epoch" };
-const PACK = "consulting/red-black-growth";
+const PACK = "consulting/atelier-mineral-daylight";
 
 function template(root: string, id: string, name: string): void {
   writeMaterialFixture(root, {
@@ -74,14 +74,14 @@ describe("VAL-DATA-010: style pack against an attached template", () => {
       {
         kind: "style",
         basis: "style-pack",
-        detail: "首页选了风格「红黑增长」，附件「品牌模板.pptx」的配色没有采用",
-        winner: "红黑增长",
+        detail: "首页选了风格「晨光原石」，附件「品牌模板.pptx」的配色没有采用",
+        winner: "晨光原石",
         attachment: "品牌模板.pptx",
         uses: ["Logo", "内容", "数据"],
       },
     ]);
     assert.deepEqual(styleConflictLines(found[0]!), [
-      "配色以风格『红黑增长』为准；附件『品牌模板.pptx』用于 Logo / 内容 / 数据",
+      "配色以风格『晨光原石』为准；附件『品牌模板.pptx』用于 Logo / 内容 / 数据",
     ]);
   });
 
@@ -92,7 +92,7 @@ describe("VAL-DATA-010: style pack against an attached template", () => {
     assert.equal(found.length, 1);
     assert.deepEqual(found[0]!.uses, []);
     assert.deepEqual(styleConflictLines(found[0]!), [
-      "配色以风格『红黑增长』为准；附件『品牌模板.pptx』可用于 Logo / 照片 / 内容 / 数据",
+      "配色以风格『晨光原石』为准；附件『品牌模板.pptx』可用于 Logo / 照片 / 内容 / 数据",
     ]);
   });
 
@@ -230,7 +230,7 @@ describe("VAL-DATA-010: the delivery provenance", () => {
       built.file.conflicts.map((entry) => entry.kind),
       ["style"],
     );
-    assert.match(built.summary, /配色以风格『红黑增长』为准；附件『品牌模板\.pptx』用于 Logo \/ 内容/);
+    assert.match(built.summary, /配色以风格『晨光原石』为准；附件『品牌模板\.pptx』用于 Logo \/ 内容/);
   });
 
   it("writes no conflict when the saved choice has none, and treats the freestyle marker as no pack", (t) => {

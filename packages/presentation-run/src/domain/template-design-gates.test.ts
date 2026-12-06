@@ -30,7 +30,7 @@ import {
 
 describe("template design source gates", () => {
   it("VAL-ASPECT-002/004: pack allows logo/photos/layout references/content/data and keeps theme", async (t) => {
-    const designSystemId = "finance/honey-orange-memo";
+    const designSystemId = "finance/burgundy-equity-research";
     const { projectRoot, run, context, brandA, sourceA } = await openTwoBrandRun(t, {
       brief: "按附件模板的风格做",
       sessionId: "style-pack-allowed",
@@ -38,7 +38,7 @@ describe("template design source gates", () => {
     });
     const project = loadProject(projectRoot);
     project.presentation.theme = {
-      colors: { accent1: "#FF5703" },
+      colors: { accent1: "#7C1D2E" },
       textStyles: { schemeMajor: { fontFamily: { latin: "Verdana", ea: "黑体" } } },
     };
     saveProject(project);
@@ -76,14 +76,14 @@ describe("template design source gates", () => {
       assert.deepEqual(result.payload.designAspects, [{ source: sourceA, aspects }]);
       assert.deepEqual(loadProject(projectRoot).presentation.theme, before);
       const palette = packColorWriteContext([designSystemId, sourceA], projectRoot);
-      assert.equal(palette.adoptedPackHexes?.has("#FF5703"), true);
+      assert.equal(palette.adoptedPackHexes?.has("#7C1D2E"), true);
       assert.equal(palette.adoptedPackHexes?.has("#C8102E"), false);
       assert.ok(writePageSchemaIssues(colorPage("#C8102E"), palette).some((issue) => issue.code === PACK_COLOR_ERROR));
     }
   });
 
   it("VAL-ASPECT-002/004: structured Hub style refuses attachment style aspects, not brief words", async (t) => {
-    for (const designSystemId of [undefined, "finance/honey-orange-memo"]) {
+    for (const designSystemId of [undefined, "finance/burgundy-equity-research"]) {
       const { projectRoot, run, context, sourceA } = await openTwoBrandRun(t, {
         brief: "按附件模板的风格做",
         sessionId: `style-priority-${designSystemId ? "pack" : "free"}`,
@@ -104,7 +104,7 @@ describe("template design source gates", () => {
         );
         assert.equal(result.ok, !designSystemId, result.detail);
         if (designSystemId) {
-          assert.match(result.detail, /你在首页选择了风格「蜜橙备忘」/);
+          assert.match(result.detail, /你在首页选择了风格「酒红研报」/);
           assert.match(result.detail, /附件「品牌A\.pptx」/);
           assert.match(result.detail, /designAuthority: material:<id>/);
           assert.deepEqual(loadProject(projectRoot).presentation.theme, before);
@@ -138,7 +138,7 @@ describe("template design source gates", () => {
     assert.equal(colors?.has("#C8102E"), true);
     assert.equal(colors?.has("#112233"), false);
     assert.equal(colors?.has("#A1B2C3"), false);
-    const logoOnlyContext = packColorWriteContext(["consulting/pine-green-strategy", sourceB], projectRoot);
+    const logoOnlyContext = packColorWriteContext(["consulting/forest-transformation", sourceB], projectRoot);
     const logoOnlyColors = logoOnlyContext.adoptedPackHexes;
     assert.equal(logoOnlyColors?.has("#A1B2C3"), false);
     assert.ok(
@@ -318,7 +318,7 @@ describe("template design source gates", () => {
     assert.equal(
       kindThemePackIssue({
         brief,
-        adoptedSourceIds: [SOURCE_ID, "work/warm-jade-annual-report"],
+        adoptedSourceIds: [SOURCE_ID, "work/verdigris-ledger-monthly"],
       })?.code,
       KIND_THEME_PACK_ERROR,
       "a user source does not exempt a co-adopted forbidden catalog family",
@@ -349,12 +349,12 @@ describe("template design source gates", () => {
     assert.match(foreignError?.detail ?? "", /已采用的设计源/);
     assert.match(foreignError?.detail ?? "", /#3366FF/);
 
-    const catalogOnly = packColorWriteContext(["consulting/pine-green-strategy"], projectRoot);
+    const catalogOnly = packColorWriteContext(["consulting/forest-transformation"], projectRoot);
     assert.equal(catalogOnly.adoptedPackHexes?.has("#024223"), false);
     assert.equal(catalogOnly.adoptedPackHexes?.has("#C8102E"), false);
 
     recordSourceReceipt(projectRoot, { sourceId: SOURCE_ID, state: "consulted" });
-    const referencedOnly = packColorWriteContext(["consulting/pine-green-strategy"], projectRoot);
+    const referencedOnly = packColorWriteContext(["consulting/forest-transformation"], projectRoot);
     assert.equal(referencedOnly.adoptedPackHexes?.has("#C8102E"), false);
     assert.equal(
       writePageSchemaIssues(colorPage("#C8102E"), referencedOnly).some((issue) => issue.code === "pack_color"),
@@ -386,7 +386,7 @@ describe("template design source gates", () => {
         `${color} should be refused`,
       );
     }
-    const catalogWithUser = packColorWriteContext(["consulting/pine-green-strategy"], projectRoot);
+    const catalogWithUser = packColorWriteContext(["consulting/forest-transformation"], projectRoot);
     for (const color of userAllowed) assert.ok(catalogWithUser.adoptedPackHexes?.has(color), color);
     assert.equal(catalogWithUser.adoptedPackHexes?.has("#C8102E"), false);
     assert.equal(catalogWithUser.adoptedPackHexes?.has("#D34058"), false, "no template tints");

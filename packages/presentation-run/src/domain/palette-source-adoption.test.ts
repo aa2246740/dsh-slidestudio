@@ -20,7 +20,7 @@ import { kindThemePackIssue, parseThemePackId } from "./theme-pack.js";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const BRIEF = "给董事会做一份上半年经营汇报。";
 const PLAN = [{ pageId: "cover", title: "上半年经营汇报", layoutFamily: "cover", exhibits: [] }];
-const PACK = "finance/honey-orange-memo";
+const PACK = "finance/burgundy-equity-research";
 
 const imageProfile = (hex: string, source = "image-pixels") => ({
   schema: "style-profile/v1",
@@ -249,7 +249,7 @@ describe("commit_design with image and PDF palette sources", () => {
         designAspects: [{ source: `material:${id}`, aspects: ["palette"] }],
       });
       assert.equal(result.ok, false, id);
-      assert.match(result.detail, /蜜橙备忘/, id);
+      assert.match(result.detail, /酒红研报/, id);
       assert.match(result.detail, /designAuthority: material:<id>/, id);
     }
     assert.equal(s.theme()?.colors?.accent1, undefined);

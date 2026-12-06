@@ -51,7 +51,7 @@ test("packColorWriteContext merges semantic hexes only in permissive mode when a
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "model-policy-palette-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   createEmptyProject(root, { title: "色板测试" });
-  const packId = "consulting/pine-green-strategy";
+  const packId = "consulting/forest-transformation";
   writeDomainRuntime(root, { brief: "季度经营复盘", designSystemId: packId });
 
   const prevPolicy = process.env.SLIDESTUDIO_MODEL_POLICY;

@@ -6,11 +6,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import {
-  createPiBrain,
-  inspectRunLedger,
-  runGenerateAsync,
-} from "../packages/agent-harness/dist/index.js";
+import { createPiBrain, inspectRunLedger, runGenerateAsync } from "../packages/agent-harness/dist/index.js";
 
 const args = process.argv.slice(2);
 const option = (name) => {
@@ -19,14 +15,14 @@ const option = (name) => {
 };
 const projectRoot = path.resolve(option("--project") || "");
 if (!option("--project") || !fs.existsSync(projectRoot)) {
-  console.error("usage: node scripts/native-audit-existing.mjs --project <dir> [--brief-file <file>] [--provider <id>] [--model <id>]");
+  console.error(
+    "usage: node scripts/native-audit-existing.mjs --project <dir> [--brief-file <file>] [--provider <id>] [--model <id>]",
+  );
   process.exit(2);
 }
 
 const runtimeFile = path.join(projectRoot, "_agent", "runtime.json");
-const runtime = fs.existsSync(runtimeFile)
-  ? JSON.parse(fs.readFileSync(runtimeFile, "utf8"))
-  : {};
+const runtime = fs.existsSync(runtimeFile) ? JSON.parse(fs.readFileSync(runtimeFile, "utf8")) : {};
 const briefFile = option("--brief-file");
 const originalBrief = briefFile
   ? fs.readFileSync(path.resolve(briefFile), "utf8")
@@ -57,7 +53,7 @@ const editorBaseUrl =
   String(runtime.editorBaseUrl || process.env.SLIDESTUDIO_EDITOR_URL || "http://127.0.0.1:55200");
 
 const brain = createPiBrain({
-  designSystemId: String(runtime.designSystemId || "consulting/pine-green-strategy"),
+  designSystemId: String(runtime.designSystemId || "consulting/atelier-mineral-daylight"),
   categoryId: String(runtime.categoryId || "management-report"),
   editorBaseUrl,
   provider,

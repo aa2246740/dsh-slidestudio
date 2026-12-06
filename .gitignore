@@ -46,9 +46,6 @@ _reference/prototype/qa/
 output/
 .dsh/
 .runtime/
-# nested git objects exceed GitHub 100MB file limit
-vendor/open-kimi-ppt/git-pre-wipe/.git/
-vendor/open-kimi-ppt/git-clone/.git/
 vendor/dsh-llm-pi-ai/node_modules/
 
 # Fixture runtime state written by the editor during QA runs

@@ -6918,7 +6918,7 @@ $("slide")?.addEventListener("pointerdown", (ev) => {
 
 const q = new URLSearchParams(location.search);
 const genBrief = q.get("generate");
-const genDesign = q.get("design") || "consulting/pine-green-strategy";
+const genDesign = q.get("design") || "consulting/atelier-mineral-daylight";
 const genCategory = q.get("category") || "analysis-decision";
 if (genBrief != null && genBrief !== "") {
   showWorkChat({ focusComposer: false });

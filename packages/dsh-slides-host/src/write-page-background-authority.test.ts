@@ -3,17 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import {
-  createEmptyProject,
-  listComposedPage,
-  loadProject,
-  saveProject,
-} from "@open-slidestudio/pptd-v2";
+import { createEmptyProject, listComposedPage, loadProject, saveProject } from "@open-slidestudio/pptd-v2";
 import type { SkillPageInput } from "@open-slidestudio/presentation-run";
 import { decideWritePage, readWritePageDisk } from "./write-page.js";
 
 const PAGE_ID = "01_page";
-const PACK_BACKGROUND = "#FFFFFF";
+const PACK_BACKGROUND = "#F8F7F4";
 const REQUESTED_BACKGROUND = "#F2F6FF";
 
 function page(backgroundColor: string, title = "纸飞机工作室"): SkillPageInput {
@@ -26,7 +21,7 @@ function page(backgroundColor: string, title = "纸飞机工作室"): SkillPageI
         elementId: "title",
         elementType: "text",
         bounds: [80, 72, 800, 60] as [number, number, number, number],
-        content: { text: title, fontSize: 34, color: "#03522C" },
+        content: { text: title, fontSize: 34, color: "#18181B" },
       },
     ],
   };
@@ -42,7 +37,7 @@ function fixture(): string {
   fs.mkdirSync(path.join(root, "_agent"), { recursive: true });
   fs.writeFileSync(
     path.join(root, "_agent", "runtime.json"),
-    `${JSON.stringify({ designSystemId: "consulting/pine-green-strategy" })}\n`,
+    `${JSON.stringify({ designSystemId: "consulting/atelier-mineral-daylight" })}\n`,
   );
   return root;
 }
@@ -75,13 +70,17 @@ test("Host permits a foreign canonical page background only for an active exact 
   assert.equal(allowed.action, "write");
 
   if (allowed.action === "write") {
-    const replay = decideWritePage(page(REQUESTED_BACKGROUND), {
-      pageId: PAGE_ID,
-      revision: 2,
-      pageSha256: allowed.pageSha256,
-      lastVerdict: "pass",
-      yamlExists: true,
-    }, readWritePageDisk(root));
+    const replay = decideWritePage(
+      page(REQUESTED_BACKGROUND),
+      {
+        pageId: PAGE_ID,
+        revision: 2,
+        pageSha256: allowed.pageSha256,
+        lastVerdict: "pass",
+        yamlExists: true,
+      },
+      readWritePageDisk(root),
+    );
     assert.equal(replay.action, "skip");
   }
 });

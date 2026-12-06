@@ -175,7 +175,7 @@ describe("template design source gates", () => {
 
   it("clears the selection on an explicit empty array and refuses the template palette", async (t) => {
     const brief = "做一份说明。";
-    const designSystemId = "consulting/pine-green-strategy";
+    const designSystemId = "consulting/forest-transformation";
     const { projectRoot, run, context, sourceA, sourceB } = await openTwoBrandRun(t, {
       brief,
       sessionId: "template-clear-selection",
@@ -219,7 +219,7 @@ describe("template design source gates", () => {
     assert.equal(refused.payload.error, PACK_COLOR_ERROR);
     assert.match(refused.detail, /#C8102E/);
     const pine = await run.execute(
-      { name: "write_page", args: colorPage("#03522C") },
+      { name: "write_page", args: colorPage("#0B241E") },
       { ...context, toolCallId: "clear-page-pine" },
     );
     assert.equal(pine.ok, true, pine.detail);
@@ -236,7 +236,7 @@ describe("template design source gates", () => {
     assert.equal(agentRefused.ok, false);
     assert.equal((agentRefused.payload as Record<string, unknown>).error, PACK_COLOR_ERROR);
     assert.match(agentRefused.detail, /#C8102E/);
-    const agentPine = executeGenerateTool("write_page", colorPage("#03522C"), state);
+    const agentPine = executeGenerateTool("write_page", colorPage("#0B241E"), state);
     assert.equal(agentPine.ok, true, agentPine.detail);
 
     paintCover(projectRoot, "#C8102E");
@@ -246,7 +246,7 @@ describe("template design source gates", () => {
       true,
       blocked.composeBlockers.join("; "),
     );
-    paintCover(projectRoot, "#03522C");
+    paintCover(projectRoot, "#0B241E");
     const allowed = inspectRunLedger(projectRoot);
     assert.equal(
       allowed.composeBlockers.some((blocker) => blocker.includes("pack_color")),

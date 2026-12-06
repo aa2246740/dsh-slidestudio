@@ -5,11 +5,10 @@ import { fileURLToPath } from "node:url";
 import { verifyOpenKimiPack, resolveOpenKimiPresetDesignSourceId } from "./domain/openkimi-source-pack.js";
 import { resolveOpenKimiVisualRoot, verifyOpenKimiVisualPack } from "./domain/openkimi-visual-pack.js";
 
-// Frozen reference-catalog size. Changing the vendored skill means changing this
-// number on purpose: the desktop export scripts (export_pptx.py, export_images.py,
-// export_host.html) were removed because this product owns the editor and export.
-export const EXPECTED_SOURCE_FILES = 73;
-export const EXPECTED_VISUAL_FILES = 44;
+// Frozen clean-room reference-catalog size (13 native playbook docs + 16 theme design.md files,
+// paired with 16 theme preview-strip.jpg files under themes/).
+export const EXPECTED_SOURCE_FILES = 29;
+export const EXPECTED_VISUAL_FILES = 16;
 
 export type CatalogSource = {
   readonly sourceId: string;

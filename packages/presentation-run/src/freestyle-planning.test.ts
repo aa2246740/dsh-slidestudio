@@ -12,7 +12,7 @@ import { inspectRunLedger } from "./domain/run-ledger.js";
 import { verifyOpenKimiPack } from "./domain/openkimi-source-pack.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const sourceId = "openkimi:reference/design_system/academic/blue-line-courseware/design.md";
+const sourceId = "openkimi:reference/design_system/academic/mochi-bento-workshop/design.md";
 const brief = "Windows 批处理教学课件，15 分钟，讲解概念、例子和课堂练习。";
 const plan = [
   { pageId: "cover", title: "认识批处理", layoutFamily: "cover", exhibits: [] },
@@ -26,28 +26,40 @@ describe("freestyle planning through the real strict domain boundary", () => {
       t.after(() => fs.rmSync(root, { recursive: true, force: true }));
       createEmptyProject(root, { title: "批处理教学" });
       writeDomainRuntime(root, {
-        brief, strictExecution: true,
+        brief,
+        strictExecution: true,
         designDirection: explicit ? "preset" : "self-directed",
-        ...(explicit ? { designSystemId: "academic/blue-line-courseware" } : {}),
+        ...(explicit ? { designSystemId: "academic/mochi-bento-workshop" } : {}),
       });
       const run = createPresentationRun({ repoRoot });
       const handle = await run.open({
-        projectRoot: root, sessionId: `planning-${explicit}`, brief,
+        projectRoot: root,
+        sessionId: `planning-${explicit}`,
+        brief,
         editorBaseUrl: "http://127.0.0.1:1",
         design: explicit
-          ? { kind: "explicit-style", designSystemId: "academic/blue-line-courseware" }
+          ? { kind: "explicit-style", designSystemId: "academic/mochi-bento-workshop" }
           : { kind: "self-directed" },
         provider: { providerId: "test", modelId: "test" },
       });
       let sequence = 0;
-      const execute = (name: string, args: Record<string, unknown>) => run.execute({ name, args }, {
-        ...handle, toolCallId: `call-${++sequence}`, abortSignal: new AbortController().signal,
-      });
+      const execute = (name: string, args: Record<string, unknown>) =>
+        run.execute(
+          { name, args },
+          {
+            ...handle,
+            toolCallId: `call-${++sequence}`,
+            abortSignal: new AbortController().signal,
+          },
+        );
       const args = { slidePlan: plan, ...(explicit ? {} : { adoptedSourceIds: [sourceId] }) };
       const unread = await execute("commit_design", args);
       assert.equal(unread.ok, false);
       assert.equal(unread.payload.error, "required_source_chunks_unread");
-      assert.equal(listSourceReceipts(root).some((row) => row.state === "adopted"), false);
+      assert.equal(
+        listSourceReceipts(root).some((row) => row.state === "adopted"),
+        false,
+      );
       const required = inspectRunLedger(root).missingReferenceChunks;
       const selected = verifyOpenKimiPack(repoRoot).entriesById.get(sourceId)!;
       for (const chunk of [...required, ...selected.chunks.map((chunk) => ({ sourceId, chunkIndex: chunk.index }))]) {
@@ -60,7 +72,10 @@ describe("freestyle planning through the real strict domain boundary", () => {
       const expanded = [...plan, { pageId: "close", title: "课后练习", layoutFamily: "conclusion", exhibits: [] }];
       const updated = await execute("write_todo", { items: expanded });
       assert.equal(updated.ok, true, updated.detail);
-      assert.deepEqual(updated.payload.plannedPageIds, expanded.map((page) => page.pageId));
+      assert.deepEqual(
+        updated.payload.plannedPageIds,
+        expanded.map((page) => page.pageId),
+      );
     });
   }
 });

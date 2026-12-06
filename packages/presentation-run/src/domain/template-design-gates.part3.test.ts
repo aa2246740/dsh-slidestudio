@@ -179,7 +179,7 @@ describe("template design source gates", () => {
     const state: AgentToolState = {
       brief: "做一份公司介绍",
       playbook: loadPlaybook({
-        designSystemId: "consulting/pine-green-strategy",
+        designSystemId: "consulting/forest-transformation",
         hostDefaults: false,
       }),
       todos: [],

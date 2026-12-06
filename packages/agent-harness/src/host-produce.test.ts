@@ -96,7 +96,7 @@ describe("host produce", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-produce-"));
     createEmptyProject(dir, { title: "生成中" });
     const brain = createHostBrain({
-      designSystemId: "promotion/travel-green-handbook",
+      designSystemId: "industry/tidal-glow-health",
     });
     const result = await runGenerateAsync({
       projectRoot: dir,
@@ -159,7 +159,7 @@ describe("host produce", () => {
     const result = await runGenerateAsync({
       projectRoot: dir,
       brief,
-      brain: createHostBrain({ designSystemId: "consulting/pine-green-strategy" }),
+      brain: createHostBrain({ designSystemId: "consulting/atelier-mineral-daylight" }),
     });
     assert.equal(result.status, "ready");
     assert.equal(result.composeSource, "host-produce");

@@ -3,27 +3,22 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { buildCatalogDto, resolveCatalogPreviewFile, resolveRepoRoot } from "./catalog.js";
+import { buildCatalogDto, EXPECTED_VISUAL_FILES, resolveCatalogPreviewFile, resolveRepoRoot } from "./catalog.js";
 
-// These tests read the actual pinned source pack and its real JPEG assets.
-test("catalog joins every real preview to the exact guide linked by the pinned theme index", () => {
+// These tests read the actual clean-room theme pack and its real JPEG preview strips.
+test("catalog joins every real preview strip to its canonical clean-room design.md", () => {
   const root = resolveRepoRoot();
-  const index = fs.readFileSync(path.join(root, "vendor/open-kimi-ppt/skill-1.2.0/theme.md"), "utf8");
-  const blocks = index.split(/^#### /m);
   const catalog = buildCatalogDto(root);
-  assert.equal(catalog.styles.length, 44);
+  assert.equal(catalog.styles.length, EXPECTED_VISUAL_FILES);
   assert.deepEqual(catalog.formats, [
     { kind: "Slides", layout: "16:9" },
     { kind: "Slides", layout: "4:3" },
   ]);
-  assert.equal(new Set(catalog.styles.map((style) => style.id)).size, 44);
+  assert.equal(new Set(catalog.styles.map((style) => style.id)).size, EXPECTED_VISUAL_FILES);
   for (const style of catalog.styles) {
-    const matches = blocks.filter((block) => block.includes(`](docs/themes/${style.id}.jpg)`));
-    assert.equal(matches.length, 1, `${style.id} must have one pinned index entry`);
-    assert.ok(
-      matches[0]!.includes(`](skills/open-kimi-ppt/${style.designSourceId.replace(/^openkimi:/, "")})`),
-      `${style.id} must use its linked source, not a similar slug`,
-    );
+    assert.equal(style.designSourceId, `openkimi:reference/design_system/${style.id}/design.md`);
+    assert.ok(fs.existsSync(path.join(root, "themes", ...style.id.split("/"), "design.md")), style.id);
+    assert.ok(fs.existsSync(path.join(root, "themes", ...style.id.split("/"), "preview-strip.jpg")), style.id);
     assert.equal(style.category, style.id.split("/")[0]);
     for (const preview of style.previews) {
       const file = resolveCatalogPreviewFile(preview.sourceId, root);

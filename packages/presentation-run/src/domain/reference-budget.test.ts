@@ -121,7 +121,7 @@ describe("new run ledgers use the sectioned v2 layout", () => {
       ledger.sourcePack.requirements.map((r) => [r.reason, r.sourceId, r.chunkIndexes.length]),
       [
         ["skill", "openkimi:SKILL.md", 2],
-        ["pptd", sectionSourceId("core"), 3],
+        ["pptd", sectionSourceId("core"), 4],
         ["category-guide", "openkimi:reference/slides_categories.md", 1],
       ],
     );
@@ -207,7 +207,7 @@ describe("delivery-confirmed reference accounting", () => {
     const read = readReferenceResult(root, ctx("e1"), { ...target }, { confirmDelivery: true });
     const token = String((read.payload as Record<string, unknown>).deliveryToken);
     assert.equal((read.payload as Record<string, unknown>).deliveryPending, true);
-    assert.equal(inspectRunLedger(root, "e1").missingReferenceChunks.length, 6, "prepared is not read");
+    assert.equal(inspectRunLedger(root, "e1").missingReferenceChunks.length, 7, "prepared is not read");
     assert.deepEqual(recordReferenceDelivered(root, { contextEpochId: "e2" }, token), {
       recorded: false,
       reason: "other-epoch",
@@ -218,7 +218,7 @@ describe("delivery-confirmed reference accounting", () => {
     });
     const delivered = recordReferenceDelivered(root, { contextEpochId: "e1" }, token);
     assert.equal(delivered.recorded, true);
-    assert.equal(inspectRunLedger(root, "e1").missingReferenceChunks.length, 5);
+    assert.equal(inspectRunLedger(root, "e1").missingReferenceChunks.length, 6);
     const again = recordReferenceDelivered(root, { contextEpochId: "e1" }, token);
     assert.equal(again.recorded && again.alreadyDelivered, true);
     const returned = readRunLedger(root)!.facts.filter((fact) => fact.type === "reference.chunk-returned");
@@ -253,15 +253,15 @@ describe("model-switch continuity", () => {
     recordTodo(root, ctx("e1"), PLAN);
     const plan = applyModelSwitchContinuity(root, { fromEpochId: "e1", toEpochId: "e2", repoRoot });
     assert.equal(plan.eligible, true);
-    assert.equal(plan.carry.length, 6);
+    assert.equal(plan.carry.length, 7);
     assert.deepEqual(plan.stillRequired, []);
     assert.deepEqual(plan.unfinishedPageIds, ["p1", "p2"]);
     assert.equal(inspectRunLedger(root, "e2").referencesComplete, true);
     const carried = readRunLedger(root)!.facts.filter((fact) => fact.type === "reference.epoch-carried");
-    assert.equal(carried.length, 6);
+    assert.equal(carried.length, 7);
     assert.ok(carried.every((fact) => fact.type === "reference.epoch-carried" && fact.fromEpochId === "e1"));
     applyModelSwitchContinuity(root, { fromEpochId: "e1", toEpochId: "e2", repoRoot });
-    assert.equal(readRunLedger(root)!.facts.filter((f) => f.type === "reference.epoch-carried").length, 6);
+    assert.equal(readRunLedger(root)!.facts.filter((f) => f.type === "reference.epoch-carried").length, 7);
     assert.ok(writePageReferencePreflight(repoRoot, root, chartPage, "e2"), "specialized sections are never carried");
   });
 
@@ -277,8 +277,8 @@ describe("model-switch continuity", () => {
     recordTodo(root, ctx("e1"), PLAN);
     const plan = applyModelSwitchContinuity(root, { fromEpochId: "e1", toEpochId: "e2", repoRoot });
     assert.equal(plan.carry.length, 2);
-    assert.equal(plan.stillRequired.length, 4);
-    assert.equal(inspectRunLedger(root, "e2").missingReferenceChunks.length, 4);
+    assert.equal(plan.stillRequired.length, 5);
+    assert.equal(inspectRunLedger(root, "e2").missingReferenceChunks.length, 5);
   });
 
   it("runs on a provider/model switch and can be turned off", (t) => {
