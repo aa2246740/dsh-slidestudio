@@ -47,7 +47,7 @@ async function runCommand(command: ReturnType<typeof parseCliArgs>): Promise<num
       const { doctor, status, themes } = await import("./inventory.js");
       if (command.kind === "themes") await themes(command.dataRoot, command.json);
       else if (command.kind === "status") await status(command.dataRoot, command.json);
-      else await doctor(command.json);
+      else await doctor(command.dataRoot, command.json);
       return 0;
     }
     case "assets": {
