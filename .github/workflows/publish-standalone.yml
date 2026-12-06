@@ -8,11 +8,11 @@ on:
         type: boolean
         default: true
       upload_release_assets:
-        description: 'Upload the asset pack and checksum to the existing v<version> GitHub Release'
+        description: 'Upload the asset pack and checksum to the v<version> GitHub Release (creates it if absent)'
         type: boolean
-        default: false
+        default: true
   push:
-    tags: ['cli-v*']
+    tags: ['v*', 'cli-v*']
 
 permissions:
   contents: read
@@ -43,6 +43,8 @@ jobs:
           args=()
           if [[ "$GITHUB_REF" == refs/tags/cli-v* ]]; then
             args+=(--version "${GITHUB_REF_NAME#cli-v}")
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            args+=(--version "${GITHUB_REF_NAME#v}")
           fi
           node scripts/release-standalone.mjs --out output/release-standalone "${args[@]}"
           node --input-type=module <<'JS'
@@ -67,7 +69,9 @@ jobs:
           if-no-files-found: error
 
   release-assets:
-    if: github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.upload_release_assets
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.upload_release_assets)
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -84,7 +88,10 @@ jobs:
         run: |
           tag="v$VERSION"
           base="slidestudio-assets-$tag"
-          gh release view "$tag" --json tagName --jq .tagName
+          if ! gh release view "$tag" --json tagName --jq .tagName >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "DSH SlideStudio $VERSION" --generate-notes \
+              || gh release view "$tag" --json tagName --jq .tagName >/dev/null
+          fi
           for file in "$base.tar.gz" "$base.sha256"; do
             existing=$(gh release view "$tag" --json assets --jq ".assets[] | select(.name == \"$file\") | .name")
             if [[ -n "$existing" ]]; then
