@@ -27,7 +27,7 @@ async function openRun(t: TestContext) {
     brief: "参考资料目录验收",
     categoryId: "education-training",
     designDirection: "preset",
-    designSystemId: "extra/mist-blue-travelogue",
+    designSystemId: "extra/swiss-monochrome-manifesto",
     strictExecution: true,
   });
   const context = {
@@ -59,9 +59,9 @@ test("unfiltered list_references returns only chunk status and totals within 409
     "sourceFiles",
     "visualFiles",
   ]);
-  assert.equal(result.payload.sourceFiles, 73);
-  assert.equal(result.payload.visualFiles, 44);
-  assert.deepEqual(result.payload.kindTotals, { source: 73, visual: 44 });
+  assert.equal(result.payload.sourceFiles, 29);
+  assert.equal(result.payload.visualFiles, 16);
+  assert.deepEqual(result.payload.kindTotals, { source: 29, visual: 16 });
   assert.equal(result.payload.referencesComplete, false);
   assert.equal(result.payload.next, "read_reference");
 });
@@ -77,17 +77,17 @@ test("family, kind and tag filters return only sourceId, kind and chunks", async
     { args: { kind: "source" }, rows: catalog.sources },
     { args: { kind: "visual" }, rows: catalog.visuals },
     {
-      args: { tag: "mist-blue-travelogue" },
+      args: { tag: "swiss-monochrome-manifesto" },
       rows: [...catalog.sources, ...catalog.visuals].filter(
         (row) =>
-          row.sourceId.endsWith("mist-blue-travelogue.md") ||
-          row.sourceId === "openkimi-preview:extra/mist-blue-travelogue",
+          row.sourceId.endsWith("swiss-monochrome-manifesto/design.md") ||
+          row.sourceId === "openkimi-preview:extra/swiss-monochrome-manifesto",
       ),
     },
     {
-      args: { family: "work", kind: "source", tag: "warm-jade" },
+      args: { family: "work", kind: "source", tag: "verdigris" },
       rows: catalog.sources.filter(
-        (row) => row.sourceId === "openkimi:reference/design_system/work/warm-jade-annual-report/design.md",
+        (row) => row.sourceId === "openkimi:reference/design_system/work/verdigris-ledger-monthly/design.md",
       ),
     },
     { args: { family: "no-such-family" }, rows: [] },
@@ -115,19 +115,16 @@ test("every commit_design catalog source is reachable through a family query wit
   const { run, context } = await openRun(t);
   const summary = await run.execute({ name: "list_references", args: {} }, context);
   const expectedTotals = {
-    "01_strategy": 6,
-    "02_business": 6,
-    "03_work": 6,
-    "04_promotion": 6,
-    "05_academic": 6,
-    academic: 12,
-    consulting: 12,
-    finance: 12,
-    promotion: 12,
-    work: 12,
+    academic: 4,
+    consulting: 4,
+    enterprise: 4,
+    finance: 4,
+    industry: 6,
+    promotion: 4,
+    work: 4,
     categories: 7,
     general: 6,
-    extra: 14,
+    extra: 2,
   };
   assert.deepEqual(summary.payload.familyTotals, expectedTotals);
   const reachable = new Set<string>();
@@ -146,7 +143,7 @@ test("every commit_design catalog source is reachable through a family query wit
     }
   }
   const catalog = loadReferenceCatalog();
-  assert.equal(reachable.size, 117);
+  assert.equal(reachable.size, 45);
   for (const row of [...catalog.sources, ...catalog.visuals]) {
     assert.ok(reachable.has(row.sourceId), row.sourceId);
   }
@@ -166,8 +163,8 @@ test("listing never satisfies required reads and preserves planning and compose 
       reason: requirement.reason,
     })),
   );
-  // Sectioned v2: SKILL 2 + pptd core 3 + categories 1 + scenario 3 + preset 3 (v1 whole-file pptd was 17).
-  assert.equal(required.length, 12);
+  // Sectioned v2: SKILL 2 + pptd core 4 + categories 1 + scenario 3 + preset 1 (v1 whole-file pptd was 15).
+  assert.equal(required.length, 11);
   assert.equal(ledger.sourcePack.referenceLayout, OPENKIMI_SECTIONED_REFERENCE_LAYOUT);
   const missing = required.map(({ sourceId, chunkIndex }) => ({ sourceId, chunkIndex }));
   for (const args of [{}, { family: "finance" }, { kind: "visual" }, { tag: "no-match" }]) {
@@ -205,7 +202,7 @@ test("listing never satisfies required reads and preserves planning and compose 
   const committed = await run.execute(
     {
       name: "commit_design",
-      args: { slidePlan: plan, adoptedSourceIds: ["extra/mist-blue-travelogue"] },
+      args: { slidePlan: plan, adoptedSourceIds: ["extra/swiss-monochrome-manifesto"] },
     },
     { ...context, toolCallId: "commit-after-read" },
   );

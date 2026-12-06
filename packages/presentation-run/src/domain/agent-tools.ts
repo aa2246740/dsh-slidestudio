@@ -1301,6 +1301,7 @@ export function executeGenerateTool(
             i.code === "overlap" ||
             i.code === "overlap_layout" ||
             i.code === "zero_area" ||
+            i.code === "tight_line_height" ||
             i.code === "bounds_omitted",
         );
         if (reportBlocks.length) {

@@ -390,10 +390,13 @@ function hideMenus() {
   showPiPanel(false);
 }
 
+/** @type {Readonly<Record<string, string>>} */
 const CATEGORY_NAMES = {
   All: "全部",
   consulting: "咨询策略",
+  enterprise: "企业战略",
   finance: "商业财务",
+  industry: "行业科技",
   work: "职场汇报",
   promotion: "品牌传播",
   academic: "学术教育",
@@ -582,7 +585,7 @@ async function loadCatalog() {
         system: style.id,
       })),
     ];
-    const categories = ["consulting", "finance", "work", "promotion", "academic", "extra"];
+    const categories = ["consulting", "enterprise", "finance", "industry", "work", "promotion", "academic", "extra"];
     tabsList = [
       { id: "All", label: "全部" },
       ...categories.map((id) => ({

@@ -12,9 +12,7 @@ fs.mkdirSync(out, { recursive: true });
 const browser = await launchPinnedChromium({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const url =
-  `${BASE}/?generate=` +
-  encodeURIComponent(BRIEF) +
-  "&design=finance/black-gold-ledger&category=analysis-decision";
+  `${BASE}/?generate=` + encodeURIComponent(BRIEF) + "&design=finance/obsidian-gold-ledger&category=analysis-decision";
 await page.goto(url, { waitUntil: "networkidle" });
 await page.waitForSelector("#doc-title");
 await page.waitForTimeout(700);

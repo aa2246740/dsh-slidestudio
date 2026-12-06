@@ -100,7 +100,9 @@
   --shadow-sm: 0 1px 2px rgb(var(--shadow-rgb) / 0.05), 0 2px 8px rgb(var(--shadow-rgb) / 0.05);
   --shadow-md: 0 1px 3px rgb(var(--shadow-rgb) / 0.05), 0 8px 24px rgb(var(--shadow-rgb) / 0.08);
   --shadow-lg: 0 2px 6px rgb(var(--shadow-rgb) / 0.05), 0 18px 48px rgb(var(--shadow-rgb) / 0.13);
-  --shadow-slide: 0 0 0 1px rgb(var(--shadow-rgb) / 0.06), 0 2px 4px rgb(var(--shadow-rgb) / 0.04), 0 18px 44px -8px rgb(var(--shadow-rgb) / 0.16);
+  --shadow-slide:
+    0 0 0 1px rgb(var(--shadow-rgb) / 0.06), 0 2px 4px rgb(var(--shadow-rgb) / 0.04),
+    0 18px 44px -8px rgb(var(--shadow-rgb) / 0.16);
 
   --radius-xs: 6px;
   --radius-sm: 8px;
@@ -114,16 +116,37 @@
   --dur-med: 180ms;
 
   --canvas-pattern: radial-gradient(rgb(var(--shadow-rgb) / 0.075) 1px, transparent 1.2px);
-  --font-ui: Inter, MiSans, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-ui:
+    Inter, "Noto Sans SC", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --font-display: Unna, "Songti SC", 思源宋体, Georgia, serif;
 }
 
 /* Maple Mono (Latin) for the 水墨 theme. CJK uses a locally installed
-   Maple Mono NF CN / CN when present, otherwise the bundled MiSans. */
-@font-face { font-family: "Maple Mono"; font-weight: 400; font-display: swap; src: url("./fonts/MapleMono-Latin-400.woff2") format("woff2"); }
-@font-face { font-family: "Maple Mono"; font-weight: 500; font-display: swap; src: url("./fonts/MapleMono-Latin-500.woff2") format("woff2"); }
-@font-face { font-family: "Maple Mono"; font-weight: 600; font-display: swap; src: url("./fonts/MapleMono-Latin-600.woff2") format("woff2"); }
-@font-face { font-family: "Maple Mono"; font-weight: 700; font-display: swap; src: url("./fonts/MapleMono-Latin-700.woff2") format("woff2"); }
+   Maple Mono NF CN / CN when present, otherwise the bundled Noto Sans SC. */
+@font-face {
+  font-family: "Maple Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/MapleMono-Latin-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/MapleMono-Latin-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/MapleMono-Latin-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/MapleMono-Latin-700.woff2") format("woff2");
+}
 
 /*
  * 水墨 · OOPS theme — values from apps/oops-product/DESIGN.md (Ink Wash):
@@ -207,7 +230,8 @@
   --radius-xl: 12px;
 
   --canvas-pattern: none;
-  --font-ui: "Maple Mono NF CN", "Maple Mono CN", "Maple Mono", MiSans, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-ui:
+    "Maple Mono NF CN", "Maple Mono CN", "Maple Mono", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", ui-monospace,
+    SFMono-Regular, Menlo, Consolas, monospace;
   --font-display: var(--font-ui);
 }
-

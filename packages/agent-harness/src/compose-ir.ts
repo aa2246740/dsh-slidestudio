@@ -371,12 +371,12 @@ export function resolvePlaybookCategory(brief: string, hubCategory?: string): st
 }
 
 /** Hub Freestyle / unset tile. Not a user-picked consulting system. */
-export const HUB_DEFAULT_DESIGN = "consulting/pine-green-strategy";
-export const DEFAULT_TEACH_DESIGN = "academic/paper-white-courseware";
-export const DEFAULT_ACADEMIC_DESIGN = "academic/teal-green-academic-defense";
-export const DEFAULT_PROMO_DESIGN = "promotion/cream-collage";
-export const DEFAULT_REPORT_DESIGN = "work/warm-jade-annual-report";
-export const DEFAULT_TRAVEL_DESIGN = "promotion/travel-green-handbook";
+export const HUB_DEFAULT_DESIGN = "consulting/atelier-mineral-daylight";
+export const DEFAULT_TEACH_DESIGN = "academic/mochi-bento-workshop";
+export const DEFAULT_ACADEMIC_DESIGN = "academic/oxford-meridian-defense";
+export const DEFAULT_PROMO_DESIGN = "promotion/cobalt-product-launch";
+export const DEFAULT_REPORT_DESIGN = "work/verdigris-ledger-monthly";
+export const DEFAULT_TRAVEL_DESIGN = "industry/tidal-glow-health";
 
 const DEFAULT_DESIGN_BY_INTENT: Record<DeckIntent, string> = {
   teach: DEFAULT_TEACH_DESIGN,

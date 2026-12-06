@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * Regenerate the checked reference manifest after the skill text changes.
+ * Regenerate the checked reference manifest after the playbook or clean-room
+ * theme specifications change.
  *
  * The manifest pins every reference file's bytes and chunk sha256, so any edit
- * under vendor/open-kimi-ppt/skill-1.2.0/skills/open-kimi-ppt must be followed by
- * this script; the provenance tests then compare the vendor files against it.
+ * under playbook/ or themes/<group>/<slug>/design.md must be followed by this
+ * script; provenance tests compare disk bytes against it.
  *
  *   node scripts/build-openkimi-source-manifest.mjs [--check]
  */
@@ -13,10 +14,11 @@ import path from "node:path";
 import { createOpenKimiSourceManifest } from "../packages/presentation-run/dist/domain/openkimi-source-pack.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const SOURCE = path.join(ROOT, "vendor/open-kimi-ppt/skill-1.2.0/skills/open-kimi-ppt");
+const PLAYBOOK = path.join(ROOT, "playbook");
+const THEMES = path.join(ROOT, "themes");
 const MANIFEST = path.join(ROOT, "packages/agent-harness/reference/openkimi-source-manifest.v1.json");
 
-const next = `${JSON.stringify(createOpenKimiSourceManifest(SOURCE), null, 2)}\n`;
+const next = `${JSON.stringify(createOpenKimiSourceManifest(PLAYBOOK, THEMES), null, 2)}\n`;
 const current = fs.existsSync(MANIFEST) ? fs.readFileSync(MANIFEST, "utf8") : "";
 if (process.argv.includes("--check")) {
   if (current !== next) {

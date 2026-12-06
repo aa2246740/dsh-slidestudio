@@ -208,6 +208,7 @@ export {
   normalizeFontFamily,
   normalizePageFonts,
   resolveFontPair,
+  resolveTableFontPair,
   type FontEntry,
   type FontPair,
   type FontReplacement,

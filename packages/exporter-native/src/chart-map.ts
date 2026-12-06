@@ -112,9 +112,9 @@ export function mapChartElement(el: ChartElement): ChartExportModel {
   }));
   const pptxType = semantic.kind;
   // A gradient bar series paints one fill across its bars, so it skips the per-point colours
-  // pptxgenjs writes for a single series.
-  const perCategoryColors =
-    pptxType === "bar" && semantic.series.length === 1 && semantic.orientation === "vertical" && !series[0]?.gradient;
+  // pptxgenjs writes for a single series. Single-series horizontal bars share the same
+  // per-category color spread as vertical columns and the native canvas painter.
+  const perCategoryColors = pptxType === "bar" && semantic.series.length === 1 && !series[0]?.gradient;
   const sliced = pptxType === "pie" || pptxType === "doughnut";
   const colors = sliced
     ? categories.map((_, i) => chartSwatch(el, i, categories.length))

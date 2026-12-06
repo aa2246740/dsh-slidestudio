@@ -30,7 +30,7 @@ function offPackPage(): SkillPageInput {
 
 describe("capped pack_color refusals", () => {
   it("fits a many-colour refusal in ≤ 1 KiB, keeping every offending field and the palette first", (t) => {
-    const pack = packColorWriteContextFrom({ designSystemId: "consulting/pine-green-strategy" });
+    const pack = packColorWriteContextFrom({ designSystemId: "consulting/forest-transformation" });
     const page = offPackPage();
     const issues = writePageSchemaIssues(page, pack).filter((issue) => issue.code === PACK_COLOR_ERROR);
     assert.equal(issues.length, OFF_PACK.length + 1);
@@ -52,7 +52,7 @@ describe("capped pack_color refusals", () => {
   });
 
   it("leaves a short refusal byte-identical", () => {
-    const pack = packColorWriteContextFrom({ designSystemId: "consulting/pine-green-strategy" });
+    const pack = packColorWriteContextFrom({ designSystemId: "consulting/forest-transformation" });
     const page = { ...offPackPage(), elements: [] } as unknown as SkillPageInput;
     const issues = writePageSchemaIssues(page, pack).filter((issue) => issue.code === PACK_COLOR_ERROR);
     assert.equal(issues.length, 1);
@@ -85,7 +85,7 @@ describe("generic caps", () => {
 
   it("compacts only pack_color messages and keeps the other issues", () => {
     assert.equal(compactPackColorDetail(["overflow at e1"]), undefined);
-    const pack = packColorWriteContextFrom({ designSystemId: "consulting/pine-green-strategy" });
+    const pack = packColorWriteContextFrom({ designSystemId: "consulting/forest-transformation" });
     const messages = writePageSchemaIssues(offPackPage(), pack).map((issue) => issue.message);
     const mixed = cappedIssueDetail([...messages, "overflow: element e9 leaves the slide"], pack.adoptedPackHexes);
     assert.ok(mixed.length <= REJECTION_DETAIL_MAX_CHARS);

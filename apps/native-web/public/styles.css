@@ -2394,7 +2394,7 @@ body.is-presenting #ctx-menu {
   overflow: hidden;
   background: #fff;
   transform-origin: top left;
-  font-family: MiSans, "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-family: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: geometricPrecision;

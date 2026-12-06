@@ -15,7 +15,7 @@ import type { MaterialKind } from "./material-pack.js";
 import { verifyMaterial } from "./material-pack.js";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
-const PACK = "finance/honey-orange-memo";
+const PACK = "finance/burgundy-equity-research";
 const PLAN = [{ pageId: "cover", title: "说明", layoutFamily: "cover", exhibits: [] }];
 const sha = (bytes: Uint8Array) => crypto.createHash("sha256").update(bytes).digest("hex");
 
@@ -95,7 +95,7 @@ test("VAL-ASPECT-004: image and PDF style rejections name the pack and file befo
         },
       );
       assert.equal(result.ok, false);
-      assert.ok(result.detail.includes("风格「蜜橙备忘」"), result.detail);
+      assert.ok(result.detail.includes("风格「酒红研报」"), result.detail);
       assert.ok(result.detail.includes(`附件「${name}」`), result.detail);
       assert.match(result.detail, /designAuthority: material:<id>/);
       assert.deepEqual(fs.readFileSync(path.join(root, "deck.pptd")), before);
@@ -108,7 +108,7 @@ test("VAL-ASPECT-004: restored style pack never widens pack_color with legacy at
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const project = createEmptyProject(root, { title: "旧的设计记录" });
   project.presentation.theme = {
-    colors: { accent1: "#FF5703" },
+    colors: { accent1: "#7C1D2E" },
     textStyles: { schemeMajor: { fontFamily: { latin: "Arial", ea: "微软雅黑" } } },
   };
   saveProject(project);
@@ -121,7 +121,7 @@ test("VAL-ASPECT-004: restored style pack never widens pack_color with legacy at
   const before = loadProject(root).presentation.theme;
   const context = packColorWriteContextFrom({ designSystemId: PACK, adoptedSourceIds: ["material:attachment"] }, root);
   assert.equal(context.materialError, undefined);
-  assert.equal(context.adoptedPackHexes?.has("#FF5703"), true);
+  assert.equal(context.adoptedPackHexes?.has("#7C1D2E"), true);
   assert.equal(context.adoptedPackHexes?.has("#C8102E"), false);
   assert.equal(context.adoptedDesignSourceIds, undefined);
   assert.deepEqual(loadProject(root).presentation.theme, before);
@@ -160,7 +160,7 @@ test("kind_theme_pack: only declared adopted material palette satisfies the narr
       assert.equal(
         kindThemePackIssue({
           ...input,
-          adoptedSourceIds: [...input.adoptedSourceIds, "work/warm-jade-annual-report"],
+          adoptedSourceIds: [...input.adoptedSourceIds, "work/verdigris-ledger-monthly"],
         })?.code,
         "kind_theme_pack",
         "palette does not bypass forbidden catalog families",
@@ -212,6 +212,6 @@ test("kind_theme_pack: omitted aspects grant legacy palette only to a verified d
 test("style-pack display names agree with all Hub names, including restored catalog packs", async () => {
   const uiModule = path.join(REPO, "apps/native-web/public/style-catalog-names.js");
   const names = (await import(uiModule)) as { STYLE_NAMES: Map<string, string> };
-  assert.equal(names.STYLE_NAMES.size, 44);
+  assert.equal(names.STYLE_NAMES.size, 16);
   for (const [id, name] of names.STYLE_NAMES) assert.equal(stylePackDisplayName(id), name, id);
 });

@@ -34,7 +34,7 @@ import {
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const BRIEF = "给董事会做一份上半年经营汇报。";
-const PACK = "consulting/pine-green-strategy";
+const PACK = "consulting/forest-transformation";
 const USER_BLUE = "#1F4E9A";
 const REASON = "用户要求主色换成蓝色";
 const USER_COLORS = [{ hex: USER_BLUE, reason: REASON }];
@@ -150,7 +150,7 @@ async function openSession(
   return {
     projectRoot,
     brief,
-    ownColor: options.template ? "#C8102E" : "#03522C",
+    ownColor: options.template ? "#C8102E" : "#0B241E",
     designSystemId: options.designSystemId,
     run,
     context,
@@ -369,7 +369,7 @@ describe("userColors over a Hub style pack (VAL-DATA-011)", () => {
     const plain = await session.commit("plain");
     assert.equal(plain.ok, true, plain.detail);
     assert.deepEqual(await refusedBy(session, USER_BLUE, "before"), ALL_CALLERS);
-    assert.deepEqual(await refusedBy(session, "#03522C", "pack-own"), []);
+    assert.deepEqual(await refusedBy(session, "#0B241E", "pack-own"), []);
 
     const declared = await session.commit("declared", { userColors: USER_COLORS });
     assert.equal(declared.ok, true, declared.detail);
@@ -377,7 +377,7 @@ describe("userColors over a Hub style pack (VAL-DATA-011)", () => {
     for (const color of [USER_BLUE, ...BLUE_TINTS, ...BLUE_SHADES]) {
       assert.deepEqual(await refusedBy(session, color, `ok-${color.slice(1)}`), [], color);
     }
-    assert.deepEqual(await refusedBy(session, "#03522C", "pack-still"), []);
+    assert.deepEqual(await refusedBy(session, "#0B241E", "pack-still"), []);
     assert.deepEqual(await refusedBy(session, FOREIGN, "foreign"), ALL_CALLERS);
     const issues = writePageColorIssues(colorPage(NEAR_MISS), undefined, projectPackColorContext(session.projectRoot));
     assert.equal(issues[0]?.code, "pack_color");

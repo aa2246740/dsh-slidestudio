@@ -27,11 +27,22 @@ const version = manifest.version ?? "0.1.0";
 const cleanRuntimeFile = (src) =>
   !src.split(/[\\/]/).some((part) => [".git", "node_modules", ".versions", "_agent", ".DS_Store"].includes(part));
 
+// 运行时目录与视觉清单仅校验 design.md 与 preview-strip.jpg；
+// 切片已由 apps/native-web/public/theme-slices/ 提供，示范原图 assets/ 无需打进插件包。
+const cleanPackagedThemeFile = (src) => {
+  const parts = src.split(/[\\/]/);
+  return (
+    !parts.some((part) => ["assets", "slices", "slices-zh"].includes(part)) &&
+    parts[parts.length - 1] !== "preview-strip-zh.jpg"
+  );
+};
+
 export const PUBLISHED_FILES = [
   "lib",
   "apps",
   "packages",
-  "vendor",
+  "playbook",
+  "themes",
   "scripts/lib",
   "config",
   "LICENSE",
@@ -80,8 +91,8 @@ async function main() {
   copy("packages/pptd-v2/src/data");
   copy("packages/agent-harness/reference/openkimi-source-manifest.v1.json");
   copy("packages/agent-harness/reference/openkimi-visual-manifest.v1.json");
-  copy("vendor/open-kimi-ppt/skill-1.2.0");
-  copy("vendor/open-kimi-ppt/git-pre-wipe");
+  copy("playbook");
+  copy("themes", { filter: cleanPackagedThemeFile });
   // Use the separately managed pinned browser runtime; never copy a browser into the plugin.
   copy("scripts/lib");
   copyPackagedConfig(pkg);

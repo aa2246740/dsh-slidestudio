@@ -20,7 +20,7 @@ describe("OpenKimi visual pack", () => {
     const pack = verifyOpenKimiVisualPack(repoRoot);
     const generated = createOpenKimiVisualManifest(resolveOpenKimiVisualRoot(repoRoot));
     assert.deepEqual(generated, pack.manifest);
-    assert.equal(pack.manifest.files.length, 44);
+    assert.equal(pack.manifest.files.length, 16);
 
     for (const entry of pack.manifest.files) {
       const bytes = readOpenKimiVisualBytes(pack, entry.sourceId);
@@ -32,9 +32,9 @@ describe("OpenKimi visual pack", () => {
 
   it("resolves the selected preview by the same group/slug design id", () => {
     const pack = verifyOpenKimiVisualPack(repoRoot);
-    const entry = resolveOpenKimiDesignPreview(pack, "consulting/marine-blue-research");
-    assert.equal(entry.sourceId, openKimiVisualSourceId("consulting/marine-blue-research"));
-    assert.equal(entry.relativePath, "consulting/marine-blue-research.jpg");
+    const entry = resolveOpenKimiDesignPreview(pack, "consulting/atelier-mineral-daylight");
+    assert.equal(entry.sourceId, openKimiVisualSourceId("consulting/atelier-mineral-daylight"));
+    assert.equal(entry.relativePath, "consulting/atelier-mineral-daylight/preview-strip.jpg");
   });
 
   it("fails closed when the checked file set or bytes drift", () => {
@@ -46,12 +46,14 @@ describe("OpenKimi visual pack", () => {
     const manifestPath = path.join(tempRoot, "manifest.json");
     fs.writeFileSync(manifestPath, `${JSON.stringify(original)}\n`, "utf8");
 
-    fs.writeFileSync(path.join(copiedRoot, "consulting", "extra.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    const extraDir = path.join(copiedRoot, "consulting", "extra-theme");
+    fs.mkdirSync(extraDir, { recursive: true });
+    fs.writeFileSync(path.join(extraDir, "preview-strip.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
     assert.throws(
       () => verifyOpenKimiVisualPack(repoRoot, { sourceRoot: copiedRoot, manifestPath }),
       /file set mismatch/,
     );
-    fs.unlinkSync(path.join(copiedRoot, "consulting", "extra.jpg"));
+    fs.rmSync(extraDir, { recursive: true, force: true });
 
     fs.appendFileSync(path.join(copiedRoot, original.files[0]!.relativePath), "drift");
     assert.throws(

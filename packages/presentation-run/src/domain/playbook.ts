@@ -1,14 +1,15 @@
 /**
- * Load open-kimi SKILL + design_system + slides_categories as a local playbook.
- * Content only — never executes export_pptx.py / official iframe.
+ * Load native DSH SlideStudio playbook + clean-room themes + slides_categories.
+ * Content only — never executes external desktop export scripts or iframes.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { contrastRatio } from "@open-slidestudio/pptd-v2";
+import { resolveRepoRoot } from "../catalog.js";
 import { officialRecipesMarkdown } from "./playbook-recipes.js";
 
-export const DEFAULT_DESIGN_SYSTEM = "consulting/pine-green-strategy";
+export const DEFAULT_DESIGN_SYSTEM = "consulting/atelier-mineral-daylight";
 export const DEFAULT_CATEGORY = "analysis-decision";
 
 export type DesignSystemRef = {
@@ -38,7 +39,7 @@ export type PlaybookBundle = {
   palette: Palette;
 };
 
-const SKILL_REL = path.join("vendor", "open-kimi-ppt", "skill-1.2.0", "skills", "open-kimi-ppt");
+const SKILL_REL = "playbook";
 
 export function resolveSkillRoot(start = fileURLToPath(new URL("../../../../", import.meta.url))): string {
   const env = process.env.SLIDESTUDIO_SKILL_ROOT;
@@ -52,61 +53,93 @@ export function resolveSkillRoot(start = fileURLToPath(new URL("../../../../", i
     if (parent === dir) break;
     dir = parent;
   }
-  throw new Error(
-    "open-kimi skill not found (expected vendor/open-kimi-ppt/skill-1.2.0/skills/open-kimi-ppt). Set SLIDESTUDIO_SKILL_ROOT.",
-  );
+  throw new Error("SlideStudio playbook not found (expected playbook/SKILL.md). Set SLIDESTUDIO_SKILL_ROOT.");
 }
 
 export function listDesignSystems(skillRoot: string): DesignSystemRef[] {
   const root = path.join(skillRoot, "reference", "design_system");
   const found: DesignSystemRef[] = [];
-  if (!fs.existsSync(root)) return found;
-
-  for (const group of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!group.isDirectory()) continue;
-    const groupDir = path.join(root, group.name);
-    for (const child of fs.readdirSync(groupDir, { withFileTypes: true })) {
-      if (!child.isDirectory()) continue;
-      const childDir = path.join(groupDir, child.name);
-      // named folders: consulting/pine-green-strategy/design.md
-      const design = path.join(childDir, "design.md");
-      if (fs.existsSync(design)) {
-        found.push({ id: `${group.name}/${child.name}`, file: design });
-        continue;
-      }
-      // numbered English guides: 02_business/03/en/xuan-paper-annual.md
-      // These are the pinned themes the visual catalog exposes as extra/<slug>.
-      if (!/^\d{2}_/.test(group.name) || !/^\d{2}$/.test(child.name)) continue;
-      const enDir = path.join(childDir, "en");
-      if (!fs.existsSync(enDir)) continue;
-      for (const guide of fs.readdirSync(enDir, { withFileTypes: true })) {
-        if (!guide.isFile() || !guide.name.endsWith(".md")) continue;
-        const slug = guide.name.slice(0, -3);
-        found.push({ id: `extra/${slug}`, file: path.join(enDir, guide.name) });
+  if (fs.existsSync(root)) {
+    for (const group of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!group.isDirectory()) continue;
+      const groupDir = path.join(root, group.name);
+      for (const child of fs.readdirSync(groupDir, { withFileTypes: true })) {
+        if (!child.isDirectory()) continue;
+        const childDir = path.join(groupDir, child.name);
+        // named folders: consulting/atelier-mineral-daylight/design.md
+        const design = path.join(childDir, "design.md");
+        if (fs.existsSync(design)) {
+          found.push({ id: `${group.name}/${child.name}`, file: design });
+          continue;
+        }
+        // Optional numbered guides inside isolated test fixtures.
+        if (!/^\d{2}_/.test(group.name) || !/^\d{2}$/.test(child.name)) continue;
+        const enDir = path.join(childDir, "en");
+        if (!fs.existsSync(enDir)) continue;
+        for (const guide of fs.readdirSync(enDir, { withFileTypes: true })) {
+          if (!guide.isFile() || !guide.name.endsWith(".md")) continue;
+          const slug = guide.name.slice(0, -3);
+          found.push({ id: `extra/${slug}`, file: path.join(enDir, guide.name) });
+        }
       }
     }
   }
+  appendCleanRoomThemes(skillRoot, found);
+
   found.sort((a, b) => a.id.localeCompare(b.id));
   return found;
 }
 
-/** Hub tile slugs that are not playbook folder ids. */
+function resolveCleanRoomThemesRoot(skillRoot: string): string | undefined {
+  if (process.env.SLIDESTUDIO_SKILL_ROOT?.trim()) {
+    return path.join(skillRoot, "themes");
+  }
+  const sibling = path.resolve(skillRoot, "..", "themes");
+  if (fs.existsSync(sibling)) return sibling;
+  try {
+    return path.join(resolveRepoRoot(), "themes");
+  } catch {
+    return undefined;
+  }
+}
+
+function appendCleanRoomThemes(skillRoot: string, found: { id: string; file: string }[]): void {
+  const themesRoot = resolveCleanRoomThemesRoot(skillRoot);
+  if (!themesRoot || !fs.existsSync(themesRoot)) return;
+  for (const group of fs.readdirSync(themesRoot, { withFileTypes: true })) {
+    if (!group.isDirectory()) continue;
+    const groupDir = path.join(themesRoot, group.name);
+    for (const child of fs.readdirSync(groupDir, { withFileTypes: true })) {
+      if (!child.isDirectory()) continue;
+      const design = path.join(groupDir, child.name, "design.md");
+      const id = `${group.name}/${child.name}`;
+      if (fs.existsSync(design) && !found.some((item) => item.id === id)) {
+        found.push({ id, file: design });
+      }
+    }
+  }
+}
+
+/** Short slugs that map onto canonical clean-room theme ids. */
 const DESIGN_ALIASES: Record<string, string> = {
-  "finance/indigo": "consulting/indigo-due-diligence",
-  indigo: "consulting/indigo-due-diligence",
-  "consulting/moss-green": "consulting/moss-green-transformation",
-  "moss-green": "consulting/moss-green-transformation",
-  "consulting/color-bars": "consulting/pine-green-strategy",
-  "color-bars": "consulting/pine-green-strategy",
-  "finance/fresh-brand": "finance/honey-orange-memo",
-  "fresh-brand": "finance/honey-orange-memo",
-  "work/lead-grey": "work/warm-jade-annual-report",
-  "lead-grey": "work/warm-jade-annual-report",
-  "lead-gray": "work/warm-jade-annual-report",
-  "promo/orange-tech": "promotion/cream-collage",
-  "orange-tech": "promotion/cream-collage",
-  "academic/meridian": "academic/paper-white-courseware",
-  meridian: "academic/paper-white-courseware",
+  "consulting/atelier": "consulting/atelier-mineral-daylight",
+  atelier: "consulting/atelier-mineral-daylight",
+  "consulting/forest": "consulting/forest-transformation",
+  forest: "consulting/forest-transformation",
+  "enterprise/indigo": "enterprise/indigo-pulse-board",
+  indigo: "enterprise/indigo-pulse-board",
+  "work/verdigris": "work/verdigris-ledger-monthly",
+  verdigris: "work/verdigris-ledger-monthly",
+  "work/terracotta": "work/terracotta-warm-annual",
+  terracotta: "work/terracotta-warm-annual",
+  "promotion/basalt": "promotion/basalt-optics-keynote",
+  basalt: "promotion/basalt-optics-keynote",
+  "promotion/cobalt": "promotion/cobalt-product-launch",
+  cobalt: "promotion/cobalt-product-launch",
+  "academic/meridian": "academic/oxford-meridian-defense",
+  meridian: "academic/oxford-meridian-defense",
+  "academic/mochi": "academic/mochi-bento-workshop",
+  mochi: "academic/mochi-bento-workshop",
 };
 
 export function resolveDesignSystemFile(skillRoot: string, id: string): string {
@@ -136,80 +169,95 @@ export function resolveDesignSystemFile(skillRoot: string, id: string): string {
   );
 }
 
+const ACCENT_LABEL_PATTERNS = [
+  /`?#([0-9A-Fa-f]{6})`?[^\n]*`accent1`/i,
+  /Primary gold\s+#?([0-9A-Fa-f]{6})/i,
+  /Copper brown\s+#?([0-9A-Fa-f]{6})/i,
+  /Primary accent\s+#?([0-9A-Fa-f]{6})/i,
+  /secondary accent\s+#?([0-9A-Fa-f]{6})/i,
+];
+const TITLE_LABEL_PATTERNS = [
+  /`?#([0-9A-Fa-f]{6})`?[^\n]*`dk1`/i,
+  /Title color\s+#?([0-9A-Fa-f]{6})/i,
+  /\btitles?\s+#?([0-9A-Fa-f]{6})/i,
+];
+
+function firstLabeledHex(markdown: string, patterns: readonly RegExp[]): string | undefined {
+  for (const re of patterns) {
+    const m = markdown.match(re);
+    if (m) return `#${m[1]!.toUpperCase()}`;
+  }
+  return undefined;
+}
+
+function accessibleInk(candidates: readonly (string | undefined)[], background: string): string {
+  const hit = candidates.find((c): c is string => Boolean(c && contrastRatio(c, background) >= 4.5));
+  if (hit) return hit;
+  return contrastRatio("#111111", background) >= contrastRatio("#FFFFFF", background) ? "#111111" : "#FFFFFF";
+}
+
+function classifyHex(hex: string) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const span = Math.max(r, g, b) - Math.min(r, g, b);
+  const sat = span / 255;
+  let hue: "red" | "green" | "blue" | "neutral" | "other" = "other";
+  if (span < 24) hue = "neutral";
+  else if (g >= r && g >= b) hue = "green";
+  else if (b >= r && b >= g) hue = "blue";
+  else if (r >= g && r >= b) hue = "red";
+  return { hex, lum, sat, hue };
+}
+
 /** Pull a usable 6-color palette from a design.md hex soup. */
 export function extractPalette(markdown: string): Palette {
-  const hexes = [...markdown.matchAll(/#([0-9A-Fa-f]{6})\b/g)].map((m) => `#${m[1]!.toUpperCase()}`);
-  const unique = [...new Set(hexes)];
-  const scored = unique.map((hex) => {
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
-    const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-    const sat = (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
-    let hue: "red" | "green" | "blue" | "neutral" | "other" = "other";
-    const span = Math.max(r, g, b) - Math.min(r, g, b);
-    if (span < 24) hue = "neutral";
-    else if (g >= r && g >= b) hue = "green";
-    else if (b >= r && b >= g) hue = "blue";
-    else if (r >= g && r >= b) hue = "red";
-    return { hex, lum, sat, hue };
-  });
+  const unique = [...new Set([...markdown.matchAll(/#([0-9A-Fa-f]{6})\b/g)].map((m) => `#${m[1]!.toUpperCase()}`))];
+  const scored = unique.map(classifyHex);
 
   const lights = scored.filter((c) => c.lum > 0.85).sort((a, b) => b.lum - a.lum);
   const structural = scored
     .filter((c) => c.lum < 0.38 && c.sat > 0.15 && (c.hue === "green" || c.hue === "blue"))
     .sort((a, b) => a.lum - b.lum);
   const darks = scored.filter((c) => c.lum < 0.35 && c.sat > 0.15 && c.hue !== "red").sort((a, b) => a.lum - b.lum);
+  const anyDarks = scored.filter((c) => c.lum < 0.28).sort((a, b) => a.lum - b.lum);
   const accents = scored
     .filter((c) => c.lum >= 0.35 && c.lum <= 0.75 && c.sat > 0.25 && c.hue !== "red")
+    .sort((a, b) => b.sat - a.sat);
+  const warmAccents = scored
+    .filter((c) => c.lum >= 0.22 && c.lum <= 0.78 && c.sat > 0.22)
     .sort((a, b) => b.sat - a.sat);
   const midGray = scored.filter((c) => c.sat < 0.12 && c.lum > 0.25 && c.lum < 0.55).sort((a, b) => a.lum - b.lum);
   const reds = scored.filter((c) => c.hue === "red" && c.sat > 0.3).sort((a, b) => b.sat - a.sat);
 
-  const label = (re: RegExp): string | undefined => {
-    const m = markdown.match(re);
-    return m ? `#${m[1]!.toUpperCase()}` : undefined;
-  };
-  const labeledAccent =
-    label(/Primary gold\s+#?([0-9A-Fa-f]{6})/i) ??
-    label(/Copper brown\s+#?([0-9A-Fa-f]{6})/i) ??
-    label(/Primary accent\s+#?([0-9A-Fa-f]{6})/i) ??
-    label(/secondary accent\s+#?([0-9A-Fa-f]{6})/i);
-  const labeledDark = label(/Dark background\s+#?([0-9A-Fa-f]{6})/i);
-  const labeledTitle = label(/Title color\s+#?([0-9A-Fa-f]{6})/i) ?? label(/\btitles?\s+#?([0-9A-Fa-f]{6})/i);
+  const labeledAccent = firstLabeledHex(markdown, ACCENT_LABEL_PATTERNS);
+  const labeledDark = firstLabeledHex(markdown, [/Dark background\s+#?([0-9A-Fa-f]{6})/i]);
+  const labeledTitle = firstLabeledHex(markdown, TITLE_LABEL_PATTERNS);
 
-  const isCream = lights[0] ? lights[0].hex !== "#FFFFFF" : false;
   const background = lights[0]?.hex ?? "#FFFFFF";
+  const isCream = background !== "#FFFFFF";
   const text = midGray[0]?.hex ?? "#333333";
-  const primaryCandidate =
-    labeledTitle ??
-    structural[0]?.hex ??
-    darks[0]?.hex ??
-    labeledDark ??
-    (isCream && labeledAccent ? labeledAccent : "#03522C");
-  const primary =
-    [primaryCandidate, labeledTitle, structural[0]?.hex, darks[0]?.hex, labeledDark, text, "#111111", "#FFFFFF"].find(
-      (candidate): candidate is string => Boolean(candidate && contrastRatio(candidate, background) >= 4.5),
-    ) ?? (contrastRatio("#111111", background) >= contrastRatio("#FFFFFF", background) ? "#111111" : "#FFFFFF");
-  const accent = labeledAccent && labeledAccent !== primary ? labeledAccent : (accents[0]?.hex ?? "#29B974");
-
-  const mutedCandidate = midGray[1]?.hex ?? "#7E7E7E";
-  const muted =
-    contrastRatio(mutedCandidate, background) >= 4.5
-      ? mutedCandidate
-      : contrastRatio(text, background) >= 4.5
-        ? text
-        : contrastRatio("#111111", background) >= contrastRatio("#FFFFFF", background)
-          ? "#111111"
-          : "#FFFFFF";
-  return {
+  const primary = accessibleInk(
+    [
+      labeledTitle,
+      structural[0]?.hex,
+      darks[0]?.hex,
+      labeledDark,
+      isCream ? labeledAccent : undefined,
+      anyDarks[0]?.hex,
+      "#1B1A17",
+      text,
+    ],
     background,
-    text,
-    muted,
-    primary,
-    accent,
-    danger: reds[0]?.hex ?? "#E71C56",
-  };
+  );
+  const accent =
+    (labeledAccent && labeledAccent !== primary ? labeledAccent : undefined) ??
+    accents[0]?.hex ??
+    warmAccents.find((c) => c.hex !== primary)?.hex ??
+    "#C45C26";
+  const muted = accessibleInk([midGray[1]?.hex ?? "#7E7E7E", text], background);
+  return { background, text, muted, primary, accent, danger: reds[0]?.hex ?? "#E71C56" };
 }
 
 function skillExcerpt(skillRoot: string): string {

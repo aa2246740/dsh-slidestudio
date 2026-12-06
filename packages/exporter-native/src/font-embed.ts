@@ -11,17 +11,22 @@ import {
   type TextElement,
 } from "@open-slidestudio/pptd-v2";
 import { pinZipEntryDates } from "./export-timestamps.js";
+import { unwrapEotToTtf, wrapTtfAsEot } from "./font-eot.js";
+export { unwrapEotToTtf, wrapTtfAsEot };
 
-/** One vendored face of a family: a font file plus its css font-weight. */
+/** One vendored face of a family: a font file plus its css font-weight and optional style. */
 export type FontFaceSource = {
   weight: number;
   file: string;
+  style?: "normal" | "italic";
 };
 
 export type EmbeddedFontFace = {
   typeface: string;
-  /** OOXML slot weight: ≤500 → p:regular child, >500 → p:bold child. */
+  /** OOXML slot weight: ≤500 → regular/italic child, >500 → bold/boldItalic child. */
   weight: number;
+  /** OOXML 仅支持 regular/bold/italic/boldItalic 四个槽位；中间字重需注册独立字族名。 */
+  italic?: boolean;
   ttf: Buffer;
   glyphs: number;
 };
@@ -94,6 +99,8 @@ export function collectUsedText(project: PptdProject): {
   const families = new Set<string>();
   const charset = new Set<number>();
   for (let cp = 0x20; cp <= 0x7e; cp += 1) charset.add(cp);
+  // Chart value formatting emits U+2212 (Unicode minus) for negative numbers.
+  charset.add(0x2212);
 
   const theme = project.presentation.theme;
   for (const style of Object.values(theme?.textStyles ?? {})) {
@@ -188,7 +195,7 @@ function rewriteNameTable(
   name: Record<string, string | undefined>,
   family: string,
   index: number,
-  subFamily: "Regular" | "Bold" = "Regular",
+  subFamily: "Regular" | "Bold" | "Italic" | "Bold Italic" = "Regular",
 ): void {
   if (
     name.fontFamily === family &&
@@ -199,12 +206,13 @@ function rewriteNameTable(
   }
   const ascii =
     family.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || `EmbeddedFont${index}`;
+  const psSuffix = subFamily.replace(/\s+/g, "");
   name.fontFamily = family;
   name.preferredFamily = family;
   name.preferredSubFamily = subFamily;
   name.fontSubFamily = subFamily;
   name.fullName = subFamily === "Regular" ? family : `${family} ${subFamily}`;
-  name.postScriptName = `${ascii}-${subFamily}`;
+  name.postScriptName = `${ascii}-${psSuffix}`;
   const version = (name.version ?? "1.0").replace(/^version\s*/i, "");
   name.uniqueSubFamily = `${version};${family};${subFamily}`;
 }
@@ -228,12 +236,36 @@ function closestWeight(
   return best;
 }
 
+type FontSlotPick = {
+  entry: FontFaceSource;
+  subFamily: "Regular" | "Bold" | "Italic" | "Bold Italic";
+  weight: number;
+  italic: boolean;
+};
+
+function selectFontPicks(entries: FontFaceSource[]): FontSlotPick[] {
+  const normal = entries.filter((e) => e.style !== "italic");
+  const italic = entries.filter((e) => e.style === "italic");
+  const base = normal.length ? normal : entries;
+  const reg = closestWeight(base, 400, (w) => w <= 500) ?? base[0]!;
+  const bold = closestWeight(base, 700, (w) => w > 500);
+  const picks: FontSlotPick[] = [{ entry: reg, subFamily: "Regular", weight: 400, italic: false }];
+  if (bold && bold !== reg) picks.push({ entry: bold, subFamily: "Bold", weight: 700, italic: false });
+  if (!italic.length) return picks;
+  const ital = closestWeight(italic, 400, (w) => w <= 500) ?? italic[0];
+  const boldItal = closestWeight(italic, 700, (w) => w > 500);
+  if (ital && ital !== reg) picks.push({ entry: ital, subFamily: "Italic", weight: 400, italic: true });
+  if (boldItal && boldItal !== ital && boldItal !== bold) {
+    picks.push({ entry: boldItal, subFamily: "Bold Italic", weight: 700, italic: true });
+  }
+  return picks;
+}
+
 /**
  * Subset every used family that ships in fonts.css into real TTF payloads.
- * A family yields up to two faces: the regular slot (weight closest to 400
- * among ≤500, else the first entry) and the bold slot (closest to 700 among
- * >500, when a distinct face exists). Per-font failures never abort the
- * export — the family lands in `skipped`.
+ * OOXML supports up to four slots per embedded family: regular, bold, italic,
+ * and boldItalic. Per-font failures never abort the export — the family lands
+ * in `skipped`.
  */
 export async function buildEmbeddedFonts(
   project: PptdProject,
@@ -252,17 +284,7 @@ export async function buildEmbeddedFonts(
       plan.skipped.push({ typeface: family, reason: "not in fonts.css" });
       continue;
     }
-    const regularEntry = closestWeight(entries, 400, (w) => w <= 500) ?? entries[0]!;
-    const boldEntry = closestWeight(entries, 700, (w) => w > 500);
-    const picks: {
-      entry: FontFaceSource;
-      subFamily: "Regular" | "Bold";
-      weight: number;
-    }[] = [{ entry: regularEntry, subFamily: "Regular", weight: 400 }];
-    if (boldEntry && boldEntry !== regularEntry) {
-      picks.push({ entry: boldEntry, subFamily: "Bold", weight: 700 });
-    }
-    for (const pick of picks) {
+    for (const pick of selectFontPicks(entries)) {
       try {
         const file = path.isAbsolute(pick.entry.file)
           ? pick.entry.file
@@ -293,6 +315,7 @@ export async function buildEmbeddedFonts(
         plan.fonts.push({
           typeface: family,
           weight: pick.weight,
+          ...(pick.italic ? { italic: true } : {}),
           ttf,
           glyphs: Array.isArray(data.glyf) ? data.glyf.length : 0,
         });
@@ -319,8 +342,9 @@ export async function embedFontsIntoPptx(
   const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(buffer);
 
-  plan.fonts.forEach((font, index) => {
-    zip.file(`ppt/fonts/font${index + 1}.fntdata`, font.ttf);
+  const wrappedEots = plan.fonts.map((font) => wrapTtfAsEot(font.ttf, font.typeface, font.weight, font.italic === true));
+  wrappedEots.forEach((eot, index) => {
+    zip.file(`ppt/fonts/font${index + 1}.fntdata`, eot);
   });
 
   const ctFile = zip.file("[Content_Types].xml");
@@ -364,7 +388,10 @@ export async function embedFontsIntoPptx(
   if (!pres.includes("<p:embeddedFontLst")) {
     // One p:embeddedFont per family; each embedded face fills its weight slot
     // (≤500 regular, >500 bold) with its own rId/fntdata part.
-    const slotsByFamily = new Map<string, { regular?: number; bold?: number }>();
+    const slotsByFamily = new Map<
+      string,
+      { regular?: number; bold?: number; italic?: number; boldItalic?: number }
+    >();
     plan.fonts.forEach((font, index) => {
       const rid = maxRid + index + 1;
       let slots = slotsByFamily.get(font.typeface);
@@ -372,7 +399,13 @@ export async function embedFontsIntoPptx(
         slots = {};
         slotsByFamily.set(font.typeface, slots);
       }
-      if (font.weight > 500) {
+      if (font.italic) {
+        if (font.weight > 500) {
+          if (slots.boldItalic === undefined) slots.boldItalic = rid;
+        } else if (slots.italic === undefined) {
+          slots.italic = rid;
+        }
+      } else if (font.weight > 500) {
         if (slots.bold === undefined) slots.bold = rid;
       } else if (slots.regular === undefined) {
         slots.regular = rid;
@@ -385,6 +418,8 @@ export async function embedFontsIntoPptx(
           `<p:embeddedFont><p:font typeface="${escapeXmlAttr(typeface)}"/>` +
           (regular !== undefined ? `<p:regular r:id="rId${regular}"/>` : "") +
           (slots.bold !== undefined ? `<p:bold r:id="rId${slots.bold}"/>` : "") +
+          (slots.italic !== undefined ? `<p:italic r:id="rId${slots.italic}"/>` : "") +
+          (slots.boldItalic !== undefined ? `<p:boldItalic r:id="rId${slots.boldItalic}"/>` : "") +
           `</p:embeddedFont>`
         );
       })
@@ -407,10 +442,10 @@ export async function embedFontsIntoPptx(
   })) as Buffer;
   return {
     data,
-    embedded: plan.fonts.map((font) => ({
+    embedded: plan.fonts.map((font, index) => ({
       typeface: font.typeface,
       weight: font.weight,
-      bytes: font.ttf.byteLength,
+      bytes: wrappedEots[index]!.byteLength,
       glyphs: font.glyphs,
     })),
   };

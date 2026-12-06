@@ -8,7 +8,9 @@
   background: var(--n-850);
   color: var(--n-0);
   box-shadow: 0 6px 18px rgb(var(--shadow-rgb) / 0.18);
-  font: 500 12px/1.35 MiSans, "Noto Sans SC", sans-serif;
+  font:
+    500 12px/1.35 "Noto Sans SC",
+    sans-serif;
   letter-spacing: 0;
   text-align: center;
   white-space: nowrap;
@@ -16,7 +18,9 @@
   animation: tooltip-in 110ms ease-out both;
 }
 
-.ui-tooltip[hidden] { display: none; }
+.ui-tooltip[hidden] {
+  display: none;
+}
 
 .ui-tooltip::after {
   content: "";
@@ -40,10 +44,18 @@
 }
 
 @keyframes tooltip-in {
-  from { opacity: 0; transform: translateY(2px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ui-tooltip { animation: none; }
+  .ui-tooltip {
+    animation: none;
+  }
 }

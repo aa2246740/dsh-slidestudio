@@ -2,8 +2,16 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { exportProjectToPptx, validateExportReport, type ExportResult } from "@open-slidestudio/exporter-native";
+import {
+  collectUsedText,
+  exportProjectToPptx,
+  validateExportReport,
+  type ExportResult,
+  type FontEmbedOptions,
+  type FontFaceSource,
+} from "@open-slidestudio/exporter-native";
 import { calculateMaterialFingerprint, loadProject, withProjectWriteLock } from "@open-slidestudio/pptd-v2";
+import { resolveRepoRoot } from "./catalog.js";
 import { inspectRunLedger, readRunLedger, recordExportSucceeded } from "./domain/run-ledger.js";
 import { writeFileAtomic, writeJsonAtomic } from "./domain/atomic-file.js";
 import type { CommandContext, ExecutionDelivery, WriteAuthorityRunner } from "./types.js";
@@ -11,6 +19,50 @@ import { runWithWriteAuthority } from "./write-authority.js";
 
 function sha256(bytes: Buffer): string {
   return crypto.createHash("sha256").update(bytes).digest("hex");
+}
+
+function parseBundledFontFamilies(fontsCssPath: string): Map<string, FontFaceSource[]> {
+  const css = fs.readFileSync(fontsCssPath, "utf8");
+  const families = new Map<string, FontFaceSource[]>();
+  for (const match of css.matchAll(/@font-face\s*\{([\s\S]*?)\}/g)) {
+    const block = match[1] ?? "";
+    const fam = /font-family:\s*(?:"([^"]+)"|'([^']+)'|([^;]+))\s*;/.exec(block);
+    const src = /src:\s*url\(["']?([^"')]+)["']?\)/.exec(block);
+    if (!fam || !src?.[1]) continue;
+    const family = String(fam[1] ?? fam[2] ?? fam[3] ?? "").trim();
+    if (!family) continue;
+    const weightMatch = /font-weight:\s*(\d+)/.exec(block);
+    const style = /font-style:\s*italic\b/i.test(block) ? "italic" : undefined;
+    const file = path.resolve(path.dirname(fontsCssPath), src[1].trim());
+    if (!fs.existsSync(file)) continue;
+    const list = families.get(family) ?? [];
+    list.push({ weight: weightMatch ? Number(weightMatch[1]) : 400, file, ...(style ? { style } : {}) });
+    families.set(family, list);
+  }
+  return families;
+}
+
+/**
+ * Only attach bundled font subsetting when the deck actually names at least one
+ * bundled family in apps/native-web/public/fonts.css; pure Office-font decks
+ * remain untouched.
+ */
+function resolveBundledEmbedFonts(projectDir: string): FontEmbedOptions | undefined {
+  let repoRoot: string;
+  try {
+    repoRoot = resolveRepoRoot();
+  } catch {
+    return undefined;
+  }
+  const fontsCss = path.join(repoRoot, "apps", "native-web", "public", "fonts.css");
+  const fontsDir = path.join(repoRoot, "apps", "native-web", "public", "fonts");
+  if (!fs.existsSync(fontsCss) || !fs.existsSync(fontsDir)) return undefined;
+  const families = parseBundledFontFamilies(fontsCss);
+  if (!families.size) return undefined;
+  const used = collectUsedText(loadProject(projectDir));
+  const needsEmbed = [...used.families].some((family) => families.has(family));
+  if (!needsEmbed) return undefined;
+  return { fontsDir, families };
 }
 
 export function readVerifiedDelivery(root: string): ExecutionDelivery | null {
@@ -158,7 +210,8 @@ export async function exportEditablePptx(
   // Phase 2: Outside the lock, run asynchronous export on the snapshot.
   let exportResult: ExportResult;
   try {
-    exportResult = await exportProjectToPptx(prep.snapDir);
+    const embedFonts = resolveBundledEmbedFonts(prep.snapDir);
+    exportResult = await exportProjectToPptx(prep.snapDir, embedFonts ? { embedFonts } : undefined);
   } catch (err) {
     return {
       ok: false,

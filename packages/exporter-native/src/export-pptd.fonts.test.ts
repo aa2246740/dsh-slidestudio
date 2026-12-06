@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createEmptyProject, listComposedPage, saveProject, titleOnlyCoverPage } from "@open-slidestudio/pptd-v2";
 import { exportProjectToPptx } from "./export-pptd.js";
-import { buildEmbeddedFonts, collectUsedText, fsTypeRestricted, sfntFsType } from "./font-embed.js";
+import { buildEmbeddedFonts, collectUsedText, fsTypeRestricted, sfntFsType, unwrapEotToTtf } from "./font-embed.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const FONTS_CSS = path.join(repoRoot, "apps/native-web/public/fonts.css");
@@ -73,6 +73,10 @@ describe("export-native embedded fonts", () => {
     assert.doesNotMatch(pres, /embedTrueTypeFonts/);
     assert.equal(result.report.embeddedFonts, undefined);
     assert.equal(result.report.skippedFonts, undefined);
+    assert.ok(
+      collectUsedText(project).charset.has(0x2212),
+      "collectUsedText seeds U+2212 so negative chart labels never fall back",
+    );
   });
 
   it("embeds a subsetted TTF and wires content types, rels, and embeddedFontLst", async () => {
@@ -83,7 +87,7 @@ describe("export-native embedded fonts", () => {
         elementId: "t1",
         elementType: "text",
         bounds: [60, 60, 500, 80],
-        content: { text: "门店深度复盘报告", fontSize: 32, fontFamily: "MiSans" },
+        content: { text: "门店深度复盘报告", fontSize: 32, fontFamily: "Noto Sans SC" },
       },
       {
         elementId: "t2",
@@ -97,7 +101,7 @@ describe("export-native embedded fonts", () => {
     const result = await exportProjectToPptx(project, fontEmbedOpts());
     const embedded = result.report.embeddedFonts ?? [];
     const faces = embedded.map((f) => f.typeface);
-    assert.ok(faces.includes("MiSans"), `MiSans embedded: ${faces}`);
+    assert.ok(faces.includes("Noto Sans SC"), `Noto Sans SC embedded: ${faces}`);
     assert.ok(faces.includes("Unna"), `Unna embedded: ${faces}`);
 
     const { default: JSZip } = await import("jszip");
@@ -111,10 +115,14 @@ describe("export-native embedded fonts", () => {
     assert.equal(parts.length, embedded.length);
     const first = await zip.file("ppt/fonts/font1.fntdata")?.async("uint8array");
     assert.ok(first);
-    const magic = Buffer.from(first.slice(0, 4)).toString("hex").toUpperCase();
+    const firstBuf = Buffer.from(first);
+    assert.equal(firstBuf.readUInt16LE(34), 0x504c, "fntdata carries EOT 0x504C magic header");
+    assert.equal(firstBuf.readUInt32LE(0), firstBuf.byteLength, "EOT header size matches fntdata length");
+    const firstTtf = unwrapEotToTtf(first);
+    const magic = firstTtf.subarray(0, 4).toString("hex").toUpperCase();
     assert.ok(
-      magic === "00010000" || Buffer.from(first.slice(0, 4)).toString("ascii") === "OTTO",
-      `fntdata starts with a sfnt magic, got ${magic}`,
+      magic === "00010000" || firstTtf.subarray(0, 4).toString("ascii") === "OTTO",
+      `unwrapped fntdata payload starts with a sfnt magic, got ${magic}`,
     );
 
     const pres = await zip.file("ppt/presentation.xml")?.async("string");
@@ -133,20 +141,20 @@ describe("export-native embedded fonts", () => {
     const fontRels = rels.match(/relationships\/font/g) ?? [];
     assert.equal(fontRels.length, embedded.length);
 
-    // The embedded subset reparses and still covers the deck's CJK text.
+    // The embedded subset reparses (after unwrapping EOT) and still covers the deck's CJK text.
     const { Font } = await import("fonteditor-core");
-    const fontIndex = faces.indexOf("MiSans");
-    const misans = await zip.file(`ppt/fonts/font${fontIndex + 1}.fntdata`)!.async("uint8array");
-    const reparsed = Font.create(Buffer.from(misans), { type: "ttf" }).get();
+    const fontIndex = faces.indexOf("Noto Sans SC");
+    const notoSans = await zip.file(`ppt/fonts/font${fontIndex + 1}.fntdata`)!.async("uint8array");
+    const reparsed = Font.create(unwrapEotToTtf(notoSans), { type: "ttf" }).get();
     for (const ch of "门店深度复盘报告") {
       assert.ok(reparsed.cmap[ch.codePointAt(0)!], `cmap covers U+${ch.codePointAt(0)!.toString(16)} (${ch})`);
     }
 
     // A CJK source is megabytes of woff2; the subset must be tiny.
-    const misansWoff2 = fs.statSync(path.join(FONTS_DIR, "MiSans.woff2")).size;
+    const notoWoff2 = fs.statSync(path.join(FONTS_DIR, "NotoSansSC-400.woff2")).size;
     assert.ok(
-      misans.byteLength < misansWoff2 / 10,
-      `subset ${misans.byteLength} should be far below source ${misansWoff2}`,
+      notoSans.byteLength < notoWoff2 / 10,
+      `subset ${notoSans.byteLength} should be far below source ${notoWoff2}`,
     );
   });
 
@@ -164,7 +172,7 @@ describe("export-native embedded fonts", () => {
         elementId: "t2",
         elementType: "text",
         bounds: [60, 140, 400, 60],
-        content: { text: "副标题", fontSize: 20, fontFamily: "MiSans" },
+        content: { text: "副标题", fontSize: 20, fontFamily: "Noto Sans SC" },
       },
     ];
     saveProject(project);
@@ -175,8 +183,8 @@ describe("export-native embedded fonts", () => {
     assert.ok(arial, `Arial should be skipped: ${JSON.stringify(skipped)}`);
     assert.match(arial.reason, /fonts\.css/);
     assert.ok(
-      (result.report.embeddedFonts ?? []).some((f) => f.typeface === "MiSans"),
-      "MiSans still embeds alongside the skip",
+      (result.report.embeddedFonts ?? []).some((f) => f.typeface === "Noto Sans SC"),
+      "Noto Sans SC still embeds alongside the skip",
     );
   });
 
@@ -260,7 +268,7 @@ describe("export-native embedded fonts", () => {
   it("refuses fonts whose fsType marks Restricted License embedding", async () => {
     const { woff2 } = await import("fonteditor-core");
     await woff2.init();
-    const src = fs.readFileSync(path.join(FONTS_DIR, "MiSans.woff2"));
+    const src = fs.readFileSync(path.join(FONTS_DIR, "NotoSansSC-400.woff2"));
     const ttf = Buffer.from(woff2.decode(src));
     // Patch OS/2 fsType (offset +8 inside the table) to Restricted License.
     const numTables = ttf.readUInt16BE(4);
@@ -279,7 +287,7 @@ describe("export-native embedded fonts", () => {
     const tmpFonts = fs.mkdtempSync(path.join(os.tmpdir(), "exp-fonts-restricted-"));
     // A raw sfnt passes the decoder unchanged, so the patched fsType reaches
     // the license gate without a slow woff2 re-encode.
-    const patchedTtf = path.join(tmpFonts, "MiSans.ttf");
+    const patchedTtf = path.join(tmpFonts, "RestrictedCJK.ttf");
     fs.writeFileSync(patchedTtf, ttf);
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exp-fonts-restricted-proj-"));
@@ -289,19 +297,19 @@ describe("export-native embedded fonts", () => {
         elementId: "t1",
         elementType: "text",
         bounds: [60, 60, 400, 60],
-        content: { text: "受限嵌入", fontSize: 24, fontFamily: "MiSans" },
+        content: { text: "受限嵌入", fontSize: 24, fontFamily: "RestrictedCJK" },
       },
     ];
     saveProject(project);
 
     const plan = await buildEmbeddedFonts(
       project,
-      new Map([["MiSans", [{ weight: 400, file: patchedTtf }]]]),
+      new Map([["RestrictedCJK", [{ weight: 400, file: patchedTtf }]]]),
       tmpFonts,
     );
     assert.equal(plan.fonts.length, 0);
-    const skip = plan.skipped.find((s) => s.typeface === "MiSans");
-    assert.ok(skip, "MiSans skipped");
+    const skip = plan.skipped.find((s) => s.typeface === "RestrictedCJK");
+    assert.ok(skip, "RestrictedCJK skipped");
     assert.match(skip.reason, /license/i);
   });
 
@@ -338,5 +346,133 @@ describe("export-native embedded fonts", () => {
       assert.ok(charset.has(ch.codePointAt(0)!));
     }
     assert.ok(charset.has(0x41), "ASCII seeded");
+  });
+
+  it("embeds all five bundled OFL CJK families with real Regular+Bold slots and valid glyph outlines", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exp-fonts-cjk-ofl-"));
+    const project = projectWithCover(dir, "中文双语字体嵌入验证");
+    project.pages[0]!.page.elements = [
+      {
+        elementId: "serif",
+        elementType: "text",
+        bounds: [60, 40, 800, 70],
+        content: {
+          text: "守正，然后致远：家族办公室资产配置",
+          fontSize: 32,
+          bold: true,
+          fontFamily: { latin: "Playfair Display", ea: "Noto Serif SC" },
+        },
+      },
+      {
+        elementId: "black",
+        elementType: "text",
+        bounds: [60, 130, 800, 70],
+        content: {
+          text: "听见空间 · 混响 1.8 秒",
+          fontSize: 36,
+          bold: true,
+          fontFamily: { latin: "Space Grotesk", ea: "Noto Sans SC Black" },
+        },
+      },
+      {
+        elementId: "kai",
+        elementType: "text",
+        bounds: [60, 220, 800, 60],
+        content: {
+          text: "慢慢来，比较快——把手艺做好",
+          fontSize: 28,
+          fontFamily: { latin: "Space Grotesk", ea: "LXGW WenKai Lite" },
+        },
+      },
+      {
+        elementId: "smiley",
+        elementType: "text",
+        bounds: [60, 300, 800, 60],
+        content: {
+          text: "30ms 边缘运行时今日发布",
+          fontSize: 32,
+          bold: true,
+          fontFamily: { latin: "Space Grotesk", ea: "Smiley Sans" },
+        },
+      },
+      {
+        elementId: "body",
+        elementType: "text",
+        bounds: [60, 390, 800, 80],
+        content: {
+          text: "年化回报 8.4%，最大回撤 −3.1%，喆堃标准汉字覆盖完整。",
+          fontSize: 16,
+          fontFamily: { latin: "Inter", ea: "Noto Sans SC" },
+        },
+      },
+    ];
+    saveProject(project);
+
+    const result = await exportProjectToPptx(project, fontEmbedOpts());
+    assert.deepEqual(result.report.skippedFonts ?? [], [], "zero bundled CJK/Latin faces skipped");
+    const embedded = result.report.embeddedFonts ?? [];
+    for (const family of ["Noto Sans SC", "Noto Sans SC Black", "Noto Serif SC", "Smiley Sans"]) {
+      const weights = embedded
+        .filter((f) => f.typeface === family)
+        .map((f) => f.weight)
+        .sort((a, b) => a - b);
+      assert.deepEqual(weights, [400, 700], `${family} embeds both Regular and Bold EOT slots`);
+    }
+    const wenkaiWeights = embedded.filter((f) => f.typeface === "LXGW WenKai Lite").map((f) => f.weight);
+    assert.deepEqual(wenkaiWeights, [400], "LXGW WenKai Lite embeds Regular EOT slot");
+
+    const { default: JSZip } = await import("jszip");
+    const { Font } = await import("fonteditor-core");
+    const zip = await JSZip.loadAsync(result.data);
+    for (const family of ["Noto Serif SC", "Noto Sans SC", "Noto Sans SC Black", "LXGW WenKai Lite", "Smiley Sans"]) {
+      const idx = embedded.findIndex((f) => f.typeface === family);
+      assert.ok(idx >= 0, `${family} present in embeddedFonts`);
+      const part = await zip.file(`ppt/fonts/font${idx + 1}.fntdata`)!.async("uint8array");
+      const reparsed = Font.create(unwrapEotToTtf(part), { type: "ttf" }).get();
+      for (const ch of "守正听见慢慢边缘年化") {
+        assert.ok(reparsed.cmap[ch.codePointAt(0)!], `${family} subset covers ${ch}`);
+      }
+      assert.ok(part.byteLength < 250_000, `${family} subset ${part.byteLength}B stays compact`);
+    }
+    // 校验 EOT 头保留字体自身 OS/2 usWeightClass（Noto Sans SC Black 为 900），不强行覆写为 400。
+    const blackIdx = embedded.findIndex((f) => f.typeface === "Noto Sans SC Black");
+    const blackEot = Buffer.from(await zip.file(`ppt/fonts/font${blackIdx + 1}.fntdata`)!.async("uint8array"));
+    assert.equal(blackEot.readUInt32LE(28), 900, "EOT header Weight preserves OS/2 usWeightClass 900");
+  });
+
+  it("embeds italic and boldItalic slots in ECMA-376 order when italic font faces are declared", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exp-fonts-italic-"));
+    const project = projectWithCover(dir, "Italic Slots");
+    project.pages[0]!.page.elements = [
+      {
+        elementId: "t1",
+        elementType: "text",
+        bounds: [40, 40, 500, 60],
+        content: { text: "Hello Italic", fontSize: 24, italic: true, fontFamily: "Inter" },
+      },
+    ];
+    saveProject(project);
+    const fontsDir = path.join(repoRoot, "apps/native-web/public/fonts");
+    const families = new Map([
+      [
+        "Inter",
+        [
+          { weight: 400, file: "Inter-Latin-400.woff2", style: "normal" as const },
+          { weight: 700, file: "Inter-Latin-700.woff2", style: "normal" as const },
+          { weight: 400, file: "Inter-Latin-400.woff2", style: "italic" as const },
+          { weight: 700, file: "Inter-Latin-700.woff2", style: "italic" as const },
+        ],
+      ],
+    ]);
+    const result = await exportProjectToPptx(project, { embedFonts: { fontsDir, families } });
+    const { default: JSZip } = await import("jszip");
+    const zip = await JSZip.loadAsync(result.data);
+    const pres = await zip.file("ppt/presentation.xml")!.async("string");
+    assert.match(
+      pres,
+      /<p:embeddedFont><p:font typeface="Inter"\/><p:regular r:id="rId\d+"\/><p:bold r:id="rId\d+"\/><p:italic r:id="rId\d+"\/><p:boldItalic r:id="rId\d+"\/><\/p:embeddedFont>/,
+    );
+    const italicEot = Buffer.from(await zip.file("ppt/fonts/font3.fntdata")!.async("uint8array"));
+    assert.equal(italicEot.readUInt8(27), 1, "EOT Italic flag set on italic slot");
   });
 });

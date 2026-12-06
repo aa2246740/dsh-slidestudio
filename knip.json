@@ -1,5 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreBinaries": ["soffice", "pdffonts", "pdftoppm"],
   "workspaces": {
     ".": {
       "entry": ["scripts/**/*.mjs", "*.config.mjs"],

@@ -16,7 +16,7 @@ type Json = Record<string, unknown>;
 
 const MATERIAL_ID = "11111111-1111-1111-1111-111111111111-brand.pptx";
 const SOURCE_ID = `material:${MATERIAL_ID}`;
-const PACK = "finance/black-gold-ledger";
+const PACK = "finance/obsidian-gold-ledger";
 const ELLIPSE_COLOR = "#12AB34";
 const LINE_COLOR = "#7A33CC";
 const CUSTOM_COLOR = "#33AACC";

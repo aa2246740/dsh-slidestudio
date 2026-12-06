@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { writeFileAtomic } from "./atomic-file.js";
 import { mediaId } from "./media-store.js";
 import { installSvgGradientSampler, type SvgGradientSampler } from "./page-raster-gradient.js";
+import { checkSlideFontsReady } from "./page-raster-fonts.js";
 import {
   repoPlaywrightRuntimeFile,
   resolvePlaywrightRuntime,
@@ -170,6 +171,7 @@ export type RasterPage = {
 
 export async function readRenderedLayout(page: RasterPage): Promise<PageLayoutDiagnostics> {
   await page.evaluate(installSvgGradientSampler);
+  const fontsReady = await page.evaluate(checkSlideFontsReady);
   const snapshot = await page.evaluate<RenderedLayoutSnapshot>(async () => {
     const fonts = document.fonts;
     if (fonts) await fonts.ready;
@@ -178,11 +180,6 @@ export async function readRenderedLayout(page: RasterPage): Promise<PageLayoutDi
       return { slideWidth: 0, slideHeight: 0, fontsReady: false, nodes: [] };
     }
     const slideRect = slide.getBoundingClientRect();
-    const fontNodes = Array.from(slide.querySelectorAll(".el.text, .el.chart text, .el.table td, .el.table th"));
-    const fontsReady =
-      !fonts ||
-      (fonts.status === "loaded" &&
-        fontNodes.every((node) => fonts.check(`12px ${getComputedStyle(node).fontFamily}`)));
     type Rgba = { r: number; g: number; b: number; a: number };
     const parseColor = (value: string): Rgba | undefined => {
       const match = value.match(/rgba?\(\s*([\d.]+)[, ]+\s*([\d.]+)[, ]+\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
@@ -640,11 +637,11 @@ export async function readRenderedLayout(page: RasterPage): Promise<PageLayoutDi
     return {
       slideWidth: slideRect.width,
       slideHeight: slideRect.height,
-      fontsReady,
+      fontsReady: true,
       nodes: Array.from(slide.querySelectorAll<HTMLElement>(".el")).map((node) => renderedNodeSnapshot(node)),
     };
   });
-  return assessRenderedLayout(snapshot);
+  return assessRenderedLayout({ ...snapshot, fontsReady: snapshot.fontsReady && fontsReady });
 }
 
 async function shotWithReuse(opts: {

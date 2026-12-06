@@ -19,10 +19,10 @@ import type { SkillPageInput } from "./skill-pages.js";
  * effective authority the Host and the run ledger use, not from the Hub pack that
  * runtime.json keeps as history.
  */
-const HUB_PACK = "work/warm-jade-annual-report";
-const HUB_ONLY = "#FDC356";
-const CHOSEN_PACK = "consulting/pine-green-strategy";
-const CHOSEN_ONLY = "#03522C";
+const HUB_PACK = "work/verdigris-ledger-monthly";
+const HUB_ONLY = "#0D5C54";
+const CHOSEN_PACK = "enterprise/slate-executive-strategy";
+const CHOSEN_ONLY = "#0F3D3C";
 const ATTACHMENT_ACCENT = "#C00000";
 const BRIEF = "向团队说明合成项目进展和下一步";
 
@@ -232,7 +232,7 @@ it("a state without a project root keeps the playbook pack", () => {
 });
 
 const COURSEWARE_BRIEF = "做一份教学课件，介绍合成协作流程";
-const CROSS_FAMILY_PACK = "finance/honey-orange-memo";
+const CROSS_FAMILY_PACK = "finance/burgundy-equity-research";
 
 /** Courseware that opened self-directed (no Hub pack); `authority` is a later style decision. */
 function coursewareProject(t: TestContext, authority?: string): string {

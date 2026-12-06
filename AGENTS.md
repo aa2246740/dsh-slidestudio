@@ -51,6 +51,8 @@ Choose the smallest relevant check before running broader gates:
 | Native package suite                      | `npm run test:native`                                                                           |
 | Editor/server and DOM tests               | `npm test -w @open-slidestudio/native-web`                                                      |
 | Editor control inventory                  | `npm run oracle:validate`                                                                       |
+| PPTX EOT fonts, LibreOffice & pixel diff  | `npm run verify:pptx-parity -- --schema` (pass `--skip-browser` without Chromium)               |
+| Strict ECMA-376 OOXML schema (.NET SDK)   | `npm run verify:ooxml -- <path/to/deck.pptx>`                                                   |
 | Production boundaries                     | `npm run verify:no-fake-path && npm run verify:no-kimi-runtime && npm run verify:no-intranet`   |
 
 Package TypeScript tests compile themselves; build native dependencies before
@@ -77,9 +79,12 @@ confirms all staged paths belong to the docs-only whitelist (`README*.md`,
 `INSTALL-DSH.md`, `AGENTS.md`, `LEGACY.md`, `dsh-slidestudio/README.md`, safe
 `docs/**/*.md` excluding `docs/editor-oracle/**` and `docs/api/**`, and
 `docs/media/**` images), the hook exits cleanly without running the full build.
-For any other change it runs the full build (needed for legacy declarations),
-quality baselines, generated-doc freshness, type checking, critical-interface
-coverage, and offline workspace tests. Failures block the commit. Reinstall the
+For any other change, `pre-commit` runs `build:native`, quality baselines, and
+generated-doc freshness (set `SLIDESTUDIO_PRECOMMIT_FULL=1` to run the legacy
+build, type checking, coverage, and full offline workspace tests at commit time),
+while `pre-push` enforces the full build, type checking, critical-interface
+coverage, and offline workspace tests before anything leaves the machine.
+Failures block the hook. Reinstall the
 hook with `npm run prepare` if needed; check any existing custom Git hooks before
 changing `core.hooksPath`. The two `.mjs` apps have real `checkJs` type checking
 via `npm run quality:types` (`--record-baseline` only after a justified toolchain
@@ -114,7 +119,8 @@ For plugin packaging or a real Harness integration, read `INSTALL-DSH.md`.
 - `packages/slides-mcp` — host-agnostic MCP server (stdio + loopback HTTP) over the canonical slide tools; external-agent skill in `skills/slidestudio/SKILL.md` (see `docs/architecture/slides-mcp.md`)
 - `packages/agent-harness` — offline generate tools timeline
 - `docs/wayfinder/`, `docs/editor-oracle/`, `docs/specs/` — law
-- `vendor/open-kimi-ppt/` — pinned skill note
+- `playbook/` — native DSH SlideStudio workflow & PPTD reference docs (pure SIL OFL 1.1 fonts)
+- `themes/` — 16 clean-room design systems (`design.md`, `preview-strip.jpg`, `slices/`, bespoke `assets/`)
 
 ### Legacy (do not extend as SSOT)
 

@@ -1310,6 +1310,26 @@ function paintSlide(target, m, opts = {}) {
     } else if (el.type === "table" && el.tableRows) {
       const table = document.createElement("table");
       table.className = "el-table";
+      /** @param {unknown} hex */
+      const hexLum = (hex) => {
+        if (typeof hex !== "string") return null;
+        const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+        if (!m) return null;
+        const n = parseInt(m[1], 16);
+        const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => {
+          const v = c / 255;
+          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const cellLums = el.tableRows
+        .flat()
+        .map((c) => hexLum(c.fill))
+        .filter((v) => v !== null);
+      const isDarkTable = cellLums.length > 0 && cellLums.filter((v) => v < 0.25).length * 2 >= cellLums.length;
+      const tableBorderColor = el.border?.color || (isDarkTable ? "#27303A" : "");
+      if (isDarkTable) table.style.background = "transparent";
+      if (el.fontFamily) table.style.fontFamily = el.fontFamily;
       el.tableRows.forEach((row, ri) => {
         const tr = document.createElement("tr");
         row.forEach((cell, ci) => {
@@ -1318,6 +1338,9 @@ function paintSlide(target, m, opts = {}) {
           if (cell.bold) td.style.fontWeight = "700";
           if (cell.color) td.style.color = cell.color;
           if (cell.fill) td.style.background = cell.fill;
+          const cellLum = hexLum(cell.fill);
+          const cellBorderColor = tableBorderColor || (cellLum !== null && cellLum < 0.25 ? "#27303A" : "");
+          if (cellBorderColor) td.style.borderColor = cellBorderColor;
           if (cell.rowSpan) td.rowSpan = cell.rowSpan;
           if (cell.colSpan) td.colSpan = cell.colSpan;
           if (cell.align?.[0]) td.style.textAlign = cell.align[0];
@@ -6895,7 +6918,7 @@ $("slide")?.addEventListener("pointerdown", (ev) => {
 
 const q = new URLSearchParams(location.search);
 const genBrief = q.get("generate");
-const genDesign = q.get("design") || "consulting/pine-green-strategy";
+const genDesign = q.get("design") || "consulting/atelier-mineral-daylight";
 const genCategory = q.get("category") || "analysis-decision";
 if (genBrief != null && genBrief !== "") {
   showWorkChat({ focusComposer: false });

@@ -33,7 +33,7 @@ describe("template design source gates", () => {
     const state: AgentToolState = {
       brief: "做一份公司介绍",
       playbook: loadPlaybook({
-        designSystemId: "consulting/pine-green-strategy",
+        designSystemId: "consulting/forest-transformation",
         hostDefaults: false,
       }),
       todos: [],
@@ -227,7 +227,7 @@ describe("template design source gates", () => {
 
     const mixedArgs = {
       slidePlan: plan(),
-      adoptedSourceIds: [SOURCE_ID, "consulting/pine-green-strategy"],
+      adoptedSourceIds: [SOURCE_ID, "consulting/forest-transformation"],
     };
     const mixedFirst = await run.execute(
       { name: "commit_design", args: mixedArgs },

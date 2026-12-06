@@ -8,6 +8,7 @@ import {
   fillPageNumberTokens,
   fontCss,
   isPlainRectShape,
+  resolveTableFontPair,
   resolveTextStyle,
   resolvedLineBorder,
   tableCellSolidHex,
@@ -264,6 +265,7 @@ export function renderModel(session: CanvasSession) {
       return {
         ...base,
         table: true,
+        fontFamily: fontCss(resolveTableFontPair(theme, page.elements)),
         columnWidths: tb.columnWidths,
         tableRows: tb.rows.map((row) =>
           row.map((c) => ({
@@ -330,6 +332,7 @@ export function renderModel(session: CanvasSession) {
     themeColors: theme?.colors ?? {},
     // Table rules and chart chrome switch to the neutral set only for palette-adopted decks.
     neutralChrome: theme?.neutralChrome === true,
+    ...(theme?.chartChrome ? { chartChrome: theme.chartChrome } : {}),
     animations: page.animations ?? [],
     layoutPanel: layoutPanel(session),
   };

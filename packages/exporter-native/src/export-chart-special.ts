@@ -6,7 +6,6 @@
  */
 import type PptxGenJS from "pptxgenjs";
 import {
-  CHART_FONT_FACE,
   CHART_TEXT_PX,
   chartLayout,
   formatChartValue,
@@ -84,6 +83,7 @@ export function mapWaterfallChart(
   catPt: number,
   labelPt: number,
   axisTitlePt: number,
+  fontFace: string,
 ): void {
   const [x, y, w, h] = el.bounds;
   const model = waterfallChartModel(el);
@@ -113,6 +113,15 @@ export function mapWaterfallChart(
     },
   ];
   const valueRange = Math.max(1e-9, model.valueMax - model.valueMin);
+  const palette = Array.isArray(el.colors) ? el.colors : [];
+  const wfHex = (value: string | undefined, fallback: string) =>
+    value && /^#?[0-9a-fA-F]{6}$/.test(value.trim()) ? value.trim().replace(/^#/, "").toUpperCase() : fallback;
+  const chartColors = [
+    "transparent",
+    wfHex(palette[0], "10B981"),
+    wfHex(palette[1], "EF4444"),
+    wfHex(palette[2], "F59E0B"),
+  ];
   const wfLayout = waterfallLayoutFor(el, model, w, h);
   slide.addChart("bar", data, {
     x: pxToIn(x, size[0], layout.w),
@@ -131,16 +140,16 @@ export function mapWaterfallChart(
     showLegend: false,
     showValue: false,
     dataLabelColor: surface.ink,
-    dataLabelFontFace: CHART_FONT_FACE,
+    dataLabelFontFace: fontFace,
     dataLabelFontSize: labelPt,
     showTitle: false,
     showCatAxisTitle: Boolean(el.axis?.x),
     catAxisTitle: el.axis?.x,
     catAxisTitleColor: surface.ink,
-    catAxisTitleFontFace: CHART_FONT_FACE,
+    catAxisTitleFontFace: fontFace,
     catAxisTitleFontSize: axisTitlePt,
     catAxisLabelColor: surface.ink,
-    catAxisLabelFontFace: CHART_FONT_FACE,
+    catAxisLabelFontFace: fontFace,
     catAxisLabelFontSize: catPt,
     catAxisLineColor: surface.grid,
     catAxisLineSize: HAIRLINE_PT,
@@ -148,10 +157,10 @@ export function mapWaterfallChart(
     showValAxisTitle: Boolean(el.axis?.y),
     valAxisTitle: el.axis?.y,
     valAxisTitleColor: surface.ink,
-    valAxisTitleFontFace: CHART_FONT_FACE,
+    valAxisTitleFontFace: fontFace,
     valAxisTitleFontSize: axisTitlePt,
     valAxisLabelColor: surface.ink,
-    valAxisLabelFontFace: CHART_FONT_FACE,
+    valAxisLabelFontFace: fontFace,
     valAxisLabelFontSize: tickPt,
     valAxisLineColor: surface.grid,
     valAxisLineSize: HAIRLINE_PT,
@@ -159,7 +168,7 @@ export function mapWaterfallChart(
     valAxisMinVal: model.valueMin,
     valAxisMaxVal: model.valueMax,
     valAxisMajorUnit: model.scale.step,
-    chartColors: ["transparent", "10B981", "EF4444", "F59E0B"],
+    chartColors,
     valGridLine: { color: surface.grid, size: HAIRLINE_PT },
   });
   if (el.title && wfLayout.title) {
@@ -169,7 +178,7 @@ export function mapWaterfallChart(
       y: pxToIn(y + t.y, size[1], layout.h),
       w: pxToIn(t.w, size[0], layout.w),
       h: pxToIn(t.h, size[1], layout.h),
-      fontFace: CHART_FONT_FACE,
+      fontFace: fontFace,
       fontSize: Math.round(cssPxToPt(CHART_TEXT_PX.title) * 100) / 100,
       color: surface.ink,
       align: "left",
@@ -202,7 +211,7 @@ export function mapWaterfallChart(
         y: pxToIn(Math.max(plot.y, yFor(topValue) - 13), size[1], layout.h),
         w: pxToIn(group * 0.84, size[0], layout.w),
         h: pxToIn(12, size[1], layout.h),
-        fontFace: CHART_FONT_FACE,
+        fontFace: fontFace,
         fontSize: labelPt,
         color: surface.ink,
         align: "center",
@@ -233,6 +242,7 @@ export function mapScatterChart(
   tickPt: number,
   catPt: number,
   axisTitlePt: number,
+  fontFace: string,
 ): void {
   const [x, y, w, h] = el.bounds;
   const model = scatterChartModel(el);
@@ -311,11 +321,13 @@ export function mapScatterChart(
     showTitle: false,
     showLegend: resolveChartLegend(el.legend).show,
     legendColor: surface.ink,
-    legendFontFace: CHART_FONT_FACE,
+    legendFontFace: fontFace,
     legendFontSize: Math.round(cssPxToPt(CHART_TEXT_PX.legend) * 100) / 100,
     showLabel: false,
     showValue: false,
     dataLabelColor: surface.ink,
+    dataLabelFontFace: fontFace,
+    dataLabelFormatCode: "General",
     chartColors: [color],
     lineSize: 0,
     lineDataSymbol: "circle",
@@ -331,20 +343,20 @@ export function mapScatterChart(
     showCatAxisTitle: true,
     catAxisTitle: el.axis?.x ?? model.xName,
     catAxisTitleColor: surface.ink,
-    catAxisTitleFontFace: CHART_FONT_FACE,
+    catAxisTitleFontFace: fontFace,
     catAxisTitleFontSize: axisTitlePt,
     catAxisLabelColor: surface.ink,
-    catAxisLabelFontFace: CHART_FONT_FACE,
+    catAxisLabelFontFace: fontFace,
     catAxisLabelFontSize: catPt,
     catAxisLineColor: surface.grid,
     catAxisLineSize: HAIRLINE_PT,
     showValAxisTitle: true,
     valAxisTitle: el.axis?.y ?? model.yName,
     valAxisTitleColor: surface.ink,
-    valAxisTitleFontFace: CHART_FONT_FACE,
+    valAxisTitleFontFace: fontFace,
     valAxisTitleFontSize: axisTitlePt,
     valAxisLabelColor: surface.ink,
-    valAxisLabelFontFace: CHART_FONT_FACE,
+    valAxisLabelFontFace: fontFace,
     valAxisLabelFontSize: tickPt,
     valAxisLineColor: surface.grid,
     valAxisLineSize: HAIRLINE_PT,
@@ -370,7 +382,7 @@ export function mapScatterChart(
       y: pxToIn(y + t.y, size[1], layout.h),
       w: pxToIn(t.w, size[0], layout.w),
       h: pxToIn(t.h, size[1], layout.h),
-      fontFace: CHART_FONT_FACE,
+      fontFace: fontFace,
       fontSize: Math.round(cssPxToPt(CHART_TEXT_PX.title) * 100) / 100,
       color: surface.ink,
       align: "left",
@@ -388,7 +400,7 @@ export function mapScatterChart(
       y: plot.y + ((model.yMax - point.y) / yRange) * plot.h,
     })),
     { left: x + 2, top: y + 4, right: x + w - 2, bottom: y + h - 3 },
-    9,
+    CHART_TEXT_PX.scatterLabel,
   );
   for (const placement of placements) {
     const quadrant = quadrants.find(
@@ -419,7 +431,7 @@ export function mapScatterChart(
       y: pxToIn(placement.box.top, size[1], layout.h),
       w: pxToIn(placement.box.right - placement.box.left, size[0], layout.w),
       h: pxToIn(placement.box.bottom - placement.box.top + 3, size[1], layout.h),
-      fontFace: CHART_FONT_FACE,
+      fontFace: fontFace,
       fontSize: Math.round(cssPxToPt(CHART_TEXT_PX.scatterLabel) * 100) / 100,
       bold: true,
       color: labelStyle.foreground,

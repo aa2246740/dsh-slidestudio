@@ -25,14 +25,14 @@ export const CHART_TEXT_PX = {
   title: 14,
   legend: 10,
   /** Tick labels on the value axis and scatter axes. */
-  tick: 9,
+  tick: 10,
   /** Category labels under/over the axis. */
   category: 10,
   /** Value labels on bars/points. */
-  dataLabel: 9,
+  dataLabel: 10,
   axisTitle: 10,
   /** Scatter point labels carry weight 600. */
-  scatterLabel: 9,
+  scatterLabel: 10,
 } as const;
 
 /**

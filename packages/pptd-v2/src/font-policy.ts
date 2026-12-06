@@ -17,6 +17,8 @@ export type FontScript = "latin" | "ea";
 export type FontEntry = {
   name: string;
   script: FontScript;
+  /** True when SlideStudio bundles static WOFF2 for canvas rendering and PPTX subset embedding. */
+  bundled?: boolean;
   /** CSS stack used where the face is not installed, e.g. on macOS. */
   fallbacks: readonly string[];
 };
@@ -27,12 +29,24 @@ export const SLIDE_FONTS: readonly FontEntry[] = [
   { name: "宋体", script: "ea", fallbacks: ["SimSun", "Songti SC"] },
   { name: "楷体", script: "ea", fallbacks: ["KaiTi", "Kaiti SC"] },
   { name: "仿宋", script: "ea", fallbacks: ["FangSong", "STFangsong"] },
+  { name: "Noto Sans SC", script: "ea", bundled: true, fallbacks: ["Microsoft YaHei", "PingFang SC"] },
+  { name: "Noto Sans SC Black", script: "ea", bundled: true, fallbacks: ["Noto Sans SC", "SimHei", "Heiti SC"] },
+  { name: "Noto Serif SC", script: "ea", bundled: true, fallbacks: ["SimSun", "Songti SC"] },
+  { name: "LXGW WenKai Lite", script: "ea", bundled: true, fallbacks: ["KaiTi", "Kaiti SC"] },
+  { name: "Smiley Sans", script: "ea", bundled: true, fallbacks: ["Noto Sans SC", "Microsoft YaHei", "PingFang SC"] },
   { name: "Arial", script: "latin", fallbacks: [] },
   { name: "Times New Roman", script: "latin", fallbacks: [] },
   { name: "Georgia", script: "latin", fallbacks: [] },
   { name: "Verdana", script: "latin", fallbacks: [] },
   { name: "Tahoma", script: "latin", fallbacks: [] },
   { name: "Courier New", script: "latin", fallbacks: [] },
+  { name: "IBM Plex Sans", script: "latin", bundled: true, fallbacks: ["Arial"] },
+  { name: "Space Grotesk", script: "latin", bundled: true, fallbacks: ["Arial"] },
+  { name: "Inter", script: "latin", bundled: true, fallbacks: ["Arial"] },
+  { name: "Unna", script: "latin", bundled: true, fallbacks: ["Georgia", "Times New Roman"] },
+  { name: "Playfair Display", script: "latin", bundled: true, fallbacks: ["Georgia", "Times New Roman"] },
+  { name: "Barlow Condensed", script: "latin", bundled: true, fallbacks: ["Arial"] },
+  { name: "Maple Mono", script: "latin", bundled: true, fallbacks: ["Courier New"] },
 ];
 
 /** New decks, charts and tables use this pair unless a run says otherwise. */
@@ -306,4 +320,59 @@ export function defaultThemeTextStyles(): Record<string, { fontFamily: FontPair 
     title: { fontFamily: { ...DEFAULT_FONT_PAIR } },
     body: { fontFamily: { ...DEFAULT_FONT_PAIR } },
   };
+}
+
+function isDefaultFontPair(pair: FontPair): boolean {
+  return pair.latin === DEFAULT_FONT_PAIR.latin && pair.ea === DEFAULT_FONT_PAIR.ea;
+}
+
+/**
+ * 统一解析表格字体（Canvas 渲染与原生 PPTX 导出共用同一口径）：
+ * 1. 优先采用主题显式声明的非默认正文字体（body / minor / schemeMinor）；
+ * 2. 若主题未定制，则统计同页可见正文文本（字号 <= 22）最常用的非等宽字体；
+ * 3. 若页面无可用文本，则回退默认字体对（Arial / 微软雅黑）。
+ */
+export function resolveTableFontPair(
+  theme: { textStyles?: Record<string, Record<string, unknown>> } | undefined,
+  pageElements?: readonly {
+    elementType?: string;
+    hidden?: boolean;
+    content?: { fontFamily?: string | FontPair; fontSize?: number };
+  }[],
+): FontPair {
+  const styles = theme?.textStyles;
+  let themeFallback: FontPair | undefined;
+  if (styles) {
+    for (const key of ["body", "minor", "schemeMinor"] as const) {
+      const raw = styles[key]?.fontFamily as string | FontPair | undefined;
+      if (!raw) continue;
+      const resolved = resolveFontPair(raw);
+      if (!isDefaultFontPair(resolved)) return resolved;
+      themeFallback ??= resolved;
+    }
+  }
+  if (pageElements?.length) {
+    const counts = new Map<string, { pair: FontPair; count: number; mono: boolean }>();
+    for (const el of pageElements) {
+      if (el.elementType !== "text" || el.hidden) continue;
+      const raw = el.content?.fontFamily;
+      if (!raw) continue;
+      const size = el.content?.fontSize;
+      if (typeof size === "number" && (size < 10 || size > 22)) continue;
+      const pair = resolveFontPair(raw);
+      const key = `${pair.latin}***${pair.ea}`;
+      const existing = counts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(key, { pair, count: 1, mono: /mono|courier/i.test(pair.latin) });
+      }
+    }
+    const candidates = [...counts.values()];
+    const nonMono = candidates.filter((entry) => !entry.mono);
+    const pool = nonMono.length ? nonMono : candidates;
+    pool.sort((a, b) => b.count - a.count);
+    if (pool[0]) return pool[0].pair;
+  }
+  return themeFallback ?? { ...DEFAULT_FONT_PAIR };
 }

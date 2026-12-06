@@ -30,7 +30,7 @@ test("canonical generation preserves all seven native element kinds without dial
         style: "$title",
         fontSize: 50,
         color: "#5C4630",
-        fontFamily: { latin: "Inter", ea: "MiSans" },
+        fontFamily: { latin: "Inter", ea: "Noto Sans SC" },
         bold: false,
         italic: true,
         underline: true,

@@ -66,7 +66,7 @@ function writeQuestion(projectRoot: string, spec: QuestionSpec): void {
 describe("controlled design authority at the Host command seam", () => {
   it("applies an explicit user decision, adopts B, and writes/checks under it", async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "design-authority-positive-"));
-    const designSystemId = "finance/honey-orange-memo";
+    const designSystemId = "finance/burgundy-equity-research";
     const root = syntheticProject(scratch, { designSystemId });
     addTemplateMaterial(root);
     const { run, ctx, epoch } = await openRun(root, "authority-positive", { designSystemId });
@@ -126,7 +126,7 @@ describe("controlled design authority at the Host command seam", () => {
 
   it("applies a valid current answer and treats a repeat as idempotent", async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "design-authority-answer-"));
-    const designSystemId = "finance/honey-orange-memo";
+    const designSystemId = "finance/burgundy-equity-research";
     const root = syntheticProject(scratch, { designSystemId });
     addTemplateMaterial(root);
     const { run, ctx, epoch } = await openRun(root, "authority-answer", { designSystemId });
@@ -164,7 +164,7 @@ describe("controlled design authority at the Host command seam", () => {
 
   it("refuses an attachment style without a current decision and keeps A when it is retained", async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "design-authority-negative-"));
-    const designSystemId = "finance/honey-orange-memo";
+    const designSystemId = "finance/burgundy-equity-research";
     const root = syntheticProject(scratch, { designSystemId });
     addTemplateMaterial(root);
     const { run, ctx, epoch } = await openRun(root, "authority-negative", { designSystemId });
@@ -182,7 +182,7 @@ describe("controlled design authority at the Host command seam", () => {
       ctx("authority-negative-none"),
     );
     assert.equal(noAuthority.ok, false);
-    assert.match(noAuthority.detail, /风格「蜜橙备忘」/);
+    assert.match(noAuthority.detail, /风格「酒红研报」/);
     assert.equal(readDesignAuthority(root).kind, "absent");
     assert.equal(runtime(root).adoptedSourceIds, undefined);
 
@@ -233,14 +233,14 @@ describe("controlled design authority at the Host command seam", () => {
       ctx("authority-negative-hub"),
     );
     assert.equal(retained.ok, false);
-    assert.match(retained.detail, /风格「蜜橙备忘」/);
+    assert.match(retained.detail, /风格「酒红研报」/);
     assert.equal(readDesignAuthority(root).kind, "absent");
     assert.equal(runtime(root).designAuthority, undefined);
   });
 
   it("rejects cancelled, pending, interrupted, expired and mismatched answers", async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "design-authority-questions-"));
-    const designSystemId = "finance/honey-orange-memo";
+    const designSystemId = "finance/burgundy-equity-research";
     const root = syntheticProject(scratch, { designSystemId });
     addTemplateMaterial(root);
     const { run, ctx, epoch } = await openRun(root, "authority-questions", { designSystemId });
@@ -288,7 +288,7 @@ describe("controlled design authority at the Host command seam", () => {
 
   it("does not let an older answer replace the current decision", async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "design-authority-old-answer-"));
-    const designSystemId = "finance/honey-orange-memo";
+    const designSystemId = "finance/burgundy-equity-research";
     const root = syntheticProject(scratch, { designSystemId });
     addTemplateMaterial(root);
     const { run, ctx, epoch } = await openRun(root, "authority-old-answer", { designSystemId });
@@ -308,7 +308,7 @@ describe("controlled design authority at the Host command seam", () => {
     const stale = await run.execute(
       authorityPlan({
         designAuthority: {
-          source: "consulting/pine-green-strategy",
+          source: "consulting/forest-transformation",
           origin: {
             kind: "clarification-answer",
             questionId: "style",
@@ -325,7 +325,7 @@ describe("controlled design authority at the Host command seam", () => {
 
   it("leaves no half switch when the material or its reads fail", async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "design-authority-failure-"));
-    const designSystemId = "finance/honey-orange-memo";
+    const designSystemId = "finance/burgundy-equity-research";
     const root = syntheticProject(scratch, { designSystemId });
     addTemplateMaterial(root);
     const { run, ctx } = await openRun(root, "authority-failure", { designSystemId });
@@ -354,7 +354,7 @@ describe("controlled design authority at the Host command seam", () => {
 
   it("keeps the current authority after reopen and still refuses out-of-plan writes", async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "design-authority-reopen-"));
-    const designSystemId = "finance/honey-orange-memo";
+    const designSystemId = "finance/burgundy-equity-research";
     const root = syntheticProject(scratch, { designSystemId });
     addTemplateMaterial(root);
     const { run, ctx, epoch } = await openRun(root, "authority-reopen", { designSystemId });

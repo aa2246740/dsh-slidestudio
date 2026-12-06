@@ -77,21 +77,21 @@ function stateFor(brief: string, designSystemId?: string): AgentToolState {
 describe("adopted pack Color Palette tokens at write and compose", () => {
   it("extracts PART B hexes from pine-green and 澄光 warm-jade", () => {
     const pine = loadPlaybook({
-      designSystemId: "consulting/pine-green-strategy",
+      designSystemId: "enterprise/slate-executive-strategy",
       hostDefaults: false,
     });
     const jade = loadPlaybook({
-      designSystemId: "work/warm-jade-annual-report",
+      designSystemId: "work/verdigris-ledger-monthly",
       hostDefaults: false,
     });
     const pineHex = extractColorPaletteHexes(pine.designMarkdown);
     const jadeHex = extractColorPaletteHexes(jade.designMarkdown);
-    assert.ok(pineHex.includes("#03522C"));
+    assert.ok(pineHex.includes("#0F3D3C"));
     assert.ok(pineHex.includes("#FFFFFF"));
-    assert.equal(pineHex.includes("#FDC356"), false);
-    assert.ok(jadeHex.includes("#FDC356"));
-    assert.ok(jadeHex.includes("#FBF9EE"));
-    assert.equal(jadeHex.includes("#03522C"), false);
+    assert.equal(pineHex.includes("#B7791F"), false);
+    assert.ok(jadeHex.includes("#B7791F"));
+    assert.ok(jadeHex.includes("#F4F7F6"));
+    assert.equal(jadeHex.includes("#0F3D3C"), false);
   });
 
   it("includes observed template colors without widening declared catalog palettes", () => {
@@ -109,25 +109,25 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
     );
     assert.deepEqual(hexes, ["#C00000", "#00B050"]);
     const pine = loadPlaybook({
-      designSystemId: "consulting/pine-green-strategy",
+      designSystemId: "enterprise/slate-executive-strategy",
       hostDefaults: false,
     });
-    assert.equal(extractColorPaletteHexes(pine.designMarkdown).includes("#FDC356"), false);
+    assert.equal(extractColorPaletteHexes(pine.designMarkdown).includes("#B7791F"), false);
   });
 
   it("write_page refuses 澄光 amber after pine-green adopt and still writes pine-green hex", () => {
     const foreign = executeGenerateTool(
       "write_page",
-      coverPage("cover", "北麓制造 2026 上半年经营汇报", "#FDC356"),
-      stateFor(BEILU_H1, "consulting/pine-green-strategy"),
+      coverPage("cover", "北麓制造 2026 上半年经营汇报", "#B7791F"),
+      stateFor(BEILU_H1, "enterprise/slate-executive-strategy"),
     );
     assert.equal(foreign.ok, false);
     assert.equal((foreign.payload as { error?: string }).error, PACK_COLOR_ERROR);
     assert.equal((foreign.payload as { painted?: boolean }).painted, false);
     const ok = executeGenerateTool(
       "write_page",
-      coverPage("cover", "北麓制造 2026 上半年经营汇报", "#03522C"),
-      stateFor(BEILU_H1, "consulting/pine-green-strategy"),
+      coverPage("cover", "北麓制造 2026 上半年经营汇报", "#0F3D3C"),
+      stateFor(BEILU_H1, "enterprise/slate-executive-strategy"),
     );
     assert.equal(ok.ok, true, ok.detail);
   });
@@ -135,11 +135,11 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
   it("uses an active exact editor scope to override only the target page background color", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pack-background-override-"));
     createEmptyProject(root, { title: "背景颜色编辑" });
-    const state = stateFor(BEILU_H1, "consulting/pine-green-strategy");
+    const state = stateFor(BEILU_H1, "enterprise/slate-executive-strategy");
     state.projectRoot = root;
     const page = (
       backgroundColor: string,
-      shapeColor = "#03522C",
+      shapeColor = "#0F3D3C",
       title = "北麓制造 2026 上半年经营汇报",
     ): SkillPageInput => ({
       id: "p1",
@@ -147,7 +147,7 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
       background: { type: "solid", color: backgroundColor },
       elements: [fillEl(shapeColor), textEl("title", title, [80, 160, 800, 80])],
     });
-    const seeded = executeGenerateTool("write_page", page("#03522C"), state);
+    const seeded = executeGenerateTool("write_page", page("#0F3D3C"), state);
     assert.equal(seeded.ok, true, seeded.detail);
     const current = loadProject(root).pages[0]!;
     const themeBeforeOverride = structuredClone(loadProject(root).presentation.theme);
@@ -157,7 +157,7 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
     };
     fs.mkdirSync(path.join(root, "_agent"), { recursive: true });
     for (const [kind, color] of [
-      ["page", "#FDC356"],
+      ["page", "#B7791F"],
       ["pages", "#DDEEFF"],
       ["deck", "#AABBCC"],
     ] as const) {
@@ -186,7 +186,7 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
     const beforeForeignElement = fs.readFileSync(path.join(root, current.path), "utf8");
     const rejectedElement = executeGenerateTool(
       "write_page",
-      { ...page("#FDC356", "#FDC356"), expectedPageSha256: currentSha256() },
+      { ...page("#B7791F", "#B7791F"), expectedPageSha256: currentSha256() },
       state,
     );
     assert.equal(rejectedElement.ok, false);
@@ -209,7 +209,7 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
     );
     const elementScope = executeGenerateTool(
       "write_page",
-      { ...page("#FDC356"), expectedPageSha256: currentSha256() },
+      { ...page("#B7791F"), expectedPageSha256: currentSha256() },
       state,
     );
     assert.equal(elementScope.ok, false);
@@ -230,7 +230,7 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
     );
     const outsideTarget = executeGenerateTool(
       "write_page",
-      { ...page("#FDC356"), expectedPageSha256: currentSha256() },
+      { ...page("#B7791F"), expectedPageSha256: currentSha256() },
       state,
     );
     assert.equal(outsideTarget.ok, false);
@@ -251,14 +251,14 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
     );
     const expired = executeGenerateTool(
       "write_page",
-      { ...page("#FDC356"), expectedPageSha256: currentSha256() },
+      { ...page("#B7791F"), expectedPageSha256: currentSha256() },
       state,
     );
     assert.equal(expired.ok, false);
     assert.equal((expired.payload as { error?: string }).error, PACK_COLOR_ERROR);
 
     fs.unlinkSync(path.join(root, "_agent", "ai-review-lock.v1.json"));
-    const retained = page("#AABBCC", "#03522C", "只改标题，保留授权背景");
+    const retained = page("#AABBCC", "#0F3D3C", "只改标题，保留授权背景");
     const titleOnly = executeGenerateTool("write_page", { ...retained, expectedPageSha256: currentSha256() }, state);
     assert.equal(titleOnly.ok, true, titleOnly.detail);
     assert.deepEqual(loadProject(root).pages[0]!.page.background, {
@@ -284,7 +284,7 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
     const navy = executeGenerateTool(
       "write_page",
       coverPage("cover", "北麓制造 2026 上半年经营汇报", "#06223F"),
-      stateFor(BEILU_H1, "consulting/pine-green-strategy"),
+      stateFor(BEILU_H1, "enterprise/slate-executive-strategy"),
     );
     assert.equal(navy.ok, false);
     assert.equal((navy.payload as { error?: string }).error, PACK_COLOR_ERROR);
@@ -293,14 +293,14 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
     const hostBlue = executeGenerateTool(
       "write_page",
       coverPage("cover", "北麓制造 2026 上半年经营汇报", "#2563EB"),
-      stateFor(BEILU_H1, "consulting/pine-green-strategy"),
+      stateFor(BEILU_H1, "enterprise/slate-executive-strategy"),
     );
     assert.equal(hostBlue.ok, false);
     assert.equal((hostBlue.payload as { error?: string }).error, PACK_COLOR_ERROR);
 
     const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pack-empty-primary-"));
     createEmptyProject(emptyRoot, { title: "empty primary" });
-    const emptyState = stateFor(BEILU_H1, "consulting/pine-green-strategy");
+    const emptyState = stateFor(BEILU_H1, "enterprise/slate-executive-strategy");
     emptyState.projectRoot = emptyRoot;
     const emptyPrimary = executeGenerateTool(
       "write_page",
@@ -321,10 +321,10 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
     const existingTheme = project.presentation.theme ?? { colors: {} };
     project.presentation.theme = {
       ...existingTheme,
-      colors: { ...(existingTheme.colors ?? {}), primary: "#03522C" },
+      colors: { ...(existingTheme.colors ?? {}), primary: "#0F3D3C" },
     };
     saveProject(project);
-    const packState = stateFor(BEILU_H1, "consulting/pine-green-strategy");
+    const packState = stateFor(BEILU_H1, "enterprise/slate-executive-strategy");
     packState.projectRoot = packRoot;
     const packPrimary = executeGenerateTool(
       "write_page",
@@ -338,14 +338,14 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
     assert.equal(packPrimary.ok, true, packPrimary.detail);
     assert.equal((packPrimary.payload as { painted?: boolean }).painted, false);
     const reloaded = loadProject(packRoot);
-    assert.equal(reloaded.presentation.theme?.colors?.primary, "#03522C");
+    assert.equal(reloaded.presentation.theme?.colors?.primary, "#0F3D3C");
   });
 
   it("compose_deck refuses a page that still uses another pack's hard-coded hex", () => {
-    const state = stateFor(BEILU_H1, "consulting/pine-green-strategy");
+    const state = stateFor(BEILU_H1, "enterprise/slate-executive-strategy");
     state.writtenPages = [
-      coverPage("cover", "北麓制造 2026 上半年经营汇报", "#FDC356"),
-      closerPage("final", "#03522C"),
+      coverPage("cover", "北麓制造 2026 上半年经营汇报", "#B7791F"),
+      closerPage("final", "#0F3D3C"),
     ];
     const compose = executeGenerateTool("compose_deck", { title: "北麓 H1" }, state);
     assert.equal(compose.ok, false);
@@ -357,7 +357,7 @@ describe("adopted pack Color Palette tokens at write and compose", () => {
     const monthly = "澄光生活 2026年7月经营月报。营收 1,860 万，预算达成 93%。约 20 页。";
     const write = executeGenerateTool(
       "write_page",
-      coverPage("cover", "澄光生活 2026年7月经营月报", "#FDC356"),
+      coverPage("cover", "澄光生活 2026年7月经营月报", "#B7791F"),
       stateFor(monthly),
     );
     assert.equal(write.ok, true, write.detail);

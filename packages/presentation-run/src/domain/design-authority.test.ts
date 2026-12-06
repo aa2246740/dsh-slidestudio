@@ -30,7 +30,7 @@ import { ensureRunLedger } from "./run-ledger.js";
 import { selectedStylePackId } from "./style-pack-priority.js";
 import { catalogPackPaletteHexes, packColorWriteContext } from "./theme-pack.js";
 
-const PACK = "finance/honey-orange-memo";
+const PACK = "finance/burgundy-equity-research";
 
 function project(t: TestContext, runtime: Record<string, unknown> = {}): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "design-authority-"));
@@ -80,11 +80,11 @@ describe("effective design authority", () => {
       path.join(root, "_agent", "runtime.json"),
       `${JSON.stringify({
         designSystemId: PACK,
-        designAuthority: catalogAuthority("consulting/pine-green-strategy"),
+        designAuthority: catalogAuthority("consulting/forest-transformation"),
       })}\n`,
     );
-    assert.equal(selectedStylePackId(root), "consulting/pine-green-strategy");
-    assert.equal(effectiveCatalogPackId(root), "consulting/pine-green-strategy");
+    assert.equal(selectedStylePackId(root), "consulting/forest-transformation");
+    assert.equal(effectiveCatalogPackId(root), "consulting/forest-transformation");
 
     fs.writeFileSync(
       path.join(root, "_agent", "runtime.json"),
@@ -265,11 +265,11 @@ describe("effective design authority", () => {
     };
     assert.equal(designAuthorityDecision(duplicate, existing), existing);
     const changed = designAuthorityDecision(
-      { ...catalogAuthority("consulting/pine-green-strategy"), decidedAt: "" },
+      { ...catalogAuthority("consulting/forest-transformation"), decidedAt: "" },
       existing,
     );
     assert.notEqual(changed.decidedAt, existing.decidedAt);
-    assert.equal(changed.source, "consulting/pine-green-strategy");
+    assert.equal(changed.source, "consulting/forest-transformation");
   });
 
   it("resolves the declared decision before the plan resolves aspects", (t) => {

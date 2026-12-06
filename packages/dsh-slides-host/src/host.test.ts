@@ -1110,8 +1110,8 @@ describe("write_page MiniMax dialect", () => {
   });
 
   it("rejects another pack's Color Palette hex on first write instead of snapping it", () => {
-    const pine = packColorWriteContextFrom({
-      designSystemId: "consulting/pine-green-strategy",
+    const atelier = packColorWriteContextFrom({
+      designSystemId: "consulting/atelier-mineral-daylight",
     });
     const foreign = {
       id: "cover",
@@ -1121,17 +1121,17 @@ describe("write_page MiniMax dialect", () => {
           elementId: "bg",
           elementType: "shape",
           bounds: [0, 0, 960, 540],
-          fill: { type: "solid", color: "#FDC356" },
+          fill: { type: "solid", color: "#0D5C54" },
         },
         {
           elementId: "title",
           elementType: "text",
           bounds: [80, 160, 800, 80],
-          content: { text: "北麓制造 2026 上半年经营汇报", fontSize: 36, color: "#FFFFFF" },
+          content: { text: "北麓制造 2026 上半年经营汇报", fontSize: 36, color: "#F8F7F4" },
         },
       ],
     };
-    const refused = decideWritePage(foreign, undefined, { pageCount: 0, ...pine });
+    const refused = decideWritePage(foreign, undefined, { pageCount: 0, ...atelier });
     assert.equal(refused.action, "reject");
     if (refused.action === "reject" && refused.outcome.outcome === "rejected") {
       assert.match(refused.outcome.detail, /pack_color/);
@@ -1144,14 +1144,14 @@ describe("write_page MiniMax dialect", () => {
           elementId: "bg",
           elementType: "shape",
           bounds: [0, 0, 960, 540],
-          fill: { type: "solid", color: "#03522C" },
+          fill: { type: "solid", color: "#18181B" },
         },
         foreign.elements[1],
       ],
     };
-    const allowed = decideWritePage(adopted, undefined, { pageCount: 0, ...pine });
+    const allowed = decideWritePage(adopted, undefined, { pageCount: 0, ...atelier });
     if (allowed.action === "reject" && allowed.outcome.outcome === "rejected") {
-      assert.doesNotMatch(allowed.outcome.detail, /#FDC356/);
+      assert.doesNotMatch(allowed.outcome.detail, /#0D5C54/);
     }
     const emptyAdopt = decideWritePage(foreign, undefined);
     assert.equal(emptyAdopt.action, "write");
@@ -1168,7 +1168,7 @@ describe("write_page MiniMax dialect", () => {
         foreign.elements[1],
       ],
     };
-    const navyRefused = decideWritePage(navy, undefined, { pageCount: 0, ...pine });
+    const navyRefused = decideWritePage(navy, undefined, { pageCount: 0, ...atelier });
     assert.equal(navyRefused.action, "reject");
     const hostBlue = {
       ...foreign,
@@ -1182,7 +1182,7 @@ describe("write_page MiniMax dialect", () => {
         foreign.elements[1],
       ],
     };
-    const hostBlueRefused = decideWritePage(hostBlue, undefined, { pageCount: 0, ...pine });
+    const hostBlueRefused = decideWritePage(hostBlue, undefined, { pageCount: 0, ...atelier });
     assert.equal(hostBlueRefused.action, "reject");
     const packPrimary = {
       id: "cover",
@@ -1199,14 +1199,14 @@ describe("write_page MiniMax dialect", () => {
     };
     const packPrimaryWrite = decideWritePage(packPrimary, undefined, {
       pageCount: 0,
-      theme: { colors: { primary: "#03522C" } },
-      ...pine,
+      theme: { colors: { primary: "#18181B" } },
+      ...atelier,
     });
     assert.equal(packPrimaryWrite.action, "write");
     const emptyPrimaryReject = decideWritePage(packPrimary, undefined, {
       pageCount: 0,
       theme: { colors: { primary: "#2563EB" } },
-      ...pine,
+      ...atelier,
     });
     assert.equal(emptyPrimaryReject.action, "reject");
     if (emptyPrimaryReject.action === "reject" && emptyPrimaryReject.outcome.outcome === "rejected") {

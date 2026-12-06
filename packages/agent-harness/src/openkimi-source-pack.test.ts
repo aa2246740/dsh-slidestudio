@@ -24,19 +24,35 @@ describe("OpenKimi checked source pack", () => {
     // Derive the expectation from the vendor tree so the manifest can neither
     // drop a file nor keep serving one that was removed on purpose (the desktop
     // export scripts, for example).
-    const vendorFiles: string[] = [];
+    const expectedFiles: string[] = [];
     const walk = (dir: string, prefix = "") => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
         if (entry.isDirectory()) walk(path.join(dir, entry.name), rel);
-        else if (entry.isFile()) vendorFiles.push(rel);
+        else if (entry.isFile()) expectedFiles.push(rel);
       }
     };
     walk(pack.sourceRoot);
-    assert.deepEqual([...pack.manifest.files.map((entry) => entry.relativePath)].sort(), vendorFiles.sort());
+    if (pack.themesRoot) {
+      for (const group of fs.readdirSync(pack.themesRoot, { withFileTypes: true })) {
+        if (!group.isDirectory()) continue;
+        for (const slug of fs.readdirSync(path.join(pack.themesRoot, group.name), { withFileTypes: true })) {
+          if (!slug.isDirectory()) continue;
+          const design = path.join(pack.themesRoot, group.name, slug.name, "design.md");
+          if (fs.existsSync(design)) {
+            expectedFiles.push(`reference/design_system/${group.name}/${slug.name}/design.md`);
+          }
+        }
+      }
+    }
+    assert.deepEqual([...pack.manifest.files.map((entry) => entry.relativePath)].sort(), expectedFiles.sort());
 
     for (const entry of pack.manifest.files) {
-      const sourcePath = path.join(pack.sourceRoot, ...entry.relativePath.split("/"));
+      const designMatch = /^reference\/design_system\/([^/]+)\/([^/]+)\/design\.md$/.exec(entry.relativePath);
+      const sourcePath =
+        designMatch && pack.themesRoot
+          ? path.join(pack.themesRoot, designMatch[1]!, designMatch[2]!, "design.md")
+          : path.join(pack.sourceRoot, ...entry.relativePath.split("/"));
       const original = fs.readFileSync(sourcePath);
       const restored = readOpenKimiSourceBytes(pack, entry.sourceId);
       assert.deepEqual(restored, original, entry.relativePath);
@@ -56,7 +72,7 @@ describe("OpenKimi checked source pack", () => {
 
   it("resolves complete baseline source coverage and only adds an explicit preset", () => {
     const pack = verifyOpenKimiPack(findRepositoryRoot());
-    const presetSourceId = resolveOpenKimiPresetDesignSourceId(pack, "consulting/pine-green-strategy");
+    const presetSourceId = resolveOpenKimiPresetDesignSourceId(pack, "consulting/atelier-mineral-daylight");
     const presetRequirements = listOpenKimiSourceRequirements(pack, {
       categoryId: "management-report",
       designDirection: { kind: "preset", sourceId: presetSourceId },
@@ -127,7 +143,9 @@ describe("OpenKimi checked source pack", () => {
 function findRepositoryRoot(): string {
   let current = path.resolve(process.cwd());
   while (true) {
-    if (fs.existsSync(path.join(current, "vendor", "open-kimi-ppt"))) return current;
+    if (fs.existsSync(path.join(current, "playbook", "SKILL.md")) && fs.existsSync(path.join(current, "themes"))) {
+      return current;
+    }
     const parent = path.dirname(current);
     if (parent === current) throw new Error("repository root not found");
     current = parent;

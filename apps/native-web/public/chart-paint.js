@@ -19,12 +19,12 @@ import {
 import { areaFillAttributes, chartFillPlan, injectChartDefs } from "./chart-paint-gradient.js";
 import { escapeHtmlText } from "./rich-text-editor.js";
 /** @import { RenderElement } from "@open-slidestudio/canvas-session" */
-/** @import { CategoricalChartModel } from "@open-slidestudio/pptd-v2" */
+/** @import { CategoricalChartModel, Theme } from "@open-slidestudio/pptd-v2" */
 /** @import { SpecialChartInput } from "./chart-paint-special.js" */
 
 export { canvasChartSwatch, configureChartRuntime } from "./chart-paint-layout.js";
 /** @typedef {RenderElement & {chartFocusRow?: number}} ChartRenderElement */
-/** @typedef {{elements: RenderElement[], backgroundCss: string, focusRow: number, neutralChrome?: boolean}} ChartPaintContext */
+/** @typedef {{elements: RenderElement[], backgroundCss: string, focusRow: number, neutralChrome?: boolean, chartChrome?: Theme["chartChrome"]}} ChartPaintContext */
 /**
  *  What the categorical painters below share: the special-chart input plus the value-axis helpers.
  * @typedef {SpecialChartInput & {type: string, yFor: (value: number) => number, zeroY: number, gridSvg: string, axisSvg: string}} CategoricalPaint
@@ -61,7 +61,7 @@ export function chartSurfaceOf(el, context) {
 /**
  *  The context a chart is painted with. Its surroundings (the element under it, the page background) and its chrome come from `page`, the page the chart sits on, so a history preview
  *  or thumbnail paints its own version, not the deck open in the editor.
- * @param {{elements?: RenderElement[], backgroundCss?: string, neutralChrome?: boolean} | null | undefined} page
+ * @param {{elements?: RenderElement[], backgroundCss?: string, neutralChrome?: boolean, chartChrome?: Theme["chartChrome"]} | null | undefined} page
  * @param {number} focusRow
  * @returns {ChartPaintContext}
  */
@@ -71,6 +71,7 @@ export function chartContextOf(page, focusRow) {
     backgroundCss: page?.backgroundCss || "",
     focusRow,
     neutralChrome: page?.neutralChrome === true,
+    ...(page?.chartChrome ? { chartChrome: page.chartChrome } : {}),
   };
 }
 
@@ -88,7 +89,7 @@ function chartInk(el, context) {
   const chrome = rt.chartChrome(context);
   return {
     ink: darkSurface ? chrome.ink.dark : chrome.ink.light,
-    gridColor: darkSurface ? chrome.grid.dark : chrome.grid.light,
+    gridColor: chrome.gridVisible === false ? "none" : darkSurface ? chrome.grid.dark : chrome.grid.light,
   };
 }
 
@@ -293,7 +294,16 @@ function paintHorizontalBarsSvg(input) {
   const plot = layout.plot;
   const seriesCount = Math.max(1, chartSeries.length);
   const left = plot.x + measureChartTextMax(categories, CHART_TEXT_PX.category) + 8;
-  const hPlot = { x: left, y: plot.y, w: Math.max(1, plot.x + plot.w - left), h: plot.h };
+  // 预留最右刻度数字半宽，避免无右侧图例时末端刻度（如 40）在 SVG 右边缘被切半字。
+  const maxTickHalf =
+    measureChartTextMax(
+      scale.ticks.map((tick) => formatChartValue(tick, scale.tickDecimals)),
+      CHART_TEXT_PX.tick,
+    ) /
+      2 +
+    3;
+  const rightMargin = Math.max(0, maxTickHalf - (input.w - (plot.x + plot.w)));
+  const hPlot = { x: left, y: plot.y, w: Math.max(1, plot.x + plot.w - left - rightMargin), h: plot.h };
   /** @param {number} v */
   const xFor = (v) => hPlot.x + scaleFraction(v, scale.min, scale.max) * hPlot.w;
   const zeroX = xFor(Math.max(scale.min, Math.min(0, scale.max)));
@@ -343,10 +353,14 @@ function paintColumnBarsSvg(input) {
   const { categories, series: chartSeries } = categorical;
   const plot = layout.plot;
   const seriesCount = Math.max(1, chartSeries.length);
-  const groupGap = 10;
-  const barGap = 2;
-  const groupW = categories.length ? (plot.w - groupGap * (categories.length - 1)) / categories.length : plot.w;
-  const bw = Math.max(3, (groupW - barGap * (seriesCount - 1)) / seriesCount);
+  const slotW = categories.length ? plot.w / categories.length : plot.w;
+  // 与 OOXML 导出的 barGapWidthPct=50、barOverlapPct=-8、crossBetween=between 保持完全一致的槽位居中几何。
+  const overlapGapRatio = 0.08;
+  const gapWidthRatio = 0.5;
+  const slotUnits = seriesCount + Math.max(0, seriesCount - 1) * overlapGapRatio + gapWidthRatio;
+  const bw = Math.max(3, slotW / slotUnits);
+  const barGap = bw * overlapGapRatio;
+  const clusterW = seriesCount * bw + Math.max(0, seriesCount - 1) * barGap;
   /** @param {number} i @param {number} s @param {number} gx */
   const bar = (i, s, gx) => {
     const v = chartSeries[s]?.values[i] || 0;
@@ -366,9 +380,10 @@ function paintColumnBarsSvg(input) {
   };
   const bars = categories
     .map((category, i) => {
-      const gx = plot.x + i * (groupW + groupGap);
+      const gx = plot.x + i * slotW + (slotW - clusterW) / 2;
+      const cx = plot.x + (i + 0.5) * slotW;
       const parts = Array.from({ length: seriesCount }, (_, s) => bar(i, s, gx));
-      const xLab = `<text x="${gx + groupW / 2}" y="${input.catBandY}" text-anchor="middle" font-size="${CHART_TEXT_PX.category}" fill="${ink}">${escapeHtmlText(category)}</text>`;
+      const xLab = `<text x="${cx}" y="${input.catBandY}" text-anchor="middle" font-size="${CHART_TEXT_PX.category}" fill="${ink}">${escapeHtmlText(category)}</text>`;
       return parts.join("") + xLab;
     })
     .join("");

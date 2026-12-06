@@ -37,6 +37,7 @@ const GEOMETRY_LABEL: Readonly<Record<string, string>> = {
   overlap: "文字互相重叠",
   overlap_layout: "文字与继承的版式元素重叠",
   footer_zone: "文字进入页脚保留区，请设为页脚（layoutRole footer）",
+  tight_line_height: "文字行高小于 1.0，导出 PPT 会裁切字顶，请改为 >= 1.0",
   zero_area: "元素面积为零",
 };
 

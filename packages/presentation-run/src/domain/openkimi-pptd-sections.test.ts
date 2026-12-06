@@ -87,7 +87,7 @@ describe("sectioned pptd.md manifest v2", () => {
     assert.deepEqual(sectionGroup(pack, "table").titles, ["Table (table)"]);
     assert.deepEqual(sectionGroup(pack, "image").titles, ["Image (image)"]);
     assert.equal(sectionGroup(pack, "animation").titles[0], "6. Animations");
-    assert.equal(sectionGroup(pack, "chart").byteLength, 40_604);
+    assert.equal(sectionGroup(pack, "chart").byteLength, 43_357);
   });
 
   it("cuts the required baseline below 65 KB against the 110.7 KB whole-file baseline", (t) => {
@@ -101,9 +101,9 @@ describe("sectioned pptd.md manifest v2", () => {
     t.diagnostic(
       `v1 baseline ${v1} bytes; v2 core ${v2} bytes; saved ${v1 - v2} (${((1 - v2 / v1) * 100).toFixed(1)}%)`,
     );
-    assert.equal(v1, 110_655);
+    assert.equal(v1, 120_347);
     assert.ok(v2 < 65_000, `v2 core baseline is ${v2} bytes`);
-    assert.equal(v2, 53_647);
+    assert.equal(v2, 59_949);
     const kinds = listSectionedSourceRequirements(pack, input).map((r) => [r.kind, r.sourceId]);
     assert.deepEqual(kinds, [
       ["skill", "openkimi:SKILL.md"],

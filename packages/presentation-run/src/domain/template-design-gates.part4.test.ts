@@ -51,7 +51,7 @@ describe("template design source gates", () => {
       };
       const args = {
         slidePlan: plan(),
-        adoptedSourceIds: ["consulting/pine-green-strategy"],
+        adoptedSourceIds: ["consulting/forest-transformation"],
       };
       let committed = await run.execute(
         { name: "commit_design", args },
@@ -89,7 +89,7 @@ describe("template design source gates", () => {
       );
       assert.equal(todo.ok, true, todo.detail);
       const written = await run.execute(
-        { name: "write_page", args: colorPage("#03522C") },
+        { name: "write_page", args: colorPage("#0B241E") },
         { ...context, toolCallId: `skip-page-${index}` },
       );
       assert.equal(written.ok, true, written.detail);

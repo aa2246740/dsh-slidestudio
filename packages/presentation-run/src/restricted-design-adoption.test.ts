@@ -24,7 +24,7 @@ import type { PresentationCommand } from "./types.js";
  * Host restores the deck when a turn changes the theme outside its grant but keeps runtime.json,
  * so commit_design has to refuse such an adoption before it writes anything.
  */
-const HUB_PACK = "finance/honey-orange-memo";
+const HUB_PACK = "finance/burgundy-equity-research";
 const BRAND_ACCENT = "#C8102E";
 
 function adoptBrand(): PresentationCommand {
@@ -109,7 +109,7 @@ describe("commit_design under a page or element edit lock", () => {
         args: {
           slidePlan: plan(),
           designAuthority: {
-            source: "consulting/pine-green-strategy",
+            source: "consulting/forest-transformation",
             origin: { kind: "user-request", text: "改用松绿咨询风格" },
           },
         },
@@ -144,6 +144,54 @@ describe("commit_design under a page or element edit lock", () => {
       assert.equal(theme?.colors?.accent1, BRAND_ACCENT);
       assert.equal(readDesignAuthority(root).kind, "valid");
     }
+  });
+
+  it("refuses adopting a theme-changing local markdown pack under an element lock and allows it under a theme grant", async (t) => {
+    const { root, run, ctx } = await project(t, "refuse-local-pack");
+    const before = snapshot(root);
+    lock(root, ELEMENTS_LOCK);
+
+    const refused = await run.execute(
+      {
+        name: "commit_design",
+        args: {
+          slidePlan: plan(),
+          adoptedSourceIds: ["work/terracotta-warm-annual"],
+        },
+      },
+      ctx("scope-refused-local-pack"),
+    );
+    assert.equal(refused.ok, false);
+    assert.equal(refused.payload.error, "review_scope_violation");
+    assert.deepEqual(snapshot(root), before, "theme, runtime, receipts and plan remain untouched");
+
+    // Releasing to a theme-authorized lock allows adopting the local theme pack.
+    lock(root, { scope: { kind: "page", pageId: "cover", editableMeta: ["theme"] } });
+    const references = await run.execute({ name: "list_references", args: {} }, ctx("scope-local-refs"));
+    for (const chunk of [
+      ...((references.payload.missingReferenceChunks ?? []) as { sourceId: string; chunkIndex: number }[]),
+      { sourceId: "openkimi:reference/design_system/work/terracotta-warm-annual/design.md", chunkIndex: 0 },
+    ]) {
+      const read = await run.execute(
+        { name: "read_reference", args: chunk },
+        ctx(`scope-local-ref-${chunk.sourceId}-${chunk.chunkIndex}`),
+      );
+      assert.equal(read.ok, true, read.detail);
+    }
+    const granted = await run.execute(
+      {
+        name: "commit_design",
+        args: {
+          slidePlan: plan(),
+          adoptedSourceIds: ["work/terracotta-warm-annual"],
+        },
+      },
+      ctx("scope-granted-local-pack"),
+    );
+    assert.equal(granted.ok, true, granted.detail);
+    const theme = loadProject(root).presentation.theme;
+    assert.equal(theme?.colors?.accent1, "#B84722");
+    assert.equal(theme?.neutralChrome, true);
   });
 
   it("leaves authority and theme in agreement once the restricted turn is over", async (t) => {

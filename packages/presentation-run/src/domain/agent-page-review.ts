@@ -52,7 +52,7 @@ export function reviewCurrent(
     researchHadGap: state.researchNotes.some((note) => Boolean(note.gap) || note.source === "none"),
     todos: pageExhibitContracts(state, pages),
     mode: classroom && mode === "compose" ? "compose" : classroom ? "strict" : mode,
-    courseware: state.playbook.designSystemId === "academic/paper-white-courseware" && classroom,
+    courseware: state.playbook.designSystemId === "academic/mochi-bento-workshop" && classroom,
   });
   const extras = reportFactIssues(state.brief, pages, state.referenceText);
   if (extras.length) {

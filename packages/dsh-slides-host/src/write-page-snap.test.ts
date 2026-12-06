@@ -5,7 +5,7 @@ import { decideWritePage } from "./write-page.js";
 
 test("first write refuses off-pack colors with the allowed palette instead of snapping them", () => {
   const pack = packColorWriteContextFrom({
-    designSystemId: "finance/honey-orange-memo",
+    designSystemId: "finance/obsidian-gold-ledger",
   });
   assert.ok(pack.adoptedPackHexes && pack.adoptedPackHexes.size > 0);
   const page = {

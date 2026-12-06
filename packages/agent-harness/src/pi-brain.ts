@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadProject, saveProject, type PptdProject } from "@open-slidestudio/pptd-v2";
 import {
+  DEFAULT_TEACH_DESIGN,
   deterministicDeck,
   inferDeckIntent,
   parseComposeDeck,
@@ -234,7 +235,7 @@ function tasteLockLines(brief: string, playbook: PlaybookBundle): string[] {
   const intent = inferDeckIntent(brief, playbook.categoryId);
   if (intent !== "teach") return [];
   return [
-    "Taste lock: K-12 classroom courseware — academic/paper-white-courseware + education-training.",
+    `Taste lock: K-12 classroom courseware — ${DEFAULT_TEACH_DESIGN} + education-training.`,
     "Official page types: cover, route, concept, method, demo, transfer.",
     "Official layouts: cover = header + giant circle + title band; route/method = header + list items[]; concept = header + two columns; demo/transfer = header + result bar. Do not invent stem/leaf/soil doodles.",
     "FORBIDDEN: homemade 4-step numbered circles, soil/sun/seed doodles, cream+black text walls, YAML notes as titles.",

@@ -532,14 +532,14 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   const htmlPlainHexErr = api.writePageSchemaError(api.writePageSchemaIssues(htmlPlainHexPage), htmlPlainHexPage);
   if (htmlPlainHexErr) failed.push("html-plaintext-hex-false-positive");
 
-  const pinePack = packColorWriteContextFrom({
-    designSystemId: "consulting/pine-green-strategy",
+  const atelierPack = packColorWriteContextFrom({
+    designSystemId: "consulting/atelier-mineral-daylight",
   });
-  if (!pinePack.adoptedPackHexes?.has("#03522C") || !pinePack.adoptedPackHexes.has("#FFFFFF")) {
-    failed.push("pine-green-palette");
+  if (!atelierPack.adoptedPackHexes?.has("#BF3911") || !atelierPack.adoptedPackHexes.has("#F8F7F4")) {
+    failed.push("atelier-mineral-palette");
   }
-  if (pinePack.adoptedPackHexes?.has("#FDC356")) failed.push("pine-green-includes-jade");
-  if (!pinePack.otherPackHexes?.has("#FDC356")) failed.push("jade-other-palette");
+  if (atelierPack.adoptedPackHexes?.has("#0D5C54")) failed.push("atelier-includes-verdigris");
+  if (!atelierPack.otherPackHexes?.has("#0D5C54")) failed.push("verdigris-other-palette");
   const foreignPackPage: SkillPageInput = {
     id: "cover",
     pageType: "cover",
@@ -549,15 +549,15 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
         elementType: "shape",
         shapeName: "rect",
         bounds: [0, 0, 960, 540],
-        fill: { type: "solid", color: "#FDC356" },
+        fill: { type: "solid", color: "#0D5C54" },
       },
       textEl("t", "北麓制造 2026 上半年经营汇报", [80, 160, 800, 80]),
     ],
   };
   const foreignPackErr = api.writePageSchemaError(
-    api.writePageSchemaIssues(foreignPackPage, pinePack),
+    api.writePageSchemaIssues(foreignPackPage, atelierPack),
     foreignPackPage,
-    pinePack,
+    atelierPack,
   );
   if (foreignPackErr?.error !== PACK_COLOR_ERROR) failed.push("pack-color-foreign-reject");
   const navyPackPage: SkillPageInput = {
@@ -575,9 +575,9 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
     ],
   };
   const navyPackErr = api.writePageSchemaError(
-    api.writePageSchemaIssues(navyPackPage, pinePack),
+    api.writePageSchemaIssues(navyPackPage, atelierPack),
     navyPackPage,
-    pinePack,
+    atelierPack,
   );
   if (navyPackErr?.error !== PACK_COLOR_ERROR) failed.push("pack-color-navy-reject");
   const hostBluePage: SkillPageInput = {
@@ -595,9 +595,9 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
     ],
   };
   const hostBlueErr = api.writePageSchemaError(
-    api.writePageSchemaIssues(hostBluePage, pinePack),
+    api.writePageSchemaIssues(hostBluePage, atelierPack),
     hostBluePage,
-    pinePack,
+    atelierPack,
   );
   if (hostBlueErr?.error !== PACK_COLOR_ERROR) failed.push("pack-color-host-blue-reject");
   const emptyPrimaryPage: SkillPageInput = {
@@ -615,7 +615,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
     ],
   };
   const emptyPrimaryTheme = { colors: { primary: "#2563EB" } };
-  const emptyPrimaryCtx = { ...pinePack, theme: emptyPrimaryTheme };
+  const emptyPrimaryCtx = { ...atelierPack, theme: emptyPrimaryTheme };
   const emptyPrimaryErr = api.writePageSchemaError(
     api.writePageSchemaIssues(emptyPrimaryPage, emptyPrimaryCtx),
     emptyPrimaryPage,
@@ -631,12 +631,17 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
         elementType: "shape",
         shapeName: "rect",
         bounds: [0, 0, 960, 540],
-        fill: { type: "solid", color: "#03522C" },
+        fill: { type: "solid", color: "#18181B" },
       },
-      textEl("t", "北麓制造 2026 上半年经营汇报", [80, 160, 800, 80]),
+      {
+        elementId: "t",
+        elementType: "text",
+        bounds: [80, 160, 800, 80],
+        content: { text: "北麓制造 2026 上半年经营汇报", fontSize: 18, color: "#F8F7F4" },
+      },
     ],
   };
-  if (api.writePageSchemaError(api.writePageSchemaIssues(adoptedPackPage, pinePack), adoptedPackPage, pinePack)) {
+  if (api.writePageSchemaError(api.writePageSchemaIssues(adoptedPackPage, atelierPack), adoptedPackPage, atelierPack)) {
     failed.push("pack-color-adopted-accept");
   }
   const packPrimaryPage: SkillPageInput = {
@@ -650,11 +655,16 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
         bounds: [0, 0, 960, 540],
         fill: { type: "solid", color: "$primary" },
       },
-      textEl("t", "北麓制造 2026 上半年经营汇报", [80, 160, 800, 80]),
+      {
+        elementId: "t",
+        elementType: "text",
+        bounds: [80, 160, 800, 80],
+        content: { text: "北麓制造 2026 上半年经营汇报", fontSize: 18, color: "#F8F7F4" },
+      },
     ],
   };
-  const packPrimaryTheme = { colors: { primary: "#03522C" } };
-  const packPrimaryCtx = { ...pinePack, theme: packPrimaryTheme };
+  const packPrimaryTheme = { colors: { primary: "#18181B" } };
+  const packPrimaryCtx = { ...atelierPack, theme: packPrimaryTheme };
   if (
     api.writePageSchemaError(
       api.writePageSchemaIssues(packPrimaryPage, packPrimaryCtx),
@@ -685,15 +695,15 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     !kindThemePackIssue({
       brief: beiluH1,
-      adoptedSourceIds: ["work/warm-jade-annual-report"],
+      adoptedSourceIds: ["work/verdigris-ledger-monthly"],
     })
   ) {
-    failed.push("board-h1-warm-jade");
+    failed.push("board-h1-verdigris");
   }
   if (
     kindThemePackIssue({
       brief: beiluH1,
-      adoptedSourceIds: ["consulting/pine-green-strategy"],
+      adoptedSourceIds: ["consulting/atelier-mineral-daylight"],
     })
   ) {
     failed.push("board-h1-consulting");
@@ -701,7 +711,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     !kindThemePackIssue({
       brief: qinglanIntro,
-      adoptedSourceIds: ["work/blue-flame-brand"],
+      adoptedSourceIds: ["work/terracotta-warm-annual"],
     })
   ) {
     failed.push("product-intro-work");
@@ -709,10 +719,10 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: "澄光生活 2026年7月经营月报，约 20 页。",
-      adoptedSourceIds: ["work/warm-jade-annual-report"],
+      adoptedSourceIds: ["work/verdigris-ledger-monthly"],
     })
   ) {
-    failed.push("chengguang-warm-jade");
+    failed.push("chengguang-verdigris");
   }
   if (kindThemePackIssue({ brief: beiluH1 })?.code !== "missing_theme_pack") {
     failed.push("board-h1-missing-pack");
@@ -736,7 +746,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: defense,
-      adoptedSourceIds: ["academic/paper-white-courseware"],
+      adoptedSourceIds: ["academic/oxford-meridian-defense"],
     })
   ) {
     failed.push("academic-pack-accept");
@@ -759,7 +769,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: learnShare,
-      adoptedSourceIds: ["consulting/pine-green-strategy"],
+      adoptedSourceIds: ["consulting/atelier-mineral-daylight"],
     })
   ) {
     failed.push("learn-share-consulting");
@@ -767,7 +777,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: learnShare,
-      adoptedSourceIds: ["promotion/silk-yellow-magazine"],
+      adoptedSourceIds: ["promotion/basalt-optics-keynote"],
     })
   ) {
     failed.push("learn-share-promotion");
@@ -776,7 +786,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
     kindThemePackIssue({
       brief: learnShare,
       adoptedSourceIds: sourceIdList({
-        item: "openkimi:reference/design_system/01_strategy/04/en/red-black-business.md",
+        item: "openkimi:reference/design_system/consulting/forest-transformation/design.md",
       }),
     })
   ) {
@@ -785,7 +795,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: learnShare,
-      adoptedSourceIds: sourceIdList({ sourceId: "consulting/pine-green-strategy" }),
+      adoptedSourceIds: sourceIdList({ sourceId: "consulting/atelier-mineral-daylight" }),
     })
   ) {
     failed.push("learn-share-minimax-sourceid-adopt");
@@ -793,7 +803,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: learnShare,
-      adoptedSourceIds: sourceIdList({ kind: "promotion", name: "silk-yellow-magazine" }),
+      adoptedSourceIds: sourceIdList({ kind: "promotion", name: "basalt-optics-keynote" }),
     })
   ) {
     failed.push("learn-share-minimax-kind-name-adopt");
@@ -809,7 +819,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: defense,
-      adoptedSourceIds: sourceIdList({ sourceId: "academic/paper-white-courseware" }),
+      adoptedSourceIds: sourceIdList({ sourceId: "academic/oxford-meridian-defense" }),
     })
   ) {
     failed.push("academic-minimax-sourceid-adopt");
@@ -817,7 +827,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: defense,
-      adoptedSourceIds: sourceIdList({ kind: "academic", name: "paper-white-courseware" }),
+      adoptedSourceIds: sourceIdList({ kind: "academic", name: "oxford-meridian-defense" }),
     })
   ) {
     failed.push("academic-minimax-kind-name-adopt");
@@ -833,7 +843,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: learnShare,
-      adoptedSourceIds: sourceIdList({ id: "consulting/pine-green-strategy" }),
+      adoptedSourceIds: sourceIdList({ id: "consulting/atelier-mineral-daylight" }),
     })
   ) {
     failed.push("learn-share-minimax-id-adopt");
@@ -841,7 +851,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: learnShare,
-      adoptedSourceIds: sourceIdList({ packId: "promotion/silk-yellow-magazine" }),
+      adoptedSourceIds: sourceIdList({ packId: "promotion/basalt-optics-keynote" }),
     })
   ) {
     failed.push("learn-share-minimax-packid-adopt");
@@ -865,7 +875,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: defense,
-      adoptedSourceIds: sourceIdList({ packId: "academic/paper-white-courseware" }),
+      adoptedSourceIds: sourceIdList({ packId: "academic/oxford-meridian-defense" }),
     })
   ) {
     failed.push("academic-minimax-packid-adopt");
@@ -873,7 +883,7 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     kindThemePackIssue({
       brief: defense,
-      adoptedSourceIds: sourceIdList({ id: "academic/paper-white-courseware" }),
+      adoptedSourceIds: sourceIdList({ id: "academic/oxford-meridian-defense" }),
     })
   ) {
     failed.push("academic-minimax-id-adopt");
@@ -881,10 +891,10 @@ export function inspectProduceGates(api: ProduceGateApi = liveApi): ProduceGateR
   if (
     !kindThemePackIssue({
       brief: learnShare,
-      adoptedSourceIds: ["work/warm-jade-annual-report"],
+      adoptedSourceIds: ["work/verdigris-ledger-monthly"],
     })
   ) {
-    failed.push("learn-share-warm-jade");
+    failed.push("learn-share-verdigris");
   }
   const learnShareChapters =
     "给AI产品同学做一场内部学习分享：Agent 怎么把需求拆成可执行计划。封面之后分三部分：问题、方法、例子。每部分先一张章节页再展开。收尾一页把步骤收成清单。";

@@ -5,7 +5,7 @@ import { writePageSchemaError, writePageSchemaIssues } from "./layout-qa.js";
 import type { SkillPageInput } from "./skill-pages.js";
 import { packColorWriteContextFrom, PACK_COLOR_ERROR } from "./theme-pack.js";
 
-const pine = () => packColorWriteContextFrom({ designSystemId: "consulting/pine-green-strategy" });
+const pine = () => packColorWriteContextFrom({ designSystemId: "consulting/forest-transformation" });
 
 /** A custom path whose only colours sit in its fill. The geometry carries no colour. */
 function customPathPage(fill: Fill): SkillPageInput {
@@ -38,7 +38,7 @@ describe("custom path colours follow pack_color", () => {
       gradientType: "linear",
       angle: 90,
       stops: [
-        { position: 0, color: "#03522C" },
+        { position: 0, color: "#0B241E" },
         { position: 1, color: "#3366FF" },
       ],
     };
@@ -58,8 +58,8 @@ describe("custom path colours follow pack_color", () => {
       gradientType: "linear",
       angle: 90,
       stops: [
-        { position: 0, color: "#03522C" },
-        { position: 1, color: "#03522C" },
+        { position: 0, color: "#0B241E" },
+        { position: 1, color: "#0B241E" },
       ],
     });
     assert.equal(
