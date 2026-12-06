@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/db1bea18-6b48-476e-b516-584e6dd9004d
 
 ## 版本与环境限制
 
-当前发布版本为 **0.3.5**（纯 JS 预编译包，无原生二进制编译依赖），完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+当前发布版本为 **0.4.0**（纯 JS 预编译包，无原生二进制编译依赖），完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 | 组件 / 条件            | 支持范围与限制                                              | 说明                                                                                                                                         |
 | ---------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/db1bea18-6b48-476e-b516-584e6dd9004d
 | 模型视觉能力           | 可选（由 DSH 模型目录声明）                                 | 支持图片输入的模型额外启用页面视觉复核；纯文本模型仍可完成确定性排版检查、合稿与导出                                                         |
 | 浏览器渲染运行时       | Pinned **Playwright 1.61.1 / Chromium Headless Shell 1228** | 插件自动探测并可在后台下载至 `$DSH_HOME/data/dsh-slidestudio/playwright-runtime`；离线环境需预先配置 `SLIDESTUDIO_PLAYWRIGHT_RUNTIME`        |
 
-> 注：仓库根目录 `package.json` 的开发启动器依赖仍锁定 `@deepseek-ai/dsh@0.2.0-rc.2`（仅影响仓库内 `npm start` 开发模式），不影响已发布的 `dsh-slidestudio@0.3.5` 插件安装运行于 `0.2.2-rc.5` 宿主。
+> 注：仓库根目录 `package.json` 的开发启动器依赖仍锁定 `@deepseek-ai/dsh@0.2.0-rc.2`（仅影响仓库内 `npm start` 开发模式），不影响已发布的 `dsh-slidestudio@0.4.0` 插件安装运行于 `0.2.2-rc.5` 宿主。
 
 ## 安装
 

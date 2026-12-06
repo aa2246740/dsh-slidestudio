@@ -19,7 +19,7 @@ Full-bitrate 1080p MP4 downloads are also attached to [Release v0.3.5](https://g
 
 ## Version & Compatibility
 
-Current release: **0.3.5** (prebuilt pure-JS package with zero native addon compilation). Full history in [CHANGELOG.md](CHANGELOG.md).
+Current release: **0.4.0** (prebuilt pure-JS package with zero native addon compilation). Full history in [CHANGELOG.md](CHANGELOG.md).
 
 | Component / Requirement   | Supported Range & Limits                                           | Notes                                                                                                                                                                                                |
 | ------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -30,7 +30,7 @@ Current release: **0.3.5** (prebuilt pure-JS package with zero native addon comp
 | Model vision input        | Optional (declared in DSH model catalog)                           | Vision-capable models enable visual page review; text-only models still complete deterministic layout checks, composition, and export                                                                |
 | Browser rendering runtime | Pinned **Playwright 1.61.1 / Chromium Headless Shell 1228**        | Auto-discovered or downloaded in the background into `$DSH_HOME/data/dsh-slidestudio/playwright-runtime`; offline hosts should set `SLIDESTUDIO_PLAYWRIGHT_RUNTIME`                                  |
 
-> Note: The repository root `package.json` still pins `@deepseek-ai/dsh@0.2.0-rc.2` for the built-in `npm start` source launcher. This only affects local repo-launcher development and does not affect the published `dsh-slidestudio@0.3.5` plugin running on `0.2.2-rc.5`.
+> Note: The repository root `package.json` still pins `@deepseek-ai/dsh@0.2.0-rc.2` for the built-in `npm start` source launcher. This only affects local repo-launcher development and does not affect the published `dsh-slidestudio@0.4.0` plugin running on `0.2.2-rc.5`.
 
 ## Install
 
