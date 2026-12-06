@@ -354,7 +354,7 @@ async function verifyMcp(cli, dataRoot, context) {
   const responses = [];
   const request = (method, params, id) =>
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-  const watchdog = setTimeout(() => child.kill("SIGKILL"), 12_000);
+  const watchdog = setTimeout(() => child.kill("SIGKILL"), 30_000);
   let initializeMs;
   let toolsBytes;
   try {
@@ -383,11 +383,28 @@ async function verifyMcp(cli, dataRoot, context) {
         const { text } = message.result.content[0];
         assert.ok(!message.result.isError, text);
         assert.equal(JSON.parse(text).themes.length, 16);
+        request("tools/call", { name: "slides_start", arguments: { title: "Editor Smoke" } }, 5);
+      } else if (message.id === 5) {
+        const { editorUrl } = JSON.parse(message.result.content[0].text);
+        const origin = new URL(editorUrl).origin;
+        for (const p of [
+          "/runtime/chart-semantics.js",
+          "/runtime/chart-layout.js",
+          "/runtime/chart-chrome.js",
+          "/runtime/chart-columns.js",
+          "/runtime/chart-waterfall.js",
+          "/fonts/IBMPlexSans-Latin-400.woff2",
+          "/fonts/NotoSansSC-400.woff2",
+        ]) {
+          const res = await fetch(`${origin}${p}`);
+          assert.equal(res.status, 200, `standalone editor GET ${p} failed`);
+          assert.ok((await res.arrayBuffer()).byteLength > 0, `standalone editor GET ${p} empty`);
+        }
         child.kill("SIGTERM");
       }
     }
     assert.deepEqual(await closed, { code: 0, signal: null }, stderr);
-    assert.deepEqual(responses, [1, 2, 3, 4]);
+    assert.deepEqual(responses, [1, 2, 3, 4, 5]);
     return { initializeMs, toolsBytes, toolCount: toolNames.length, resourceMime, exitCode: 0 };
   } finally {
     clearTimeout(watchdog);
@@ -418,13 +435,13 @@ async function smoke(archive, graph, options, assetPack, cjkCount) {
     assert.equal(json("assets").cjkFontCount, options.bundleAssets ? cjkCount : 0);
     const { projectRoot, projectId } = json("new", "Smoke Deck");
     assert.deepEqual(json("status").projects, [{ projectRoot, projectId }]);
-    const before = await verifyMcp(cli, dataRoot, context);
     const from = path.join(path.dirname(archive), assetPack.filename);
     const hydrated = json("assets", "install", "--from", from, "--sha256", assetPack.sha256);
     assert.equal(hydrated.sha256, assetPack.sha256);
     assert.equal(hydrated.cjkFontCount, cjkCount);
     assert.ok(hydrated.hydrated);
     assert.ok(json("themes").every(({ hasPreview }) => hasPreview));
+    const mcp = await verifyMcp(cli, dataRoot, context);
     const entry = pathToFileURL(path.join(pkg, "node_modules/@open-slidestudio/pptd-v2/dist/index.js")).href;
     const { loadProject, titleOnlyCoverPage, listComposedPage, saveProject } = await import(entry);
     const project = loadProject(projectRoot);
@@ -437,7 +454,7 @@ async function smoke(archive, graph, options, assetPack, cjkCount) {
     assert.ok(report.embeddedFonts.some(({ typeface }) => typeface === "Noto Sans SC"));
     const pptxBytes = fs.statSync(out).size;
     assert.ok(pptxBytes > 0);
-    return { passed: true, themes: themes.length, cjkFonts: cjkCount, pptxBytes, mcp: before };
+    return { passed: true, themes: themes.length, cjkFonts: cjkCount, pptxBytes, mcp };
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

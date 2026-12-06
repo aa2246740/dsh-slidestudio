@@ -1,22 +1,26 @@
 # 在其他宿主使用 SlideStudio
 
-## 从源码安装 CLI
+## 安装 CLI
 
-需要 Node.js `^22.19.0 || >=24.11.0`。在 SlideStudio 源码根目录运行：
+需要 Node.js `^22.19.0 || >=24.11.0`。推荐直接从 npm 安装独立版（约 21 MB，需要中文字体和主题预览时再拉取按需资源包）：
+
+```sh
+npm install -g slidestudio
+slidestudio assets install
+slidestudio --version
+slidestudio doctor
+```
+
+如需从源码开发链接，在 SlideStudio 源码根目录运行：
 
 ```sh
 npm ci
 npm run build:native
 npm run build -w @open-slidestudio/cli
 npm link -w @open-slidestudio/cli --ignore-scripts
-slidestudio --version
-slidestudio doctor
 ```
 
-`@open-slidestudio/cli` 尚未发布到 npm。源码链接从安装位置找到已构建的
-checkout，读取其中的 MCP 服务、编辑器、主题和字体。请保留 checkout。如果单独移动了
-CLI，用 `OPEN_SLIDESTUDIO_ROOT` 指定已构建 checkout 的绝对路径。若 GUI 启动的宿主找不到
-命令，在其 MCP 配置中用 `command -v slidestudio` 返回的绝对路径。
+源码链接从安装位置找到已构建的 checkout，读取其中的 MCP 服务、编辑器、主题和字体，请保留 checkout。如果单独移动了 CLI，用 `OPEN_SLIDESTUDIO_ROOT` 指定已构建 checkout 的绝对路径。若 GUI 启动的宿主找不到命令，在其 MCP 配置中用 `command -v slidestudio` 返回的绝对路径。
 
 需要预览渲染时，在连接宿主前准备固定版本的 Playwright 1.61.1 和 Chromium Headless
 Shell 1228。已有兼容运行时可通过 `SLIDESTUDIO_PLAYWRIGHT_RUNTIME` 指定其
