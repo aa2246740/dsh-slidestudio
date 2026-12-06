@@ -307,5 +307,9 @@ test("all four host bundles use the canonical command and byte-identical skill",
     registerMcpServer: (name: string, config: unknown) => servers.set(name, config),
   });
   assert.ok(commands.has("slides"));
-  assert.deepEqual(servers.get("slidestudio"), command);
+  assert.deepEqual(servers.get("slidestudio"), {
+    ...command,
+    exposure: "direct",
+    description: "Editable PPTX slides (YAML PPTD v2) with live editor preview",
+  });
 });

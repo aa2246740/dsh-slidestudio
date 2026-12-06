@@ -33,7 +33,16 @@ function parseBundledFontFamilies(fontsCssPath: string): Map<string, FontFaceSou
     if (!family) continue;
     const weightMatch = /font-weight:\s*(\d+)/.exec(block);
     const style = /font-style:\s*italic\b/i.test(block) ? "italic" : undefined;
-    const file = path.resolve(path.dirname(fontsCssPath), src[1].trim());
+    const rawSrc = src[1].trim();
+    let file = path.resolve(path.dirname(fontsCssPath), rawSrc);
+    if (!fs.existsSync(file) && rawSrc.startsWith("./fonts/")) {
+      // 独立精简包的按需中文字体缓存在 SLIDESTUDIO_ASSETS_DIR/fonts。
+      const assetsDir = process.env.SLIDESTUDIO_ASSETS_DIR?.trim();
+      if (assetsDir) {
+        const cached = path.join(assetsDir, "fonts", path.basename(rawSrc));
+        if (fs.existsSync(cached)) file = cached;
+      }
+    }
     if (!fs.existsSync(file)) continue;
     const list = families.get(family) ?? [];
     list.push({ weight: weightMatch ? Number(weightMatch[1]) : 400, file, ...(style ? { style } : {}) });

@@ -4430,8 +4430,11 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         res.writeHead(404);
         return res.end("not found");
       }
-      const runtimeFile = path.join(ROOT, "packages/pptd-v2/dist", name);
-      if (!fs.existsSync(runtimeFile)) {
+      const runtimeFile = [
+        path.join(ROOT, "packages/pptd-v2/dist", name),
+        path.join(ROOT, "node_modules/@open-slidestudio/pptd-v2/dist", name),
+      ].find((candidate) => fs.existsSync(candidate));
+      if (!runtimeFile) {
         return json(res, 503, {
           error: `${name} runtime missing; run npm run build:native`,
         });

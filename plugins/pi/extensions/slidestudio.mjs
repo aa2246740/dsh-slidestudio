@@ -1,5 +1,10 @@
 export default function slidestudio(pi) {
-  pi.registerMcpServer?.("slidestudio", { command: "slidestudio", args: ["mcp"] });
+  pi.registerMcpServer?.("slidestudio", {
+    command: "slidestudio",
+    args: ["mcp"],
+    exposure: "direct",
+    description: "Editable PPTX slides (YAML PPTD v2) with live editor preview",
+  });
   pi.registerCommand("slides", {
     description: "Show the SlideStudio editor setup",
     handler: async (_args, ctx) => {
