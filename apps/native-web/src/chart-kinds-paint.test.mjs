@@ -1,20 +1,44 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as chartRuntime from "@open-slidestudio/pptd-v2";
-import { configureChartRuntime } from "../public/chart-paint-layout.js";
+import { configureChartRuntime, paintChartSvg } from "../public/chart-paint.js";
 import { JSDOM } from "jsdom";
 import { paintRadarSvg, radarGeometry } from "../public/chart-paint-radar.js";
 import { paintDoughnutSvg, sliceInk } from "../public/chart-paint-doughnut.js";
 import { paintStackedBarsSvg } from "../public/chart-paint-stacked.js";
-
-// The stacked painter reads the shared percent text from the injected chart runtime.
-configureChartRuntime(chartRuntime);
 import { areaFillAttributes, chartFillPlan, injectChartDefs } from "../public/chart-paint-gradient.js";
 
+configureChartRuntime(chartRuntime);
 const FONTS = { tick: 10, category: 11, dataLabel: 10 };
 const INK = "#626976";
 const GRID = "#E5E7EB";
 const TOLERANCE = 1;
+
+test("a near-top line label clears the marker while a mid-plot label stays above", () => {
+  const rows = ["High", "Middle"].map((name, i) => [name, [24.8, 12.5][i]]);
+  const markup = paintChartSvg(
+    {
+      id: "line-labels",
+      type: "chart",
+      bounds: [0, 0, 360, 140],
+      rotation: 0,
+      opacity: 1,
+      chartData: { cols: ["Category", "Value"], rows },
+      chartSeries: [{ type: "line" }],
+      chartLabels: true,
+      chartLegend: false,
+    },
+    { elements: [], backgroundCss: "#ffffff", focusRow: -1 },
+  );
+  const host = new JSDOM(markup).window.document;
+  const [high, middle] = [...host.querySelectorAll("circle")];
+  const labels = [...host.querySelectorAll("text")];
+  const highLabel = must(labels.find((label) => label.textContent === "24.8"));
+  const middleLabel = must(labels.find((label) => label.textContent === "12.5"));
+  const highTop = Number(highLabel.getAttribute("y")) - Number(highLabel.getAttribute("font-size"));
+  assert.ok(highTop - (Number(high.getAttribute("cy")) + Number(high.getAttribute("r"))) >= 5);
+  assert.equal(Number(middleLabel.getAttribute("y")), Number(middle.getAttribute("cy")) - 6);
+});
 
 /** @template T @param {T | null | undefined} value @returns {T} */
 function must(value) {

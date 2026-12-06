@@ -246,12 +246,22 @@ function paintLineAreaSvg(input) {
   const plot = layout.plot;
   const categories = categorical.categories;
   const xStep = plot.w / Math.max(1, categories.length);
+  const markerRadius = 3;
+  const fontSize = CHART_TEXT_PX.dataLabel;
   /** @param {number} i */
   const center = (i) => plot.x + xStep * i + xStep / 2;
   /** @param {number} v @param {number} i */
   const valueLabel = (v, i) => {
     const y = yFor(v);
-    return `<text x="${center(i)}" y="${v >= 0 ? Math.max(plot.y + 11, y - 6) : y + 14}" text-anchor="middle" font-size="${CHART_TEXT_PX.dataLabel}" fill="${ink}">${escapeHtmlText(valueText(v))}</text>`;
+    let labelY = v >= 0 ? Math.max(plot.y + 11, y - 6) : y + 14;
+    if (input.type === "line" && v >= 0 && labelY > y - 6) {
+      // 顶部限位会把标签压到圆点上，改放在圆点下方并留出 5px。
+      const gap = markerRadius + 5;
+      const below = y + gap + fontSize;
+      const above = y - gap;
+      labelY = below <= plot.y + plot.h || above < fontSize ? below : above;
+    }
+    return `<text x="${center(i)}" y="${labelY}" text-anchor="middle" font-size="${fontSize}" fill="${ink}">${escapeHtmlText(valueText(v))}</text>`;
   };
   const paths = categorical.series
     .map((series, s) => {
@@ -263,7 +273,9 @@ function paintLineAreaSvg(input) {
         const base = `${center(categories.length - 1)},${zeroY} ${center(0)},${zeroY}`;
         return `<polygon ${areaFillAttributes(color, "55")} stroke="${color}" stroke-width="2" points="${pts} ${base}"></polygon>${valueLabs}`;
       }
-      const dots = col.map((v, i) => `<circle cx="${center(i)}" cy="${yFor(v)}" r="3" fill="${color}"/>`).join("");
+      const dots = col
+        .map((v, i) => `<circle cx="${center(i)}" cy="${yFor(v)}" r="${markerRadius}" fill="${color}"/>`)
+        .join("");
       return `<polyline fill="none" stroke="${color}" stroke-width="3" points="${pts}"></polyline>${dots}${valueLabs}`;
     })
     .join("");

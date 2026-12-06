@@ -2419,8 +2419,9 @@ body.is-presenting #ctx-menu {
   position: absolute;
   overflow: hidden;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  word-break: keep-all;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-break: strict;
   user-select: none;
 }
 .el.text {

@@ -61,6 +61,12 @@ describe("generate/editor chrome overflow", () => {
       /\.prompt-main textarea\s*\{[^}]*max-height:[^}]*overflow:\s*auto/.test(hubCss),
       "hub brief textarea caps",
     );
+    const elRule = styles.match(/(?:^|\n)\.el\s*\{([^}]*)\}/)?.[1] ?? "";
+    assert.ok(
+      /word-break:\s*normal/.test(elRule) && !/word-break:\s*keep-all/.test(elRule),
+      "canvas .el must use word-break: normal so CJK text wraps with kinsoku rules",
+    );
+    assert.ok(/line-break:\s*strict/.test(elRule), "canvas .el enforces strict CJK punctuation line breaking");
   });
 
   it("labels a long brief without repeating the whole source", async () => {
