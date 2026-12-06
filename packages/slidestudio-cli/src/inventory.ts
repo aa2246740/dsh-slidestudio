@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { bundledFontsDir, hasThemePreview, resolveFontsDir } from "./assets.js";
 import { printJson, projectsDir, repoRoot } from "./paths.js";
 
 const execFileAsync = promisify(execFile);
@@ -20,7 +21,7 @@ async function directories(dir: string) {
     .sort();
 }
 
-async function listThemes(root: string) {
+async function listThemes(root: string, dataRoot: string) {
   const themesRoot = path.join(root, "themes");
   const entries = [];
   for (const category of await directories(themesRoot)) {
@@ -41,7 +42,7 @@ async function listThemes(root: string) {
         category,
         slug,
         title,
-        hasPreview: existsSync(path.join(folder, "preview-strip.jpg")),
+        hasPreview: hasThemePreview(root, dataRoot, category, slug),
       });
     }
   }
@@ -120,29 +121,30 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function fontCount(root: string) {
-  const dir = path.join(root, "apps", "native-web", "public", "fonts");
-  const entries = await readdir(dir, { withFileTypes: true });
-  return entries.filter((entry) => entry.isFile() && entry.name.endsWith(".woff2")).length;
+async function fontCount(root: string, dataRoot: string) {
+  const dirs = new Set([bundledFontsDir(root), resolveFontsDir(root, dataRoot)]);
+  const entries = (await Promise.all([...dirs].map((dir) => readdir(dir, { withFileTypes: true })))).flat();
+  return new Set(entries.filter((entry) => entry.isFile() && entry.name.endsWith(".woff2")).map((entry) => entry.name))
+    .size;
 }
 
-async function inventory(root: string) {
+async function inventory(root: string, dataRoot: string) {
   const [themes, fonts, playwright] = await Promise.all([
-    listThemes(root),
-    fontCount(root),
+    listThemes(root, dataRoot),
+    fontCount(root, dataRoot),
     inspectBrowserRuntime(root),
   ]);
   return { themeCount: themes.length, fontCount: fonts, playwright };
 }
 
-export async function themes(json: boolean) {
-  const entries = await listThemes(repoRoot());
+export async function themes(dataRoot: string, json: boolean) {
+  const entries = await listThemes(repoRoot(), dataRoot);
   if (json) printJson(entries);
   else for (const entry of entries) process.stdout.write(`${entry.id}\t${entry.title}\n`);
 }
 
 export async function status(dataRoot: string, json: boolean) {
-  const [projects, assets] = await Promise.all([queryProjects(dataRoot), inventory(repoRoot())]);
+  const [projects, assets] = await Promise.all([queryProjects(dataRoot), inventory(repoRoot(), dataRoot)]);
   if (json) printJson({ dataRoot, projects, ...assets });
   else {
     process.stdout.write(`Data root: ${dataRoot}\nProjects: ${projects.length}\n`);
@@ -173,7 +175,7 @@ function playwrightStatus(runtime: Awaited<ReturnType<typeof inspectBrowserRunti
 
 export async function doctor(json: boolean) {
   const [assets, soffice, pdffonts, pdftoppm, dotnet] = await Promise.all([
-    inventory(repoRoot()),
+    inventory(repoRoot(), path.join(homedir(), ".slidestudio")),
     checkBinary("soffice", "--version"),
     checkBinary("pdffonts", "-v"),
     checkBinary("pdftoppm", "-v"),

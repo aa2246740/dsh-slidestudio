@@ -39,6 +39,7 @@
     "verify:no-intranet": "node scripts/verify-no-intranet.mjs",
     "verify:ooxml": "node scripts/verify-ooxml.mjs",
     "verify:pptx-parity": "node scripts/verify-pptx-parity.mjs",
+    "verify:cross-host": "node scripts/verify-cross-host-smoke.mjs",
     "verify:secrets": "node scripts/scan-secrets.mjs",
     "capture:dsh-evidence": "node scripts/capture-dsh-evidence.mjs",
     "test:real-generation": "node scripts/test-real-generation.mjs",
@@ -91,7 +92,8 @@
     "dev:api": "npm run start -w @open-slidestudio/server",
     "generate": "node scripts/generate-pptx.mjs",
     "qa:editor-human": "node scripts/qa/editor-human-audit.mjs && node scripts/qa/editor-agent-human-audit.mjs && node scripts/qa/editor-shell-human-audit.mjs && node scripts/qa/editor-remaining-boundaries.mjs",
-    "release:package": "npm run build:native && npm run build --prefix dsh-slidestudio && node dsh-slidestudio/scripts/release.mjs"
+    "release:package": "npm run build:native && npm run build --prefix dsh-slidestudio && node dsh-slidestudio/scripts/release.mjs",
+    "release:standalone": "npm run build:native && node scripts/release-standalone.mjs"
   },
   "engines": {
     "node": "^22.19.0 || >=24.11.0"

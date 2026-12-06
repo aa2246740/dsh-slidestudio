@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -170,6 +170,48 @@ test("themes lists all 16 clean-room themes from an external cwd", async () => {
       hasPreview: true,
     },
   );
+});
+
+test("checkout assets are available without a cache or a download", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "slidestudio-cli-assets-status-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const env = { ...process.env, SLIDESTUDIO_ASSETS_URL: "", SLIDESTUDIO_ASSETS_SHA256: "" };
+  const { stdout, stderr } = await invoke(["assets", "install", "--data-root", dir, "--json"], { env });
+  assert.equal(stderr, "");
+  const result = JSON.parse(stdout);
+  assert.equal(result.bundled, true);
+  assert.equal(result.hydrated, false);
+  assert.equal(result.cjkFontCount, 7);
+});
+
+test("assets rejects an archive checksum mismatch before reading its entries", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "slidestudio-cli-assets-checksum-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const archive = path.join(dir, "invalid.tar.gz");
+  await writeFile(archive, "invalid archive");
+  await writeFile(path.join(dir, "invalid.sha256"), "0".repeat(64) + "  invalid.tar.gz\n");
+  const env = { ...process.env };
+  delete env.SLIDESTUDIO_ASSETS_SHA256;
+  await assert.rejects(
+    invoke(["assets", "install", "--from", archive, "--data-root", dir], { env }),
+    /SHA-256 mismatch/,
+  );
+  await assert.rejects(readFile(path.join(dir, "assets", "manifest.json")), { code: "ENOENT" });
+});
+
+test("assets rejects link entries even with allowed names", { skip: process.platform === "win32" }, async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "slidestudio-cli-assets-link-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const archive = path.join(dir, "link.tar.gz");
+  const env = { ...process.env };
+  delete env.SLIDESTUDIO_ASSETS_SHA256;
+  await symlink("elsewhere", path.join(dir, "manifest.json"));
+  await execFileAsync("tar", ["-czf", archive, "-C", dir, "manifest.json"]);
+  await assert.rejects(
+    invoke(["assets", "install", "--from", archive, "--data-root", dir], { env }),
+    /Unsafe or unexpected asset archive entry/,
+  );
+  await assert.rejects(readFile(path.join(dir, "assets", "manifest.json")), { code: "ENOENT" });
 });
 
 test("new creates an empty PPTD project that status finds and export turns into a PPTX", async (t) => {

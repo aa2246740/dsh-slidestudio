@@ -11,7 +11,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     process.stderr.write(`slidestudio: ${error instanceof Error ? error.message : String(error)}\n\n${USAGE}`);
     return 2;
   }
+  return runCommand(command);
+}
 
+async function runCommand(command: ReturnType<typeof parseCliArgs>): Promise<number> {
   if (command.kind === "help") {
     (command.stderr ? process.stderr : process.stdout).write(USAGE);
     return 0;
@@ -27,7 +30,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     case "serve":
     case "setup-browser": {
       const { runMcp, runServe, setupBrowser } = await import("./services.js");
-      if (command.kind === "mcp") return runMcp(buildMcpArgs(command.options));
+      if (command.kind === "mcp") return runMcp(buildMcpArgs(command.options), command.options.dataRoot);
       if (command.kind === "serve") return runServe(command.options);
       return setupBrowser();
     }
@@ -42,9 +45,14 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     case "status":
     case "doctor": {
       const { doctor, status, themes } = await import("./inventory.js");
-      if (command.kind === "themes") await themes(command.json);
+      if (command.kind === "themes") await themes(command.dataRoot, command.json);
       else if (command.kind === "status") await status(command.dataRoot, command.json);
       else await doctor(command.json);
+      return 0;
+    }
+    case "assets": {
+      const { runAssets } = await import("./assets.js");
+      await runAssets(command.options);
       return 0;
     }
   }
