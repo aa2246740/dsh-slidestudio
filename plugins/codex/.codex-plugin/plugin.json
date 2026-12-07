@@ -1,13 +1,28 @@
 {
   "name": "slidestudio",
-  "version": "0.4.0",
+  "version": "0.4.3",
   "description": "Create, edit, preview, and export local SlideStudio presentations.",
+  "author": {
+    "name": "DSH SlideStudio",
+    "url": "https://github.com/aa2246740/dsh-slidestudio"
+  },
+  "homepage": "https://github.com/aa2246740/dsh-slidestudio",
+  "repository": "https://github.com/aa2246740/dsh-slidestudio",
+  "license": "Apache-2.0",
+  "keywords": ["slides", "pptx", "presentation", "deck", "mcp"],
   "skills": "./skills",
   "mcpServers": "./mcp.json",
   "interface": {
     "displayName": "SlideStudio",
     "shortDescription": "Create and edit local slide decks",
+    "longDescription": "Build, preview, edit, and export editable Microsoft 365 PPTX presentations locally with 16 clean-room themes and SIL OFL 1.1 CJK/Latin fonts through the SlideStudio MCP server.",
+    "developerName": "DSH SlideStudio",
     "category": "Productivity",
-    "capabilities": ["Read", "Write"]
+    "capabilities": ["Interactive", "Read", "Write"],
+    "websiteURL": "https://github.com/aa2246740/dsh-slidestudio",
+    "defaultPrompt": ["Create a 5-slide presentation from my notes and export an editable PPTX."],
+    "brandColor": "#285B49",
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/logo.png"
   }
 }

@@ -48,11 +48,12 @@ h1 { margin: 0; font-size: clamp(18px, 4vw, 26px); line-height: 1.15; letter-spa
 #phase { border: 1px solid var(--line); border-radius: 2px; padding: 3px 8px; font-size: 12px; font-weight: 650; }
 figure { margin: 0; }
 #viewer {
-  display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; max-height: 360px;
-  padding: 12px; overflow: hidden; text-align: center;
+  display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; max-height: 410px;
+  padding: 0; overflow: hidden; text-align: center;
   border: 1px solid var(--line); background: var(--panel); color: var(--muted);
 }
-#viewer img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+#viewer img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+#placeholder { padding: 12px; }
 figcaption { margin: 6px 0 10px; color: var(--muted); overflow-wrap: anywhere; }
 nav { flex-wrap: nowrap; }
 #strip { display: flex; gap: 6px; overflow-x: auto; padding: 4px; flex: 1; }
@@ -67,8 +68,19 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 #strip button[aria-current="true"] { border: 2px solid var(--accent); color: var(--accent); font-weight: 700; }
 #strip img { display: block; width: 100%; height: 32px; object-fit: contain; }
 footer { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
-#editor { text-decoration: none; background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-#message { margin: 8px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+footer a { display: inline-flex; align-items: center; text-decoration: none; }
+#editor { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+#export-meta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-top: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 2px;
+  background: var(--panel); font-size: 12px; color: var(--muted);
+}
+#export-path {
+  font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--ink); overflow-wrap: anywhere; flex: 1 1 220px; min-width: 0;
+}
+#copy-path { min-height: 26px; padding: 2px 8px; font-size: 12px; }
+#message { margin: 8px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 #message:empty { display: none; }
 `;
 
@@ -81,10 +93,58 @@ const JS = String.raw`
   let capabilities = {};
   let mode = "macro";
   let card;
+  let lastExport;
   let selected = 0;
   let busy = false;
-  let allowAnchor = false;
+  let initialized = false;
+  const allowAnchor = { editor: false, download: false };
   let observer;
+
+  function safeHttpUrl(raw) {
+    try {
+      const url = new URL(raw);
+      if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) return url.href;
+    } catch {}
+    return "";
+  }
+
+  function formatBytes(bytes) {
+    if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "";
+    if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+    if (bytes >= 1024) return Math.round(bytes / 1024) + " KB";
+    return bytes + " B";
+  }
+
+  function fileBase(filePath) {
+    if (typeof filePath !== "string" || !filePath) return "";
+    const parts = filePath.split(/[\\/]/);
+    return parts[parts.length - 1] || filePath;
+  }
+
+  function setLink(id, raw) {
+    const node = el(id);
+    if (!node) return;
+    const href = safeHttpUrl(raw);
+    node.hidden = !href;
+    if (href) node.href = href;
+  }
+
+  function paintExportMeta() {
+    const meta = el("export-meta");
+    if (!meta) return;
+    const savedPath = lastExport?.path || "";
+    const filename = lastExport?.filename || fileBase(savedPath);
+    const size = formatBytes(lastExport?.bytes);
+    setLink("download", lastExport?.downloadUrl);
+    if (!savedPath && !filename) {
+      meta.hidden = true;
+      return;
+    }
+    meta.hidden = false;
+    el("export-summary").textContent = size ? "Saved (" + size + "):" : "Saved:";
+    el("export-path").textContent = savedPath || filename;
+    el("copy-path").hidden = !savedPath;
+  }
 
   const post = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, hostOrigin || "*");
   function request(method, params) {
@@ -112,8 +172,17 @@ const JS = String.raw`
     el("count").textContent = page ? (selected + 1) + " / " + card.pageCount + " · " + page.title : "0 slides";
     el("previous").disabled = selected === 0;
     el("next").disabled = selected >= pages.length - 1;
+    const toolsUnavailable = initialized && !capabilities.serverTools;
+    const noToolsTip = "Inline card actions are disabled by this host. Ask the assistant or open the full editor.";
     el("refresh").disabled = busy || !capabilities.serverTools;
     el("export").disabled = busy || !card?.projectId || !capabilities.serverTools;
+    if (toolsUnavailable) {
+      el("refresh").setAttribute("title", noToolsTip);
+      el("export").setAttribute("title", noToolsTip);
+    } else {
+      el("refresh").removeAttribute("title");
+      el("export").removeAttribute("title");
+    }
     const source = thumbnail(page);
     el("image").hidden = !source;
     el("placeholder").hidden = Boolean(source);
@@ -125,14 +194,8 @@ const JS = String.raw`
       el("placeholder").textContent = page?.rendered ? "Open the editor to see this slide" : page ? "Preview pending" : "Slides will appear here";
     }
     paintStrip(pages);
-    el("editor").hidden = true;
-    try {
-      const url = new URL(card?.editorUrl);
-      if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) {
-        el("editor").href = url.href;
-        el("editor").hidden = false;
-      }
-    } catch {}
+    setLink("editor", card?.editorUrl);
+    paintExportMeta();
   }
 
   function paintStrip(pages) {
@@ -169,19 +232,36 @@ const JS = String.raw`
     }
     mode = data?.toolMode || mode;
     const next = data?.card || (Array.isArray(data?.pages) ? data : undefined);
+    if (next?.projectId && card?.projectId && next.projectId !== card.projectId) lastExport = undefined;
+    const nextExport = next?.lastExport;
+    const savedPath = data?.outputPath || data?.exportedPath || nextExport?.path || "";
+    if (savedPath || nextExport) {
+      lastExport = {
+        path: savedPath,
+        filename: nextExport?.filename || fileBase(savedPath),
+        bytes: typeof data?.bytes === "number" ? data.bytes : nextExport?.bytes,
+        downloadUrl: data?.downloadUrl || nextExport?.downloadUrl || "",
+      };
+    }
     if (Array.isArray(next?.pages)) {
       const id = data?.pageId || card?.pages?.[selected]?.id;
       card = next;
       selected = Math.max(0, next.pages.findIndex((page) => page.id === id));
       paint();
+    } else if (savedPath || nextExport) {
+      paintExportMeta();
     }
     return true;
   }
 
   async function tool(macro, full, exported) {
-    if (busy || !capabilities.serverTools) return;
+    if (busy) return;
+    if (!capabilities.serverTools) {
+      el("message").textContent = "Inline actions are unavailable in this host. Ask the assistant or open the full editor.";
+      return;
+    }
     busy = true;
-    el("message").textContent = "";
+    el("message").textContent = exported ? "Exporting PPTX..." : "Refreshing preview...";
     paint();
     try {
       const result = await request("tools/call", {
@@ -189,7 +269,17 @@ const JS = String.raw`
         arguments: exported && mode === "macro" && card?.phase !== "complete" ? { action: "compose_and_export" } : {},
         ...(card?.projectId ? { _meta: { "slidestudio/expectedProjectId": card.projectId } } : {})
       });
-      if (applyResult(result) && exported) el("message").textContent = "PPTX exported.";
+      if (applyResult(result)) {
+        if (exported) {
+          const name = lastExport?.filename;
+          const size = formatBytes(lastExport?.bytes);
+          el("message").textContent = name
+            ? "PPTX exported: " + name + (size ? " (" + size + ")" : "") + "."
+            : "PPTX exported.";
+        } else {
+          el("message").textContent = "Preview refreshed.";
+        }
+      }
     } catch (error) {
       el("message").textContent = error.message;
     } finally {
@@ -223,18 +313,37 @@ const JS = String.raw`
     }
   });
 
+  function bindExternalLink(id, label) {
+    el(id).addEventListener("click", (event) => {
+      if (!capabilities.openLinks || allowAnchor[id]) return;
+      event.preventDefault();
+      request("ui/open-link", { url: el(id).href }).catch(() => {
+        allowAnchor[id] = true;
+        el("message").textContent = "Click " + label + " again to use the direct link.";
+      });
+    });
+  }
+
   el("previous").addEventListener("click", () => { selected--; paint(); });
   el("next").addEventListener("click", () => { selected++; paint(); });
   el("refresh").addEventListener("click", () => void tool("slides_preview", "open_in_editor", false));
   el("export").addEventListener("click", () => void tool("slides_export", "export_deck", true));
-  el("editor").addEventListener("click", (event) => {
-    if (!capabilities.openLinks || allowAnchor) return;
-    event.preventDefault();
-    request("ui/open-link", { url: el("editor").href }).catch(() => {
-      allowAnchor = true;
-      el("message").textContent = "Click Open in Full Editor again to use the direct link.";
-    });
+  el("copy-path").addEventListener("click", () => {
+    const savedPath = lastExport?.path;
+    if (!savedPath) return;
+    const clip = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+    if (clip && typeof clip.writeText === "function") {
+      clip.writeText(savedPath).then(() => {
+        el("message").textContent = "Export path copied.";
+      }).catch(() => {
+        el("message").textContent = "Clipboard is blocked in this sandbox; copy the saved path above.";
+      });
+      return;
+    }
+    el("message").textContent = "Clipboard is unavailable; copy the saved path above.";
   });
+  bindExternalLink("editor", "Open in Full Editor");
+  bindExternalLink("download", "Download PPTX");
 
   if (parent === window) return;
   request("ui/initialize", {
@@ -242,6 +351,7 @@ const JS = String.raw`
     appCapabilities: { availableDisplayModes: ["inline"] },
     protocolVersion: "2026-01-26"
   }).then((result) => {
+    initialized = true;
     capabilities = result?.hostCapabilities || {};
     post({ method: "ui/notifications/initialized" });
     paint();
@@ -284,8 +394,14 @@ export const DECK_CARD_HTML = `<!doctype html>
   <footer>
     <button type="button" id="refresh" disabled>Refresh</button>
     <button type="button" id="export" disabled>Export PPTX</button>
+    <a id="download" target="_blank" rel="noopener noreferrer" hidden>Download PPTX</a>
     <a id="editor" target="_blank" rel="noopener noreferrer" hidden>Open in Full Editor</a>
   </footer>
+  <div id="export-meta" hidden>
+    <span id="export-summary"></span>
+    <code id="export-path"></code>
+    <button type="button" id="copy-path">Copy path</button>
+  </div>
   <p id="message" role="status"></p>
 </main>
 <script>${JS}</script>

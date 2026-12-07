@@ -181,6 +181,7 @@ async function deliver(
       bytes: artifact.bytes,
       nativeCoverage: artifact.nativeCoverage,
       editorUrl: card?.editorUrl,
+      ...(card?.lastExport?.downloadUrl ? { downloadUrl: card.lastExport.downloadUrl } : {}),
       card,
     },
   };

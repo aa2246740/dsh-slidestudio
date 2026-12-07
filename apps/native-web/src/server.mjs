@@ -2528,6 +2528,45 @@ function sendCommandPermissionError(res, native, projectRoot, tabId, error) {
   return true;
 }
 
+/**
+ * 以附件形式下载项目最近一次导出的 `.pptx`，严格限制在 `_agent/export/` 真实路径内。
+ * @param {import("node:http").ServerResponse} res
+ * @param {string} projectRoot
+ */
+function serveLatestExport(res, projectRoot) {
+  try {
+    const realRoot = fs.realpathSync(projectRoot);
+    const exportDir = path.join(realRoot, "_agent", "export");
+    const exportPrefix = exportDir.endsWith(path.sep) ? exportDir : `${exportDir}${path.sep}`;
+    const currentFile = fs.realpathSync(path.join(exportDir, "current.json"));
+    if (!currentFile.startsWith(exportPrefix)) return json(res, 404, { error: "no exported pptx found" });
+    const current = /** @type {{ artifactPath?: unknown; slideCount?: unknown }} */ (
+      JSON.parse(fs.readFileSync(currentFile, "utf8"))
+    );
+    const rel = typeof current?.artifactPath === "string" ? current.artifactPath : "";
+    if (!rel) return json(res, 404, { error: "no exported pptx found" });
+    const artifactFile = fs.realpathSync(path.resolve(realRoot, rel));
+    if (!artifactFile.startsWith(exportPrefix) || !artifactFile.toLowerCase().endsWith(".pptx")) {
+      return json(res, 404, { error: "no exported pptx found" });
+    }
+    const stat = fs.statSync(artifactFile);
+    if (!stat.isFile() || stat.size <= 0) return json(res, 404, { error: "no exported pptx found" });
+    const body = fs.readFileSync(artifactFile);
+    return sendExportResponse(res, {
+      contentType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      filename: path.basename(artifactFile),
+      body,
+      report: {
+        slideCount: typeof current.slideCount === "number" ? current.slideCount : 0,
+        bytes: body.byteLength,
+        source: "latest",
+      },
+    });
+  } catch {
+    return json(res, 404, { error: "no exported pptx found" });
+  }
+}
+
 const server = http.createServer(diagnostics.wrap(async (req, res) => {
   try {
     const native = await nativePromise;
@@ -3539,6 +3578,10 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       });
     }
 
+    if (req.method === "GET" && url.pathname === "/api/export/latest") {
+      return serveLatestExport(res, projectForRequest(url, null));
+    }
+
     if (req.method === "POST" && url.pathname === "/api/open") {
       const body = await readBody(req);
       const p = resolveProjectPath(body?.path);
@@ -3556,6 +3599,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
           model: liveModel(native, isolatedSession),
           thumbs: native.canvas.renderAllPages(isolatedSession),
           llmConfigured: Boolean(harnessLlmConfig()),
+          defaultWorkspaceClosed: process.env.SLIDESTUDIO_DEFAULT_WORKSPACE_CLOSED === "1",
         });
       }
       // Sessions are per project: opening another project no longer disturbs
@@ -3569,6 +3613,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         thumbs: native.canvas.renderAllPages(session),
         ...commitStamp(p, liveEntryFor(p).diskRevision),
         llmConfigured: Boolean(harnessLlmConfig()),
+        defaultWorkspaceClosed: process.env.SLIDESTUDIO_DEFAULT_WORKSPACE_CLOSED === "1",
       });
     }
 

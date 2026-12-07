@@ -65,6 +65,7 @@ export async function runServe(options: { port: number; dataRoot: string; open: 
       SLIDES_EDITOR_PORT: port,
       SLIDESTUDIO_DATA_DIR: options.dataRoot,
       SLIDESTUDIO_ASSETS_DIR: assetDir(options.dataRoot),
+      SLIDESTUDIO_DEFAULT_WORKSPACE_CLOSED: process.env.SLIDESTUDIO_DEFAULT_WORKSPACE_CLOSED ?? "1",
     },
     stdio: ["inherit", "pipe", "inherit"],
   });

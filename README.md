@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-DSH SlideStudio is a local-first AI presentation engine, canvas editor, and MCP server for Claude Code, Codex, Antigravity, Pi, Cursor, VS Code, and DeepSeek Harness. It includes 16 original clean-room themes and bilingual CJK and Latin fonts under SIL OFL 1.1. The native exporter produces editable `.pptx` for Microsoft 365 with strict ECMA-376 schema validation available.
+DSH SlideStudio is a local-first AI presentation engine, canvas editor, and MCP server for Claude Code, Codex, Antigravity, Pi, VS Code, and DeepSeek Harness. It includes 16 original clean-room themes and bilingual CJK and Latin fonts under SIL OFL 1.1. The native exporter produces editable `.pptx` for Microsoft 365 with strict ECMA-376 schema validation available.
 
 ## Launch Video
 
@@ -19,12 +19,12 @@ Full-bitrate 1080p MP4 downloads are also attached to [Release v0.3.5](https://g
 
 ## Quick start
 
-| Host                                | Entry point                                                                                                                                                          |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code, Codex, Antigravity, Pi | [Install the host plugin](docs/CROSS-HOST.md) and connect it to `slidestudio mcp`.                                                                                   |
-| T3 Code, Cursor, VS Code            | [Register `slidestudio mcp` as a stdio server](docs/CROSS-HOST.md#mcp-clients).                                                                                      |
-| Standalone editor or CLI            | [Build and link `@open-slidestudio/cli` from source](docs/CROSS-HOST.md#从源码安装-cli), then run `slidestudio serve --open`. Standalone npm publication is pending. |
-| DeepSeek Harness                    | Install `dsh-slidestudio@0.4.0` from npm using the [Desktop or CLI steps below](#install).                                                                           |
+| Host                                | Entry point                                                                                                                                    |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code, Codex, Antigravity, Pi | [Install the host plugin](docs/CROSS-HOST.md) and connect it to `slidestudio mcp`.                                                             |
+| T3 Code, VS Code                    | [Register `slidestudio mcp` as a stdio server](docs/CROSS-HOST.md#mcp-clients).                                                                |
+| Standalone editor or CLI            | Run `npm install -g slidestudio && slidestudio assets install`, then `slidestudio serve --open`. See [docs/CROSS-HOST.md](docs/CROSS-HOST.md). |
+| DeepSeek Harness                    | Install `dsh-slidestudio@0.4.0` from npm using the [Desktop or CLI steps below](#install).                                                     |
 
 ## Version & Compatibility
 
