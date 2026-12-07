@@ -131,6 +131,8 @@ export class EditorSidecar {
       PORT: String(port),
       SLIDESTUDIO_DATA_DIR: this.options.dataRoot,
       SLIDESTUDIO_RETENTION_DAYS: "0",
+      // 外部 MCP 宿主（ChatGPT、Antigravity、Claude Code 等）自带对话栏，编辑器默认直出画布。
+      SLIDESTUDIO_DEFAULT_WORKSPACE_CLOSED: "1",
     });
     const running = track(child);
     this.running = running;

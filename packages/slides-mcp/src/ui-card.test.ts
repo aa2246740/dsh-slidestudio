@@ -172,6 +172,7 @@ test("the card negotiates with its MCP Apps host, browses slides and sends refre
   send({ id: last().id, result });
   await new Promise<void>((resolve) => setImmediate(resolve));
   element("export").click();
+  assert.equal(element("message").textContent, "Exporting PPTX...");
   assert.deepEqual(last().params, {
     name: "slides_export",
     arguments: { action: "compose_and_export" },
@@ -180,6 +181,41 @@ test("the card negotiates with its MCP Apps host, browses slides and sends refre
   send({ id: last().id, result });
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(element("message").textContent, "PPTX exported.");
+
+  const downloadUrl = "http://127.0.0.1:54201/api/export/latest?project=deck";
+  const exportedPath = "/tmp/slides/_agent/export/exp-1/review.pptx";
+  element("export").click();
+  send({
+    id: last().id,
+    result: {
+      structuredContent: {
+        toolMode: "macro",
+        exportedPath,
+        bytes: 152504,
+        downloadUrl,
+        card: {
+          ...card,
+          phase: "complete",
+          lastExport: { path: exportedPath, filename: "review.pptx", bytes: 152504, downloadUrl },
+        },
+      },
+    },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(element("message").textContent, "PPTX exported: review.pptx (149 KB).");
+  assert.equal(element("export-meta").hidden, false);
+  assert.equal(element("export-summary").textContent, "Saved (149 KB):");
+  assert.equal(element("export-path").textContent, exportedPath);
+  assert.equal(element("download").hidden, false);
+  assert.equal(element("download").href, downloadUrl);
+
+  element("download").click();
+  assert.equal(last().method, "ui/open-link");
+  assert.deepEqual(last().params, { url: downloadUrl });
+  send({ id: last().id, result: {} });
+
+  element("copy-path").click();
+  assert.match(element("message").textContent, /Clipboard is unavailable/);
 
   element("editor").click();
   assert.equal(last().method, "ui/open-link");

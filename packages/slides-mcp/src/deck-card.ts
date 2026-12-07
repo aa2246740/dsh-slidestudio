@@ -52,29 +52,95 @@ function compactTitle(title: string, fallback: string): string {
   return title.trim().replace(/\s+/g, " ").slice(0, 160) || fallback;
 }
 
+function isKpiStat(text: string): boolean {
+  if (!/\d/.test(text)) return false;
+  return (text.match(/\p{L}/gu)?.length ?? 0) <= 2;
+}
+
+function isExplicitTitle(el: PptdElement): boolean {
+  const id = "elementId" in el && typeof el.elementId === "string" ? el.elementId : "";
+  return /^(?:slide[-_]?)?(?:main[-_]?)?title$/i.test(id.trim());
+}
+
+function topOffset(el: PptdElement): number {
+  const bounds = "bounds" in el ? el.bounds : undefined;
+  return Array.isArray(bounds) && typeof bounds[1] === "number" ? bounds[1] : Number.POSITIVE_INFINITY;
+}
+
+type HeadingCandidate = {
+  readonly text: string;
+  readonly tier: number;
+  readonly size: number;
+  readonly top: number;
+};
+
+function headingCandidate(el: PptdElement): HeadingCandidate | undefined {
+  if (el.elementType !== "text" || el.layoutRole === "decoration" || el.layoutRole === "footer") return undefined;
+  if ("exhibitRole" in el && el.exhibitRole === "kpi-card") return undefined;
+  const content =
+    "content" in el && el.content && typeof el.content === "object"
+      ? (el.content as Record<string, unknown>)
+      : undefined;
+  if (content?.field === "pageNumber" || typeof content?.text !== "string") return undefined;
+  const text = content.text
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text || !/\p{L}/u.test(text)) return undefined;
+  const tier = isExplicitTitle(el) ? 2 : isKpiStat(text) ? 0 : 1;
+  const size = typeof content.fontSize === "number" ? content.fontSize : 0;
+  return { text, tier, size, top: topOffset(el) };
+}
+
+function outranks(next: HeadingCandidate, best: HeadingCandidate | undefined): boolean {
+  if (!best || next.tier !== best.tier) return !best || next.tier > best.tier;
+  return next.size !== best.size ? next.size > best.size : next.top < best.top;
+}
+
 function slideHeading(elements: readonly PptdElement[], fallback: string): string {
-  let bestText = "";
-  let bestSize = -1;
+  let best: HeadingCandidate | undefined;
   for (const el of elements) {
-    if (el.elementType !== "text" || el.layoutRole === "decoration" || el.layoutRole === "footer") continue;
-    const content =
-      "content" in el && el.content && typeof el.content === "object"
-        ? (el.content as Record<string, unknown>)
-        : undefined;
-    if (content?.field === "pageNumber") continue;
-    const rawText = typeof content?.text === "string" ? content.text : "";
-    const cleaned = rawText
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!cleaned || !/\p{L}/u.test(cleaned)) continue;
-    const size = typeof content?.fontSize === "number" ? content.fontSize : 0;
-    if (size > bestSize) {
-      bestSize = size;
-      bestText = cleaned;
-    }
+    const candidate = headingCandidate(el);
+    if (candidate && outranks(candidate, best)) best = candidate;
   }
-  return compactTitle(bestText || pageText([...elements]).split(/\r?\n/, 1)[0] || "", fallback);
+  return compactTitle(best?.text || pageText([...elements]).split(/\r?\n/, 1)[0] || "", fallback);
+}
+
+function exportDownloadUrl(editorBaseUrl: string, displayRoot: string): string | undefined {
+  try {
+    const base = new URL(editorBaseUrl);
+    if (base.protocol !== "http:" && base.protocol !== "https:") return undefined;
+    if (base.username || base.password) return undefined;
+    const origin = editorBaseUrl.replace(/\/+$/, "");
+    return `${origin}/api/export/latest?project=${encodeURIComponent(displayRoot)}`;
+  } catch {
+    return undefined;
+  }
+}
+
+function latestExportInfo(root: string, editorBaseUrl: string, displayRoot: string) {
+  try {
+    const realRoot = fs.realpathSync(root);
+    const exportDir = path.join(realRoot, "_agent", "export");
+    const currentFile = fs.realpathSync(path.join(exportDir, "current.json"));
+    if (!within(exportDir, currentFile)) return undefined;
+    const current = JSON.parse(fs.readFileSync(currentFile, "utf8")) as Record<string, unknown>;
+    const rel = typeof current?.artifactPath === "string" ? current.artifactPath : "";
+    if (!rel) return undefined;
+    const file = fs.realpathSync(path.resolve(realRoot, rel));
+    if (!within(exportDir, file) || !file.toLowerCase().endsWith(".pptx")) return undefined;
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size <= 0) return undefined;
+    const downloadUrl = exportDownloadUrl(editorBaseUrl, displayRoot);
+    return {
+      path: file,
+      filename: path.basename(file),
+      bytes: stat.size,
+      ...(downloadUrl ? { downloadUrl } : {}),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function stripPages(pages: unknown): unknown {
@@ -121,6 +187,7 @@ export function readDeckCard(
       ...(thumbnail ? { thumbnail: `data:image/png;base64,${thumbnail.toString("base64")}` } : {}),
     };
   });
+  const lastExport = latestExportInfo(root, editorBaseUrl, binding.displayRoot);
   return {
     title: compactTitle(project.presentation.title ?? "", "SlideStudio deck"),
     projectId: binding.projectId,
@@ -128,5 +195,6 @@ export function readDeckCard(
     pageCount: pages.length,
     pages,
     phase: activity.phase,
+    ...(lastExport ? { lastExport } : {}),
   };
 }

@@ -2460,10 +2460,13 @@ function updatePropertyPanel(ids = selectedIds(), el = selectedEl()) {
     window.innerWidth <= 1440
   );
   const collapsed = (propertyPanelCollapsed || propertyPanelAutoCollapsedForAgent) && hasContext;
+  // 窄分栏（如桌面宿主内置浏览器侧窗）在未选中对象时自动隐藏空属性栏，把宽度留给画布。
+  const narrowEmpty = !hasContext && !pageLayoutOpen(model) && window.innerWidth <= 760;
   panel.hidden =
     commentMode ||
     Boolean(model?.presenting) ||
-    (chatOpen && !hasContext && !pageLayoutOpen(model));
+    (chatOpen && !hasContext && !pageLayoutOpen(model)) ||
+    narrowEmpty;
   panel.dataset.inspectorType = el?.smartArt ? "smartart" : el?.type || "none";
   panel.dataset.selectionState = ids.length > 1 ? "multi" : el ? "single" : "empty";
   panel.classList.toggle("is-empty", autoEmpty);
@@ -11281,6 +11284,10 @@ function bootEditor() {
         model = data.model;
         if (data.llmConfigured != null) model.llmConfigured = data.llmConfigured;
         thumbs = data.thumbs;
+      }
+      const workspaceParam = new URLSearchParams(location.search).get("workspace");
+      if (data.defaultWorkspaceClosed && workspaceParam !== "1" && !liveGenerationRoute() && !launchId && !genBrief) {
+        hideWorkChat({ restoreFocus: false });
       }
       render();
       void revealWorkspace();

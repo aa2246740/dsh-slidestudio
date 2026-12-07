@@ -90,23 +90,10 @@ pi mcp add slidestudio -- slidestudio mcp
 
 <a id="mcp-clients"></a>
 
-## T3 Code、Cursor 与 VS Code
+## T3 Code 与 VS Code
 
 在 T3 Code 的 MCP 配置中添加 stdio 服务，命令填 `slidestudio`，参数填
-`mcp`。Cursor 项目可用 `.cursor/mcp.json`：
-
-```json
-{
-  "mcpServers": {
-    "slidestudio": {
-      "command": "slidestudio",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
-VS Code 项目用 `.vscode/mcp.json`：
+`mcp`。VS Code 项目用 `.vscode/mcp.json`：
 
 ```json
 {

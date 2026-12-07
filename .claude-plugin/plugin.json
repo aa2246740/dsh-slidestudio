@@ -1,7 +1,10 @@
 {
   "name": "slidestudio",
-  "version": "0.4.0",
+  "version": "0.4.3",
   "description": "Create, edit, preview, and export local SlideStudio presentations.",
+  "homepage": "https://github.com/aa2246740/dsh-slidestudio",
+  "repository": "https://github.com/aa2246740/dsh-slidestudio",
+  "license": "Apache-2.0",
   "skills": ["./skills/slidestudio"],
   "mcpServers": {
     "slidestudio": {

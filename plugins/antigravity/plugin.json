@@ -1,6 +1,18 @@
 {
   "name": "slidestudio",
   "displayName": "SlideStudio",
-  "version": "0.4.0",
-  "description": "Create, edit, preview, and export local SlideStudio presentations."
+  "version": "0.4.3",
+  "description": "Create, edit, preview, and export local SlideStudio presentations.",
+  "logo": "assets/icon.svg",
+  "author": {
+    "name": "DSH SlideStudio"
+  },
+  "homepage": "https://github.com/aa2246740/dsh-slidestudio",
+  "repository": "https://github.com/aa2246740/dsh-slidestudio",
+  "license": "Apache-2.0",
+  "keywords": ["slides", "pptx", "presentation", "deck", "mcp"],
+  "suggestedPrompts": [
+    "Create a 5-slide presentation from my notes and export an editable PPTX",
+    "Open and preview my latest SlideStudio deck"
+  ]
 }

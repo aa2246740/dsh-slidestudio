@@ -261,3 +261,63 @@ test("macro tools run the canonical plan-to-editable-PPTX pipeline, copy atomica
   assert.deepEqual(bytes, fs.readFileSync(exported.exportedPath));
   assert.deepEqual(fs.readdirSync(output).sort(), ["editable.pptx", "link", "linked.pptx"]);
 });
+
+test("deck card skips larger KPI metrics when choosing slide heading and exposes latest export download URL", async (t) => {
+  const { readDeckCard } = await import("./deck-card.js");
+  const root = tempDir("card-heading");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, "pages"), { recursive: true });
+  fs.mkdirSync(path.join(root, "_agent", "export", "exp-1"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "deck.pptd"),
+    "version: v2\ntitle: 效能简报\nsize: [960, 540]\npages:\n  - pages/1_kpi.pptd\n",
+  );
+  fs.writeFileSync(
+    path.join(root, "pages", "1_kpi.pptd"),
+    [
+      "pageType: content",
+      "background:",
+      "  type: solid",
+      '  color: "#F6F3EC"',
+      "elements:",
+      "  - elementId: metric-1",
+      "    elementType: text",
+      "    bounds: [620, 220, 260, 50]",
+      "    content:",
+      "      text: 38 次",
+      "      fontSize: 44",
+      "  - elementId: metric-0",
+      "    elementType: text",
+      "    exhibitRole: kpi-card",
+      "    bounds: [620, 120, 260, 50]",
+      "    content:",
+      "      text: 核心指标提升",
+      "      fontSize: 48",
+      "  - elementId: headline",
+      "    elementType: text",
+      "    bounds: [48, 46, 860, 55]",
+      "    content:",
+      "      text: CI 平均耗时从 14.2 降至 6.8 分钟",
+      "      fontSize: 34",
+      "",
+    ].join("\n"),
+  );
+  const pptxFile = path.join(root, "_agent", "export", "exp-1", "report.pptx");
+  fs.writeFileSync(pptxFile, Buffer.from("PK\x03\x04demo"));
+  fs.writeFileSync(
+    path.join(root, "_agent", "export", "current.json"),
+    JSON.stringify({ artifactPath: "_agent/export/exp-1/report.pptx", slideCount: 1 }),
+  );
+  const card = readDeckCard(
+    { projectRoot: root, projectId: "mcp-kpi", displayRoot: "output/dsh-slices/mcp-kpi" },
+    "http://127.0.0.1:58393",
+    false,
+  );
+  assert.equal(card.pages[0]?.title, "CI 平均耗时从 14.2 降至 6.8 分钟");
+  assert.equal(card.lastExport?.filename, "report.pptx");
+  assert.equal(card.lastExport?.bytes, 8);
+  assert.equal(
+    card.lastExport?.downloadUrl,
+    "http://127.0.0.1:58393/api/export/latest?project=output%2Fdsh-slices%2Fmcp-kpi",
+  );
+});
