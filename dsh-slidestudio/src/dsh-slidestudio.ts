@@ -26,8 +26,11 @@ export const name = "dsh-slidestudio";
 // before the slice API mounts. `mcpManager` is read optionally (rc.5).
 export const inject = ["webServer", "connection", "llm", "attachments"];
 
+/** DSH 0.3 page admission. 0.2 stores unknown route fields and ignores them. */
+type PageAuth = "anonymous" | "required" | "deny";
+
 // Local service surface — the dev cordis package lacks the Host's augmentations,
-// so declare the ones this entry touches.
+// so declare the ones this entry touches. `auth` matches @deepseek-ai/dsh-host-webserver@0.3.0-rc.1.
 declare module "@deepseek-ai/cordis" {
   interface Context {
     webServer: {
@@ -36,13 +39,20 @@ declare module "@deepseek-ai/cordis" {
       register(route: {
         kind: "exact" | "prefix";
         path: string;
-        handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+        /** Defaults to required on 0.3. Set it explicitly so admission does not depend on that default. */
+        auth?: PageAuth;
+        handler: (
+          req: IncomingMessage,
+          res: ServerResponse,
+          peer?: { readonly id?: string },
+        ) => void | Promise<void>;
       }): () => void;
     };
   }
 }
 
 type ConnectionLike = {
+  /** Removed in DSH 0.3.0-rc.1. 0.2 hosts still reject here; 0.3 admission is `auth: "required"`. */
   requestRejection?: (req: IncomingMessage) => number | undefined;
 };
 
@@ -303,6 +313,7 @@ export function apply(ctx: Context) {
         ctx.webServer.register({
           kind: "prefix",
           path: prefix,
+          auth: "required",
           handler: async (req: IncomingMessage, res: ServerResponse) => {
             logger.observe(req, res);
             const rejection = connection?.requestRejection?.(req);
@@ -330,6 +341,7 @@ export function apply(ctx: Context) {
       ctx.webServer.register({
         kind: "exact",
         path: "/personal/slides/editor",
+        auth: "required",
         handler: async (req: IncomingMessage, res: ServerResponse) => {
           logger.observe(req, res);
           const rejection = connection?.requestRejection?.(req);

@@ -137,7 +137,7 @@ function createObservability({ app, version = "development", sink = (line) => co
 // lib/types/logger.js
 const logger = createObservability({
 	app: "slidestudio-plugin",
-	version: "0.4.0"
+	version: "0.4.1"
 });
 // lib/types/editor-sidecar.js
 const HOP_HEADERS = /* @__PURE__ */ new Set([
@@ -619,6 +619,7 @@ function apply(ctx) {
 		]) stops.push(ctx.webServer.register({
 			kind: "prefix",
 			path: prefix,
+			auth: "required",
 			handler: async (req, res) => {
 				logger.observe(req, res);
 				const rejection = connection?.requestRejection?.(req);
@@ -640,6 +641,7 @@ function apply(ctx) {
 		stops.push(ctx.webServer.register({
 			kind: "exact",
 			path: "/personal/slides/editor",
+			auth: "required",
 			handler: async (req, res) => {
 				logger.observe(req, res);
 				const rejection = connection?.requestRejection?.(req);

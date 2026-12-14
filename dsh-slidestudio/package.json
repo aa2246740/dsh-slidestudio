@@ -1,6 +1,6 @@
 {
   "name": "dsh-slidestudio",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "DSH SlideStudio — AI presentations with editable PPTX export for DeepSeek Harness",
   "type": "module",
   "main": "lib/dsh-slidestudio.js",
@@ -45,15 +45,15 @@
   ],
   "engines": {
     "node": "^22.19.0 || >=24.9.0",
-    "dsh": ">=0.2.0-rc.2 <0.3.0-0"
+    "dsh": ">=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0"
   },
   "license": "Apache-2.0",
   "dependencies": {
     "@open-slidestudio/dsh-slides-host": "link:../packages/dsh-slides-host"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh": ">=0.2.0-rc.2 <0.3.0-0",
+    "@deepseek-ai/cordis": "~4.0.4 || ~4.1.0 || ~4.2.0",
+    "@deepseek-ai/dsh": ">=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0",
     "dsh-personal": ">=0.2.8 <0.3.0"
   },
   "peerDependenciesMeta": {
@@ -68,7 +68,7 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.0.1",
+    "@deepseek-ai/cordis": "~4.2.0",
     "@types/node": "^22.10.0",
     "@types/react": "~18.3.1",
     "react": "^18.2.0",
