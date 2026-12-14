@@ -5,7 +5,7 @@
  * `ctx.attachments.saveImage`, failing closed when the service is absent) and
  * DSH `StreamChunk`s become a pi-ai `AssistantMessageEventStream` with
  * stopReason, usage and structured failures (code, status, Retry-After).
- * Types are structural so DSH 0.2.0-rc.2 and 0.2.2-rc.5 both satisfy them.
+ * Types are structural so DSH 0.2.0-rc.2, 0.2.2-rc.5, and 0.3.0-rc.1 all satisfy them.
  */
 import crypto from "node:crypto";
 import {
@@ -91,7 +91,7 @@ export type DshGenerateOptions = {
 };
 
 /**
- * Structural supertype satisfied by DSH 0.2.0-rc.2 and 0.2.2-rc.5 `GenerateOptions`
+ * Structural supertype satisfied by DSH 0.2.0-rc.2, 0.2.2-rc.5, and 0.3.0-rc.1 `GenerateOptions`
  * (including branded `ReasoningEffortId`, `MessageId`, `ToolCallId`, `AttachmentId`)
  * as well as plain `DshGenerateOptions`. Method bivariance on `DshLlmService.stream`
  * accepts both real `LlmRuntime` instances and plain test doubles without casts.
@@ -159,7 +159,7 @@ export type DshStreamChunk =
       readonly replayState?: unknown;
     };
 
-/** The slice of `ctx.llm` the port needs (compatible with rc.2 and rc.5 `LlmRuntime`). */
+/** The slice of `ctx.llm` the port needs (compatible with rc.2, rc.5, and 0.3.0-rc.1 `LlmRuntime`). */
 export type DshLlmService = { stream(options: DshGenerateOptionsLike): AsyncIterable<DshStreamChunk> };
 
 /** The slice of `ctx.attachments` the port needs. */

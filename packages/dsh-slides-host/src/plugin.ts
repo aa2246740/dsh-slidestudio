@@ -65,13 +65,21 @@ export type SlidesHostConfig = {
   writerLeaseTtlMs?: number;
 };
 
+/** DSH 0.3 page admission. 0.2.0-rc.2 and 0.2.2-rc.5 store the field and ignore it. */
+type WebAuthPolicy = "anonymous" | "required" | "deny";
+
 type WebRoute = {
   kind: "exact" | "prefix";
   path: string;
-  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+  auth?: WebAuthPolicy;
+  handler: (
+    req: IncomingMessage,
+    res: ServerResponse,
+    peer?: { readonly id?: string },
+  ) => void | Promise<void>;
 };
 
-/** The four thin services, typed structurally so DSH 0.2.0-rc.2 and 0.2.2-rc.5 both satisfy them. */
+/** The four thin services, typed structurally so DSH 0.2.0-rc.2, 0.2.2-rc.5, and 0.3.0-rc.1 all satisfy them. */
 export type SlidesHostServices = {
   readonly webServer: { readonly port?: number; register(route: WebRoute): () => void };
   readonly llm: HostLlmCatalog & DshLlmService;
@@ -79,7 +87,9 @@ export type SlidesHostServices = {
 };
 
 type ConnectionLike = {
+  /** Removed in DSH 0.3.0-rc.1. Kept optional so 0.2 standalone `/` still consults it. */
   authorizeIndex?: (req: IncomingMessage, res: ServerResponse) => boolean;
+  /** Removed in DSH 0.3.0-rc.1. Personal `/slides` uses `auth: "required"` on 0.3 and this check on 0.2. */
   requestRejection?: (req: IncomingMessage) => number | undefined;
 };
 
@@ -127,6 +137,9 @@ function registerRoutes(
     register({
       kind: "prefix",
       path: "/slides",
+      // Personal mode shares the user's Host. 0.3 requires a live Peer; standalone
+      // product routes stay anonymous so the 0.3 default (required) does not close them.
+      auth: personal ? "required" : "anonymous",
       handler: (req, res) => {
         // Personal mode shares the user's Host server: its connection service
         // authorizes every /slides request before any session state is read.
@@ -144,14 +157,19 @@ function registerRoutes(
       register({
         kind: "exact",
         path: "/",
+        auth: "anonymous",
         handler: (req, res) => {
           const authorize = connection()?.authorizeIndex;
           redirectRootToProductHome(req, res, authorize?.bind(connection()));
         },
       });
-      for (const path of ["/app", "/media", "/runtime", "/api/pi"]) register({ kind: "prefix", path, handler: product });
+      for (const path of ["/app", "/media", "/runtime", "/api/pi"]) {
+        register({ kind: "prefix", path, auth: "anonymous", handler: product });
+      }
       // DSH client-connection owns prefix /api; exact routes win over it.
-      for (const path of ["/api/generate", "/api/generate-status"]) register({ kind: "exact", path, handler: product });
+      for (const path of ["/api/generate", "/api/generate-status"]) {
+        register({ kind: "exact", path, auth: "anonymous", handler: product });
+      }
     }
     return () => {
       for (const stop of stops) stop();

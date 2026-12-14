@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1 — 2026-12-14
+
+- DeepSeek Harness 0.3.0-rc.1 compatibility (`dsh-slidestudio`, `@open-slidestudio/dsh-slides-host`): `engines.dsh` and the `@deepseek-ai/dsh` peer are `>=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0`, so 0.3.0-rc.1 through 0.3.0 load and 0.3.0-rc.0 / 0.3.1+ stay out. Cordis peers are `~4.0.4 || ~4.1.0 || ~4.2.0` (0.3 uses `~4.2.0`). Protected routes pass `auth: "required"` because 0.3 treats omitted auth as required and removed `requestRejection` / `authorizeIndex`; 0.2 ignores the extra field and still uses those optional calls. Standalone product routes pass `auth: "anonymous"`.
+
 ## 0.4.0 — 2026-12-06
 
 - Clean-room 16-theme catalog and `vendor/open-kimi-ppt` removal (`themes/`, `playbook/`, `apps/native-web`, `packages/presentation-run`, `packages/agent-harness`, `packages/slides-tools`, `packages/dsh-slides-bundle`): replaces legacy vendored templates with 16 original clean-room design systems (`design.md`, `preview-strip.jpg`, canvas slices, bespoke assets) and native `playbook/` workflow docs, removes `vendor/open-kimi-ppt`, trims non-runtime `assets/`, `slices/`, `slices-zh/`, and `preview-strip-zh.jpg` from the published tarball (`dsh-slidestudio/scripts/release.mjs`, ~70 MB `.tgz`), updates catalog prompt references, and refactors `extractPalette` to honor `dk1`/`accent1` labels with neutral `#1B1A17` / `#C45C26` fallbacks.

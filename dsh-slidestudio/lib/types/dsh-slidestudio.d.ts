@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ChildProcess } from "node:child_process";
 export declare const name = "dsh-slidestudio";
 export declare const inject: string[];
+/** DSH 0.3 page admission. 0.2 stores unknown route fields and ignores them. */
+type PageAuth = "anonymous" | "required" | "deny";
 declare module "@deepseek-ai/cordis" {
     interface Context {
         webServer: {
@@ -11,7 +13,11 @@ declare module "@deepseek-ai/cordis" {
             register(route: {
                 kind: "exact" | "prefix";
                 path: string;
-                handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+                /** Defaults to required on 0.3. Set it explicitly so admission does not depend on that default. */
+                auth?: PageAuth;
+                handler: (req: IncomingMessage, res: ServerResponse, peer?: {
+                    readonly id?: string;
+                }) => void | Promise<void>;
             }): () => void;
         };
     }

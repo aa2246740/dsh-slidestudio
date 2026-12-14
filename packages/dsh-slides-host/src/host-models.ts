@@ -16,7 +16,7 @@ import {
 import { slidesProviderHasModel } from "./providers.js";
 import { DEFAULT_ROUTE_LIMITS, type RouteLimits, type SessionRouteSpec } from "./session-runtime-config.js";
 
-/** The structural slice of DSH `ctx.llm` the host uses (rc.2 and rc.5 `LlmRuntime`). */
+/** The structural slice of DSH `ctx.llm` the host uses (rc.2, rc.5, and 0.3.0-rc.1 `LlmRuntime`). */
 export type HostLlmCatalog = {
   listProviders(): readonly { readonly id: string }[];
   listModels(

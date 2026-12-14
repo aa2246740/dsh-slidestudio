@@ -7,7 +7,7 @@
     },
     "@deepseek-ai/cordis": {
       "4.0.4": ["package.json", "packages/dsh-slides-host/package.json", "packages/oss-oauth-login/package.json"],
-      "4.0.1": ["dsh-slidestudio/package.json"]
+      "4.2.0": ["dsh-slidestudio/package.json"]
     },
     "typescript": {
       "6.0.3": ["package.json", "dsh-slidestudio/package.json"],

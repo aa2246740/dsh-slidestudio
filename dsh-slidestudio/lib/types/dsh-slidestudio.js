@@ -264,6 +264,7 @@ export function apply(ctx) {
             stops.push(ctx.webServer.register({
                 kind: "prefix",
                 path: prefix,
+                auth: "required",
                 handler: async (req, res) => {
                     logger.observe(req, res);
                     const rejection = connection?.requestRejection?.(req);
@@ -290,6 +291,7 @@ export function apply(ctx) {
         stops.push(ctx.webServer.register({
             kind: "exact",
             path: "/personal/slides/editor",
+            auth: "required",
             handler: async (req, res) => {
                 logger.observe(req, res);
                 const rejection = connection?.requestRejection?.(req);

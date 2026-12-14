@@ -2,14 +2,14 @@
   "schema": "dsh-surface-manifest-v1",
   "capturedFor": "0.2.2-rc.5",
   "compatibleRange": {
-    "dsh": ">=0.2.0-rc.2 <0.3.0-0",
+    "dsh": ">=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0",
     "node": "^22.19.0 || >=24.9.0"
   },
   "server": {
     "current": [
       {
         "service": "webServer",
-        "symbols": ["ctx.webServer.register", "ctx.webServer.port"],
+        "symbols": ["ctx.webServer.register", "ctx.webServer.register auth", "ctx.webServer.port"],
         "status": "keep-thin",
         "owners": ["dsh-slidestudio", "dsh-slides-host"]
       },
@@ -147,8 +147,12 @@
       "note": "locale.active 为空时用中文。zh 与 zh-CN 用中文。en 以及 rc.5 新增的 ja/es/fr/de/ru/pt 回退英文。非中英文菜单只认 settings.trigger 和 aria-keyshortcuts，找不到则超时并通知 oss:dsh-settings-failed。"
     },
     {
+      "id": "dsh-030-page-auth",
+      "note": "DSH 0.3.0-rc.1 的 webServer.register 在省略 auth 时默认为 required，并删除了 connection.requestRejection 与 connection.authorizeIndex。插件与 Host 的受保护路由显式传 auth: required；0.2 忽略该字段，仍走可选的 requestRejection。独立产品路由传 auth: anonymous，避免 0.3 的默认 required 把原先公开的 /、/app、/media、/runtime 与 /api 入口关掉。llm.stream、attachments.saveImage、slots.register 与 mcpManager.register 的调用形状在 0.3.0-rc.1 仍兼容。"
+    },
+    {
       "id": "engines",
-      "note": "dsh-slidestudio engines.node 为 ^22.19.0 || >=24.9.0：接受 22.19.0 与 22 的后续补丁，拒绝 23.0.0，接受 24.9.0 及以上。engines.dsh 为 >=0.2.0-rc.2 <0.3.0-0，同时覆盖 0.2.0-rc.2 与 0.2.2-rc.5。"
+      "note": "dsh-slidestudio engines.node 为 ^22.19.0 || >=24.9.0：接受 22.19.0 与 22 的后续补丁，拒绝 23.0.0，接受 24.9.0 及以上。engines.dsh 为 >=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0：覆盖 0.2.0-rc.2、0.2.2-rc.5、0.2.2，以及 0.3.0-rc.1 到 0.3.0；拒绝 0.3.0-rc.0 与 0.3.1 及以上。"
     }
   ],
   "phase": "3B-2"
