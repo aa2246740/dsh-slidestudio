@@ -20,7 +20,7 @@ This prebuilt pure-JS npm package uses the official `dsh.bundle.patch` conventio
 
 ## Compatibility & limits / 版本与限制
 
-- **DeepSeek Harness:** `>=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0`. Core features run on `0.2.0-rc.2`, `0.2.2-rc.5`, and `0.3.0-rc.1` through `0.3.0`. `0.3.0-rc.0` and `0.3.1+` are outside this range. Optional `mcp_register` host MCP registration requires `0.2.2-rc.5+` and is skipped with a warning on older hosts. Cordis peers are `~4.0.4 || ~4.1.0 || ~4.2.0` (`~4.2.0` is the 0.3.0-rc.1 line).
+- **DeepSeek Harness:** `>=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0`. Core features run on `0.2.0-rc.2`, `0.2.2-rc.5`, and `0.3.0-rc.1` / `0.3.0-rc.2` through `0.3.0`. `0.3.0-rc.0` and `0.3.1+` are outside this range. Optional `mcp_register` host MCP registration requires `0.2.2-rc.5+` and is skipped with a warning on older hosts. Cordis peers are `~4.0.4 || ~4.1.0 || ~4.2.0` (`~4.2.0` is the 0.3.0 line).
 - **Node.js:** `^22.19.0 || >=24.11.0` (package manifest minimum `^22.19.0 || >=24.9.0`).
 - **dsh-personal (optional):** `>=0.2.8 <0.3.0` (`0.2.9+` recommended); otherwise Slides appears in the main navigation.
 - **Model context window:** `>=64k` required for full-deck generation (`<60k` models fail pre-flight with a clear prompt to switch models).

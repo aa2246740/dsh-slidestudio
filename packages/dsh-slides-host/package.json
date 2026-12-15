@@ -34,8 +34,6 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.4 <5",
-    "@deepseek-ai/dsh-attachment": ">=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0",
-    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0",
     "@deepseek-ai/schemastery": ">=3.18.4 <4"
   },
   "devDependencies": {
