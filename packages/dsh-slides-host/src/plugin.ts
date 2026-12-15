@@ -308,8 +308,8 @@ export function apply(ctx: Context, config: SlidesHostConfig = {}): void {
       // query must not take down an intent call whose stream would work.
       const effort = await models.intentEffort(route.provider, route.model);
       const intent = await inferAssistantIntent(
-        (options) => services.llm.stream(options) as never,
-        { ...route, ...(effort ? { reasoningEffort: effort as never } : {}) },
+        (options) => services.llm.stream(options),
+        { ...route, ...(effort ? { reasoningEffort: effort } : {}) },
         input,
       );
       models.providerSucceeded(route.provider);

@@ -610,7 +610,7 @@ function apply(ctx) {
 		supervisor.stop();
 	});
 	ctx.effect(() => {
-		const connection = ctx.get("connection");
+		const connection = () => ctx.get("connection");
 		const stops = [];
 		for (const prefix of [
 			"/app",
@@ -622,7 +622,7 @@ function apply(ctx) {
 			auth: "required",
 			handler: async (req, res) => {
 				logger.observe(req, res);
-				const rejection = connection?.requestRejection?.(req);
+				const rejection = connection()?.requestRejection?.(req);
 				if (rejection !== void 0) {
 					res.writeHead(rejection);
 					res.end("Access denied");
@@ -644,7 +644,7 @@ function apply(ctx) {
 			auth: "required",
 			handler: async (req, res) => {
 				logger.observe(req, res);
-				const rejection = connection?.requestRejection?.(req);
+				const rejection = connection()?.requestRejection?.(req);
 				if (rejection !== void 0) {
 					res.writeHead(rejection);
 					res.end("Access denied");

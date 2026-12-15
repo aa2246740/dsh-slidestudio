@@ -1,6 +1,6 @@
 {
   "schema": "dsh-surface-manifest-v1",
-  "capturedFor": "0.2.2-rc.5",
+  "capturedFor": "0.3.0-rc.2",
   "compatibleRange": {
     "dsh": ">=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0",
     "node": "^22.19.0 || >=24.9.0"
@@ -148,11 +148,15 @@
     },
     {
       "id": "dsh-030-page-auth",
-      "note": "DSH 0.3.0-rc.1 的 webServer.register 在省略 auth 时默认为 required，并删除了 connection.requestRejection 与 connection.authorizeIndex。插件与 Host 的受保护路由显式传 auth: required；0.2 忽略该字段，仍走可选的 requestRejection。独立产品路由传 auth: anonymous，避免 0.3 的默认 required 把原先公开的 /、/app、/media、/runtime 与 /api 入口关掉。llm.stream、attachments.saveImage、slots.register 与 mcpManager.register 的调用形状在 0.3.0-rc.1 仍兼容。"
+      "note": "DSH 0.3.0-rc.1/rc.2 的 webServer.register 在省略 auth 时默认为 required，并删除了 connection.requestRejection 与 connection.authorizeIndex。插件与 Host 的受保护路由显式传 auth: required；0.2 忽略该字段，仍走可选的 requestRejection。独立产品路由传 auth: anonymous，避免 0.3 的默认 required 把原先公开的 /、/app、/media、/runtime 与 /api 入口关掉。已在真实 @deepseek-ai/dsh@0.3.0-rc.2（cordis@4.2.0、LlmRuntime、LocalAttachmentStore、HostConnectionService、WebServer、McpServerManager、SlotCore）上实跑验证全链路兼容。"
+    },
+    {
+      "id": "zero-dsh-llm-runtime-import",
+      "note": "dsh-slides-host 与 dsh-slidestudio 运行时零导入 @deepseek-ai/dsh-llm 与 @deepseek-ai/dsh-attachment（assistant-intent 改用纯结构化 DshGenerateOptions / DshStreamChunk，仅在 devDependencies 单测中保留编译期类型赋值断言），dsh-slides-host peerDependencies 收敛为 @deepseek-ai/cordis 与 @deepseek-ai/schemastery。"
     },
     {
       "id": "engines",
-      "note": "dsh-slidestudio engines.node 为 ^22.19.0 || >=24.9.0：接受 22.19.0 与 22 的后续补丁，拒绝 23.0.0，接受 24.9.0 及以上。engines.dsh 为 >=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0：覆盖 0.2.0-rc.2、0.2.2-rc.5、0.2.2，以及 0.3.0-rc.1 到 0.3.0；拒绝 0.3.0-rc.0 与 0.3.1 及以上。"
+      "note": "dsh-slidestudio engines.node 为 ^22.19.0 || >=24.9.0：接受 22.19.0 与 22 的后续补丁，拒绝 23.0.0，接受 24.9.0 及以上（覆盖 0.3.0-rc.2 的 ^24.22.3 || >=26.13.1）。engines.dsh 为 >=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0：覆盖 0.2.0-rc.2、0.2.2-rc.5、0.2.2，以及 0.3.0-rc.1、0.3.0-rc.2 到 0.3.0；拒绝 0.3.0-rc.0 与 0.3.1 及以上。"
     }
   ],
   "phase": "3B-2"

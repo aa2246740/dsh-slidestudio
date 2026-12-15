@@ -12,7 +12,9 @@ const applySlidesHostAny = applySlidesHost;
 export const name = "dsh-slidestudio";
 // The DSH 4-service thin shell: SlideStudio runs its own agent loop
 // (@open-slidestudio/slides-runtime) and needs only these Host services ready
-// before the slice API mounts. `mcpManager` is read optionally (rc.5).
+// before the slice API mounts. Keep `connection` required while 0.2.x remains
+// in `engines.dsh` so 0.2 Personal routes stay fail-closed before `connection`
+// activates; `mcpManager` is read optionally (rc.5+).
 export const inject = ["webServer", "connection", "llm", "attachments"];
 const EDITOR_PORT = Number(process.env.SLIDES_EDITOR_PORT ?? "56200");
 const SIDECAR_RESTART_COOLDOWN_MS = 2_000;
@@ -255,7 +257,7 @@ export function apply(ctx) {
         supervisor.stop();
     });
     ctx.effect(() => {
-        const connection = ctx.get("connection");
+        const connection = () => ctx.get("connection");
         const stops = [];
         // The real create hub and editor live on the sidecar; expose them under the
         // same-origin /app, /media, /runtime prefixes the product shell uses, so the
@@ -267,7 +269,7 @@ export function apply(ctx) {
                 auth: "required",
                 handler: async (req, res) => {
                     logger.observe(req, res);
-                    const rejection = connection?.requestRejection?.(req);
+                    const rejection = connection()?.requestRejection?.(req);
                     if (rejection !== undefined) {
                         res.writeHead(rejection);
                         res.end("Access denied");
@@ -294,7 +296,7 @@ export function apply(ctx) {
             auth: "required",
             handler: async (req, res) => {
                 logger.observe(req, res);
-                const rejection = connection?.requestRejection?.(req);
+                const rejection = connection()?.requestRejection?.(req);
                 if (rejection !== undefined) {
                     res.writeHead(rejection);
                     res.end("Access denied");

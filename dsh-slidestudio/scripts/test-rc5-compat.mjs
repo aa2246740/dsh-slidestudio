@@ -1,6 +1,6 @@
 /** Offline checks for the 0.2.2-rc.5 host contract. No network and no model calls. */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import test from "node:test";
@@ -77,7 +77,7 @@ function satisfies(version, range) {
   );
 }
 
-test("engines.dsh covers 0.2 and 0.3.0-rc.1, and rejects the gaps around them", () => {
+test("engines.dsh covers 0.2 and 0.3.0-rc.1/rc.2, and rejects the gaps around them", () => {
   const range = packageJson.engines?.dsh;
   assert.equal(range, ">=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0");
   assert.equal(packageJson.peerDependencies?.["@deepseek-ai/dsh"], range);
@@ -85,7 +85,7 @@ test("engines.dsh covers 0.2 and 0.3.0-rc.1, and rejects the gaps around them", 
   assert.equal(packageJson.devDependencies?.["@deepseek-ai/cordis"], "~4.2.0");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   assert.equal(manifest.compatibleRange.dsh, range);
-  for (const version of ["0.2.0-rc.2", "0.2.2-rc.5", "0.2.2", "0.3.0-rc.1", "0.3.0"]) {
+  for (const version of ["0.2.0-rc.2", "0.2.2-rc.5", "0.2.2", "0.3.0-rc.1", "0.3.0-rc.2", "0.3.0"]) {
     assert.equal(satisfies(version, range), true, version);
   }
   for (const version of ["0.1.5", "0.2.0-rc.1", "0.3.0-rc.0", "0.3.1", "0.3.1-rc.1", "0.4.0"]) {
@@ -93,12 +93,12 @@ test("engines.dsh covers 0.2 and 0.3.0-rc.1, and rejects the gaps around them", 
   }
 });
 
-test("engines.node accepts 22.19 and the 24.9+ line rc.5 asks for", () => {
+test("engines.node accepts 22.19, 24.9+, and the 0.3.0-rc.2 Node lines (24.22.3 / 26.13.1)", () => {
   const range = packageJson.engines?.node;
   assert.equal(range, "^22.19.0 || >=24.9.0");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   assert.equal(manifest.compatibleRange.node, range);
-  for (const version of ["22.19.0", "22.20.0", "24.9.0", "24.10.0", "24.11.0", "26.0.0"]) {
+  for (const version of ["22.19.0", "22.20.0", "24.9.0", "24.10.0", "24.11.0", "24.22.3", "26.0.0", "26.13.1"]) {
     assert.equal(satisfies(version, range), true, version);
   }
   for (const version of ["22.18.0", "23.0.0", "24.8.9"]) {
@@ -416,4 +416,46 @@ test("plugin server entry injects exactly the four thin services and never reach
   const bundle = readFileSync(fileURLToPath(new URL("../lib/dsh-slidestudio.js", import.meta.url)), "utf8");
   assert.equal(bundle.includes('"profileContext"'), false);
   assert.equal(bundle.includes('"agentPresets"'), false);
+});
+
+test("DSH 0.3.0-rc.2 webServer routes declare explicit auth policy on plugin and host", () => {
+  const pluginSource = readFileSync(fileURLToPath(new URL("../src/dsh-slidestudio.ts", import.meta.url)), "utf8");
+  const hostSource = readFileSync(
+    fileURLToPath(new URL("../../packages/dsh-slides-host/src/plugin.ts", import.meta.url)),
+    "utf8",
+  );
+  const pluginAuthMatches = pluginSource.match(/auth:\s*"required"/g) ?? [];
+  assert.equal(pluginAuthMatches.length >= 2, true, "plugin protected routes must declare auth: required");
+  assert.equal(
+    /auth:\s*personal\s*\?\s*"required"\s*:\s*"anonymous"/.test(hostSource),
+    true,
+    "host /slides route must distinguish personal required vs standalone anonymous auth",
+  );
+  const hostAnonMatches = hostSource.match(/auth:\s*"anonymous"/g) ?? [];
+  assert.equal(hostAnonMatches.length >= 3, true, "host standalone product routes must declare auth: anonymous");
+});
+
+test("dsh-slides-host and dsh-slidestudio keep zero runtime imports of @deepseek-ai/dsh-* packages", () => {
+  const hostPkg = JSON.parse(
+    readFileSync(fileURLToPath(new URL("../../packages/dsh-slides-host/package.json", import.meta.url)), "utf8"),
+  );
+  assert.deepEqual(Object.keys(hostPkg.peerDependencies ?? {}).sort(), [
+    "@deepseek-ai/cordis",
+    "@deepseek-ai/schemastery",
+  ]);
+  const importPattern = /(?:from\s+|import\s*\(|require\s*\()(?:"|')@deepseek-ai\/dsh-/;
+  const hostSrcDir = fileURLToPath(new URL("../../packages/dsh-slides-host/src", import.meta.url));
+  for (const name of readdirSync(hostSrcDir)) {
+    if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
+    const text = readFileSync(`${hostSrcDir}/${name}`, "utf8");
+    assert.equal(importPattern.test(text), false, `unexpected @deepseek-ai/dsh-* import in host src/${name}`);
+  }
+  const hostDistDir = fileURLToPath(new URL("../../packages/dsh-slides-host/dist", import.meta.url));
+  for (const name of readdirSync(hostDistDir)) {
+    if (!name.endsWith(".js") || name.endsWith(".test.js")) continue;
+    const text = readFileSync(`${hostDistDir}/${name}`, "utf8");
+    assert.equal(importPattern.test(text), false, `unexpected @deepseek-ai/dsh-* import in host dist/${name}`);
+  }
+  const bundle = readFileSync(fileURLToPath(new URL("../lib/dsh-slidestudio.js", import.meta.url)), "utf8");
+  assert.equal(importPattern.test(bundle), false, "plugin bundle must not import @deepseek-ai/dsh-* at runtime");
 });
