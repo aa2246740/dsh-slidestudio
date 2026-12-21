@@ -8,6 +8,10 @@ if [ "$SCOPE" = "docs" ]; then
   echo "[pre-commit] docs-only scope detected; skipping build and quality checks."
   exit 0
 fi
+if [ "${SLIDESTUDIO_CURSOR_TEST:-0}" = "1" ] && [ "${SLIDESTUDIO_PRECOMMIT_FULL:-0}" != "1" ]; then
+  echo "[pre-commit] Local checks passed. Build, quality:fast and docs:check pending in Cursor Cloud."
+  exit 0
+fi
 npm run build:native
 npm run quality:fast
 npm run docs:check

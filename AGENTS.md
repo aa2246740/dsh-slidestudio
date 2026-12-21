@@ -39,6 +39,28 @@ For HTTP diagnostics, provider/startup incidents or profiling, read
 `docs/operations/runbook.md`; for logs, attachments or evidence containing
 personal information, follow `docs/operations/data-handling.md`.
 
+### Cursor Cloud
+
+For agent work with `cursor-test` available, use Cursor Cloud Linux by default
+for full builds, coverage, workspace tests and offline rendering. Keep focused
+checks local. Keep private fixtures, signing, hardware and intranet work off
+shared runners. Cloud workers run the requested checks directly, without
+dispatching another job.
+
+1. Preflight the trusted origin and quota with `cursor_cloud_check`. For an
+   already pushed commit, use the existing ref. When an authorized change needs
+   pushing, use a non-default feature branch and scope `SLIDESTUDIO_CURSOR_TEST=1`
+   separately to `git commit` and `git push origin HEAD`. Keep the tree clean.
+   Never export the flag globally, force push or disable hooks.
+2. Verify the remote SHA and its `.cursor/environment.json` (absent means
+   Linux). Recheck the target and launch once with `cursor-test`. The flag
+   only defers expensive checks. It cannot start a job or certify a push.
+3. Follow [the cloud test checklist](docs/agents/readiness-quality.md#cursor-cloud-checklist).
+   Report pending, failed or unavailable checks explicitly. Keep GitHub PR
+   checks in place. Never treat a different SHA or an incomplete run as green.
+
+### Check selection
+
 Choose the smallest relevant check before running broader gates:
 
 | Change                                    | Command                                                                                         |
@@ -79,12 +101,13 @@ confirms all staged paths belong to the docs-only whitelist (`README*.md`,
 `INSTALL-DSH.md`, `AGENTS.md`, `LEGACY.md`, `dsh-slidestudio/README.md`, safe
 `docs/**/*.md` excluding `docs/editor-oracle/**` and `docs/api/**`, and
 `docs/media/**` images), the hook exits cleanly without running the full build.
-For any other change, `pre-commit` runs `build:native`, quality baselines, and
+Outside the cloud flow, other changes run `build:native`, quality baselines, and
 generated-doc freshness (set `SLIDESTUDIO_PRECOMMIT_FULL=1` to run the legacy
 build, type checking, coverage, and full offline workspace tests at commit time),
-while `pre-push` enforces the full build, type checking, critical-interface
-coverage, and offline workspace tests before anything leaves the machine.
-Failures block the hook. Reinstall the
+while ordinary `pre-push` enforces the full build, type checking, critical-interface
+coverage, and offline workspace tests locally. The cloud flow retains staged
+linting, tooling tests and both security scans. Explicit full pre-commit checks
+take precedence over cloud deferral. Failures block the hook. Reinstall the
 hook with `npm run prepare` if needed; check any existing custom Git hooks before
 changing `core.hooksPath`. The two `.mjs` apps have real `checkJs` type checking
 via `npm run quality:types` (`--record-baseline` only after a justified toolchain

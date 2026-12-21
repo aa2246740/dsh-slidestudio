@@ -20,6 +20,13 @@ function tmpDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "pptd-v2-"));
 }
 
+// Model consecutive writes within a single filesystem timestamp tick.
+function fixedStamp(file: string) {
+  fs.utimesSync(file, 1_700_000_000, 1_700_000_000);
+  const { size, mtimeMs } = fs.statSync(file);
+  return { size, mtimeMs };
+}
+
 describe("pptd-v2 load/save", () => {
   it("creates an empty project with zero composed pages and no host seed", () => {
     const dir = tmpDir();
@@ -83,12 +90,48 @@ describe("pptd-v2 load/save", () => {
     const second = loadProject(dir);
     assert.equal((second.pages[0]!.page.elements[0] as { content: { text: string } }).content.text, "原标题");
 
-    // External rewrite (editor/hand edit) — stat signature changes, cache
-    // misses, new content wins.
+    // External rewrite (editor/hand edit) with a different length.
     const pageFile = path.join(dir, "pages", "cover.page");
     fs.writeFileSync(pageFile, fs.readFileSync(pageFile, "utf8").replace("原标题", "外部改过的"));
     const third = loadProject(dir);
     assert.equal((third.pages[0]!.page.elements[0] as { content: { text: string } }).content.text, "外部改过的");
+  });
+
+  it("reloads a reordered manifest with the same size and timestamp after atomic save", (t) => {
+    const dir = tmpDir();
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const project = createEmptyProject(dir);
+    listComposedPage(project, "pages/first.page", titleOnlyCoverPage("First"));
+    listComposedPage(project, "pages/second.page", titleOnlyCoverPage("Second"));
+    saveProject(project);
+    const before = fixedStamp(project.manifestPath);
+    const loaded = loadProject(dir);
+    assert.deepEqual(loaded.presentation.pages, ["pages/first.page", "pages/second.page"]);
+
+    loaded.pages.reverse();
+    saveProject(loaded);
+    assert.deepEqual(fixedStamp(project.manifestPath), before);
+    assert.deepEqual(loadProject(dir).presentation.pages, ["pages/second.page", "pages/first.page"]);
+  });
+
+  it("reloads an in-place page edit and restore with the same size and timestamp", (t) => {
+    const dir = tmpDir();
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const project = createEmptyProject(dir);
+    listComposedPage(project, "pages/cover.page", titleOnlyCoverPage("Alpha"));
+    saveProject(project);
+    const file = path.join(dir, "pages/cover.page");
+    const original = fs.readFileSync(file, "utf8");
+    const before = fixedStamp(file);
+    const cover = () => loadProject(dir).pages[0]!.page;
+    assert.deepEqual(cover(), titleOnlyCoverPage("Alpha"));
+
+    fs.writeFileSync(file, original.replace("Alpha", "Bravo"));
+    assert.deepEqual(fixedStamp(file), before);
+    assert.deepEqual(cover(), titleOnlyCoverPage("Bravo"));
+    fs.writeFileSync(file, original);
+    assert.deepEqual(fixedStamp(file), before);
+    assert.deepEqual(cover(), titleOnlyCoverPage("Alpha"));
   });
 
   it("loads syn-smoke fixture", () => {

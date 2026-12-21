@@ -18,30 +18,23 @@ export { PptdError };
 const WRITE_LOCK_NAME = ".pptd-write.lock";
 
 /**
- * YAML parse results keyed by file identity (mtime + size). Writers always go
- * through writeFileAtomic's rename, which changes both, so a hit is always the
- * current content. Hits are deep-cloned: callers receive fresh objects, same
- * as an uncached parse, so mutations can never leak through the cache. Inspect
- * paths re-load the same project on every poll — without this a host slow
- * enough to make parse cost measurable burns a whole core on re-parses.
+ * Rapid saves and external edits can preserve both size and mtime. Compare
+ * the actual YAML input so polling can reuse the parse without returning an
+ * earlier revision. Keep the cached document isolated from caller mutations.
  */
-const parseCache = new Map<string, { mtimeMs: number; size: number; doc: unknown }>();
+const parseCache = new Map<string, { source: string; doc: unknown }>();
 const PARSE_CACHE_MAX = 256;
 
 function readYamlFileCached(file: string): unknown {
-  const st = fs.statSync(file);
-  const hit = parseCache.get(file);
-  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
-    parseCache.delete(file);
-    parseCache.set(file, hit);
-    return structuredClone(hit.doc);
-  }
-  const doc = YAML.parse(fs.readFileSync(file, "utf8"));
-  if (parseCache.size >= PARSE_CACHE_MAX) {
+  const source = fs.readFileSync(file, "utf8");
+  const cached = parseCache.get(file);
+  const entry = cached?.source === source ? cached : { source, doc: YAML.parse(source) };
+  parseCache.delete(file);
+  parseCache.set(file, entry);
+  if (parseCache.size > PARSE_CACHE_MAX) {
     parseCache.delete(parseCache.keys().next().value!);
   }
-  parseCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, doc });
-  return structuredClone(doc);
+  return structuredClone(entry.doc);
 }
 const LOCK_RETRY_MS = 10;
 const DEFAULT_LOCK_TIMEOUT_MS = 30_000;
@@ -260,13 +253,12 @@ function safeJoin(root: string, rel: string): string {
   return resolved;
 }
 
-function projectRootForSource(source: string): string {
-  const abs = path.resolve(source);
-  return fs.existsSync(abs) && fs.statSync(abs).isDirectory() ? abs : path.dirname(abs);
-}
-
-/** Load a PPTD project from a .pptd file or a directory containing one. */
-function loadProjectUnlocked(source: string): PptdProject {
+/**
+ * Load a .pptd file or project directory without locking. Atomic replacement
+ * protects individual files. Use withProjectWriteLock for a read-modify-write
+ * transaction.
+ */
+export function loadProject(source: string): PptdProject {
   const abs = path.resolve(source);
   let manifestPath: string;
   let rootDir: string;
@@ -309,19 +301,6 @@ function loadProjectUnlocked(source: string): PptdProject {
     presentation,
     pages,
   };
-}
-
-/**
- * Read a coherent manifest/page snapshot. The lock is shared with every
- * saveProject caller; this is intentionally reentrant for callers that need
- * a read-modify-write transaction.
- */
-export function loadProject(source: string): PptdProject {
-  // Lock-free read: saveProject writes every page atomically and commits the
-  // manifest last, so a reader always resolves a complete, coherent set —
-  // either the old manifest with its files or the new one. Callers that need
-  // a read-modify-write transaction still use withProjectWriteLock.
-  return loadProjectUnlocked(source);
 }
 
 /**

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -189,6 +190,72 @@ test("change-scope whitelist classifies docs-only changes safely and fails close
   assert.equal(classifyChangeScope(["docs/media/script.mjs"]), "full");
   // Rename from code to markdown emits both paths under --no-renames and must stay full.
   assert.equal(classifyChangeScope(["apps/native-web/src/server.mjs", "README.md"]), "full");
+});
+
+test("pre-push only defers full checks for a clean, single Cursor feature tip", () => {
+  const sha = "a".repeat(40);
+  const zero = "0".repeat(40);
+  const branch = "refs/heads/ci/example";
+  const ref = `HEAD ${sha} ${branch} ${zero}\n`;
+  // Exercise the actual hook without a network request or recursive npm test.
+  const script = `
+    git() {
+      case "$1" in
+        symbolic-ref) echo "$BRANCH" ;;
+        rev-parse) echo "$SHA" ;;
+        ls-remote) echo "ref: $DEFAULT HEAD" ;;
+        status) echo "$DIRTY" ;;
+        merge-base) test "$ANCESTOR" = yes ;;
+        *) exit 2 ;;
+      esac
+    }
+    npm() { echo "npm $*"; test "$*" != "$FAIL"; }
+    . .husky/pre-push
+  `;
+  function push(input, overrides = {}, remote = "origin") {
+    const result = spawnSync("sh", ["-ec", script, "pre-push", remote], {
+      cwd: ROOT,
+      input,
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        SHA: sha,
+        BRANCH: branch,
+        DEFAULT: "refs/heads/main",
+        SLIDESTUDIO_CURSOR_TEST: "1",
+        ...overrides,
+      },
+    });
+    assert.ifError(result.error);
+    return { status: result.status, commands: result.stdout.split("\n").filter((line) => line.startsWith("npm ")) };
+  }
+  const scans = ["npm run verify:secrets", "npm run verify:no-intranet"];
+  assert.deepEqual(push(ref), { status: 0, commands: scans });
+  const update = ref.replace(zero, "b".repeat(40));
+  assert.deepEqual(push(update, { ANCESTOR: "yes" }), { status: 0, commands: scans });
+  for (const result of [
+    push(update),
+    push(""),
+    push(ref + ref),
+    push(ref, {}, "fork"),
+    push(ref, { DEFAULT: branch }),
+    push(ref, { DEFAULT: "" }),
+    push(ref, { DIRTY: " M file" }),
+    push(ref.replace(sha, zero)),
+    push(ref.replace(branch, "refs/heads/main")),
+    push(ref.replace(branch, "refs/tags/v1")),
+    push(ref, { FAIL: "run verify:secrets" }),
+    push(ref, { FAIL: "run verify:no-intranet" }),
+  ]) {
+    assert.equal(result.status, 1);
+  }
+  const local = { SLIDESTUDIO_CURSOR_TEST: "0" };
+  assert.deepEqual(push(ref, local), {
+    status: 0,
+    commands: ["npm run build", "npm run typecheck", "npm run test:coverage", "npm test"],
+  });
+  assert.deepEqual(push(ref.replace(sha, zero), local), { status: 0, commands: [] });
+  assert.equal(push(ref, { ...local, FAIL: "run typecheck" }).status, 1);
 });
 
 test("shipped release closure matches release.mjs SSOT and separates runtime from dev-only deps", async () => {
