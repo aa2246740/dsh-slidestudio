@@ -12,7 +12,8 @@ provider credentials, no real generation and no source edits, commits or pushes.
   the pinned Playwright Chromium OS dependencies. Verify the browser launches.
 - Run `npm run test:tooling`, `npm run verify:secrets`, `npm run verify:no-intranet`,
   `npm run build`, `npm run quality:fast`, `npm run docs:check`, `npm run typecheck`,
-  `npm run test:coverage` and `npm test` (all workspaces). Record each exit code.
+  `npm run test:coverage`, `npm run quality:security` and `npm test` (all workspaces).
+  Record each exit code and retain the advisory report in `output/quality/security.json`.
 - Run `node scripts/native-smoke.mjs` and `npm run native:export-current`.
   For PPTX parity follow the CI job with LibreOffice, Poppler and .NET 10,
   including `npm run verify:pptx-parity -- --require-tools --skip-browser --schema --out output/qa-pptx-parity/ci`.
