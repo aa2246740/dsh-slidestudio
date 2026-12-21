@@ -1,5 +1,27 @@
 # Quality and readiness workflow
 
+## Cursor Cloud checklist
+
+Use a trusted, pushed ref. Check Linux, `git rev-parse HEAD` against the
+expected full SHA and a clean `git status --porcelain` before starting and
+after finishing. Stop on a target mismatch. Use an isolated workspace, no
+provider credentials, no real generation and no source edits, commits or pushes.
+
+- Follow the Ubuntu setup in `.github/workflows/ci.yml` with Node 22.19+
+  on the 22 line or Node 24.11+ LTS, `npm ci`, `npm run setup:browser` and
+  the pinned Playwright Chromium OS dependencies. Verify the browser launches.
+- Run `npm run test:tooling`, `npm run verify:secrets`, `npm run verify:no-intranet`,
+  `npm run build`, `npm run quality:fast`, `npm run docs:check`, `npm run typecheck`,
+  `npm run test:coverage` and `npm test` (all workspaces). Record each exit code.
+- Run `node scripts/native-smoke.mjs` and `npm run native:export-current`.
+  For PPTX parity follow the CI job with LibreOffice, Poppler and .NET 10,
+  including `npm run verify:pptx-parity -- --require-tools --skip-browser --schema --out output/qa-pptx-parity/ci`.
+  That probe covers LibreOffice and OOXML. Report browser checks separately.
+- Keep the request ID private. Follow the same run with `cursor_cloud_result`
+  through completion. Retain the first failure, workspace pass/fail/skip counts,
+  retries, JUnit, coverage and parity evidence when available. Verify the remote
+  branch still points to the tested SHA before attributing results to its tip.
+
 ## Fast feedback
 
 After editing, run `npm run quality:fast`, `npm run docs:check`, and the affected

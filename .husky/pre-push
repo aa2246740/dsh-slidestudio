@@ -1,5 +1,36 @@
 set -e
 
+if [ "${SLIDESTUDIO_CURSOR_TEST:-0}" = "1" ]; then
+  # Only stage one clean feature-branch tip for the agent to test on origin.
+  # Git hooks never launch a billable job or assert that cloud checks passed.
+  branch=$(git symbolic-ref -q HEAD || true)
+  head=$(git rev-parse HEAD)
+  case "$branch" in
+    ""|refs/heads/main|refs/heads/master)
+      echo "[pre-push] Switch to a feature branch before staging a Cursor test." >&2
+      exit 1 ;;
+  esac
+  if [ "${1:-}" != "origin" ] || ! read -r _local_ref sha target previous ||
+     [ "$sha" != "$head" ] || [ "$target" != "$branch" ] || read -r extra; then
+    echo "[pre-push] Cursor requires one push of HEAD to the same feature branch on origin." >&2
+    exit 1
+  fi
+  remote_head=$(git ls-remote --symref origin HEAD)
+  default_ref=$(printf '%s\n' "$remote_head" | awk '$1 == "ref:" && $3 == "HEAD" {print $2}')
+  status=$(git status --porcelain)
+  if [ -z "$default_ref" ] || [ "$target" = "$default_ref" ] || [ -n "$status" ]; then
+    echo "[pre-push] Cursor requires a clean checkout and a verified non-default branch." >&2
+    exit 1
+  fi
+  if [ "$previous" != "0000000000000000000000000000000000000000" ]; then
+    git merge-base --is-ancestor "$previous" "$head"
+  fi
+  npm run verify:secrets
+  npm run verify:no-intranet
+  echo "[pre-push] After push, run cursor-test for $target at $head. Cloud checks pending."
+  exit 0
+fi
+
 has_non_delete=0
 saw_ref=0
 while read -r _local_ref local_sha _remote_ref _remote_sha; do
