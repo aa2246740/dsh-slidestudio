@@ -111,7 +111,7 @@ describe("idle edit poll suppression and bounded disconnect recovery", { skip: !
     const pageErrors = [];
     page.on("pageerror", (/** @type {Error} */ err) => pageErrors.push(err.message));
     try {
-      await accelerateLongTimers(page, 80);
+      await accelerateLongTimers(page, 80, [POLL_DEADLINE_MS]);
       let stateCalls = 0;
       await page.route("**/api/generation-activity**", (/** @type {any} */ route) =>
         route.fulfill({
@@ -133,7 +133,11 @@ describe("idle edit poll suppression and bounded disconnect recovery", { skip: !
           },
         }),
       );
-      await page.route("**/slides/state/s-edit-idle", (/** @type {any} */ route) => {
+      // The chat opens before the deck. Deliver the initial idle state after
+      // boot starts its version read so startup cannot look like a slow poll.
+      const bootVersions = page.waitForRequest("**/api/versions**");
+      await page.route("**/slides/state/s-edit-idle", async (/** @type {any} */ route) => {
+        await bootVersions;
         stateCalls += 1;
         return route.fulfill({
           json: {
@@ -156,7 +160,7 @@ describe("idle edit poll suppression and bounded disconnect recovery", { skip: !
 
       await openWorkspaceSession(page, baseUrl, deckDir, "s-edit-idle");
       await waitStatusLabel(page, "已修改");
-      await page.waitForTimeout(120);
+      assert.ok(stateCalls > 0, "an initial state response must precede the idle observation");
       stateCalls = 0;
       await page.waitForTimeout(500);
       assert.equal(stateCalls, 0, `completed edit must not spin 4s background polls (saw ${stateCalls})`);
