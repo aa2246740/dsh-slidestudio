@@ -8,6 +8,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { assertValidMediaSource } from "@open-slidestudio/pptd-v2";
 
 export type ImageRebuildConfig = {
   baseUrl: string;
@@ -31,6 +32,9 @@ const SCHEMA = {
 };
 
 export function imageToDataUrl(file: string): string {
+  if (typeof file !== "string" || !file.trim() || file.includes("\0") || /^https?:/i.test(file.trim())) {
+    throw new Error("unsafe image file path");
+  }
   const buf = fs.readFileSync(file);
   const ext = path.extname(file).toLowerCase();
   const mime =
@@ -103,8 +107,8 @@ async function completeJsonWithImages(
     });
     const body = await res.text();
     if (!res.ok) throw new Error(`LLM HTTP ${res.status}: ${body.slice(0, 300)}`);
-    const message = (JSON.parse(body) as { choices?: { message?: { content?: string | null } }[] })
-      .choices?.[0]?.message;
+    const message = (JSON.parse(body) as { choices?: { message?: { content?: string | null } }[] }).choices?.[0]
+      ?.message;
     const content = typeof message?.content === "string" ? message.content : "";
     if (!content.trim()) throw new Error("LLM returned empty content");
     const fence = content.trim().match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -122,8 +126,18 @@ export async function rebuildNodesFromImage(
   config: ImageRebuildConfig,
   imagePath: string,
   hint?: string,
+  opts?: { projectRoot?: string },
 ): Promise<RebuildNode[]> {
-  const dataUrl = imageToDataUrl(imagePath);
+  let targetPath = imagePath;
+  if (opts?.projectRoot) {
+    const resolved = assertValidMediaSource(opts.projectRoot, imagePath, {
+      allowDataUrl: false,
+      requireExists: true,
+    });
+    if (resolved.kind !== "file") throw new Error("expected local media file");
+    targetPath = resolved.path;
+  }
+  const dataUrl = imageToDataUrl(targetPath);
   const system = [
     "You read a slide image and return its editable structure as JSON only.",
     "Extract visible text and the diagram structure. Do not invent content.",

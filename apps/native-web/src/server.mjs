@@ -2270,17 +2270,20 @@ function startRetentionSweep() {
   setInterval(run, intervalMs).unref?.();
 }
 
-function safeMediaPath(rootDir, rel) {
+/**
+ * @param {string} rootDir
+ * @param {string} rel
+ * @param {Awaited<ReturnType<typeof loadNative>>["pptd"]} pptd
+ */
+function safeMediaPath(rootDir, rel, pptd) {
   // Element srcs carry a leading media/ prefix; strip it, then confine to the
-  // media/ subtree so deck.pptd, pages/*.page and _agent/ are unreachable.
-  const cleaned = String(rel)
-    .replace(/^\/+/, "")
-    .replace(/\0/g, "")
-    .replace(/^media\/+/, "");
-  const mediaRoot = path.resolve(rootDir, "media");
-  const full = path.resolve(mediaRoot, cleaned);
-  if (!full.startsWith(mediaRoot + path.sep) && full !== mediaRoot) return null;
-  return full;
+  // canonical media/ subtree so deck.pptd, pages/*.page, _agent/ and symlinks
+  // escaping media/ are unreachable.
+  const resolved = pptd.resolveMediaSource(rootDir, rel, {
+    allowDataUrl: false,
+    requireExists: true,
+  });
+  return resolved.ok && resolved.kind === "file" ? resolved.path : null;
 }
 
 function ensureSession(native, projectRoot, pageHint, tabId = "default") {
@@ -4173,14 +4176,28 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
             let mode = "prompt";
             const cfg = harnessLlmConfig();
             const el = native.canvas.getSelectedElement(s);
-            if (cfg && el?.src && !el.src.startsWith("data:")) {
+            let safeImageFile = null;
+            if (el?.elementType === "image" && el.src != null) {
+              const resolved = native.pptd.resolveMediaSource(s.project.rootDir, el.src, {
+                allowDataUrl: true,
+                requireExists: true,
+              });
+              if (!resolved.ok) {
+                if (resolved.reason === "unsafe") {
+                  throw new Error(resolved.message);
+                }
+              } else if (resolved.kind === "file") {
+                safeImageFile = resolved.path;
+              }
+            }
+            if (cfg && safeImageFile) {
               try {
                 const presentation = await import(
                   runtimeImport("@open-slidestudio/presentation-run"),
                 );
                 const nodes = await presentation.rebuildNodesFromImage(
                   cfg,
-                  path.join(s.project.rootDir, el.src),
+                  safeImageFile,
                   body.prompt ? String(body.prompt) : undefined,
                 );
                 labels = nodes.map((n) => n.text);
@@ -4441,17 +4458,20 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
     if (req.method === "GET" && url.pathname.startsWith("/media/")) {
       const projectRoot = projectForRequest(url, null);
       await ensureSession(native, projectRoot);
-      const rel = decodeURIComponent(url.pathname.slice("/media/".length));
+      let rel;
+      try {
+        rel = decodeURIComponent(url.pathname.slice("/media/".length));
+      } catch {
+        res.writeHead(400);
+        return res.end("invalid media path");
+      }
       const versionId = url.searchParams.get("version");
       let full = null;
       if (versionId) {
         const vdir = native.store.versionDir(projectRoot, versionId);
-        const candidate = path.resolve(vdir, rel.replace(/^\/+/, ""));
-        if (candidate.startsWith(path.resolve(vdir) + path.sep) && fs.existsSync(candidate)) {
-          full = candidate;
-        }
+        full = safeMediaPath(vdir, rel, native.pptd);
       }
-      if (!full) full = safeMediaPath(projectRoot, rel);
+      if (!full) full = safeMediaPath(projectRoot, rel, native.pptd);
       if (!full || !fs.existsSync(full)) {
         res.writeHead(404);
         return res.end("not found");
