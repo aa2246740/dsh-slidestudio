@@ -57,6 +57,7 @@ import { sharedPdfImages } from "./materials/pdf-images-run.mjs";
 import { lazyLegacyConverter } from "./materials/legacy-convert.mjs";
 import { enqueuePdfRender, publicPdfRenderStatus, readPdfPage } from "./materials/pdf-render-store.mjs";
 import { sendExportResponse } from "./export-response.mjs";
+import { rebuildImageSource, safeMediaPath, saveUploadedImage } from "./media-files.mjs";
 import { exportWireReport, rasterWireReport } from "./export-wire-report.mjs";
 import { deliveryActivityFields } from "./delivery-note.mjs";
 import { diagnostics } from "./logger.mjs";
@@ -2270,19 +2271,6 @@ function startRetentionSweep() {
   setInterval(run, intervalMs).unref?.();
 }
 
-function safeMediaPath(rootDir, rel) {
-  // Element srcs carry a leading media/ prefix; strip it, then confine to the
-  // media/ subtree so deck.pptd, pages/*.page and _agent/ are unreachable.
-  const cleaned = String(rel)
-    .replace(/^\/+/, "")
-    .replace(/\0/g, "")
-    .replace(/^media\/+/, "");
-  const mediaRoot = path.resolve(rootDir, "media");
-  const full = path.resolve(mediaRoot, cleaned);
-  if (!full.startsWith(mediaRoot + path.sep)) return null;
-  return fs.statSync(full, { throwIfNoEntry: false })?.isFile() ? full : null;
-}
-
 function ensureSession(native, projectRoot, pageHint, tabId = "default") {
   const root = path.resolve(projectRoot ?? lastProjectPath);
   const entry = liveEntryFor(root, tabId);
@@ -4180,15 +4168,18 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
             let mode = "prompt";
             const cfg = harnessLlmConfig();
             const el = native.canvas.getSelectedElement(s);
-            if (cfg && el?.src && !el.src.startsWith("data:")) {
+            const imageSrc = el?.elementType === "image" && el.src != null
+              ? rebuildImageSource(s.project.rootDir, el.src) : null;
+            if (cfg && imageSrc) {
               try {
                 const presentation = await import(
                   runtimeImport("@open-slidestudio/presentation-run"),
                 );
                 const nodes = await presentation.rebuildNodesFromImage(
                   cfg,
-                  path.join(s.project.rootDir, el.src),
+                  imageSrc,
                   body.prompt ? String(body.prompt) : undefined,
+                  { projectRoot: s.project.rootDir },
                 );
                 labels = nodes.map((n) => n.text);
                 mode = "llm";
@@ -4434,15 +4425,8 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       if (buf.length > 8 * 1024 * 1024) {
         return json(res, 413, { error: "image larger than 8MB" });
       }
-      const mediaDir = path.join(s.project.rootDir, "media");
-      fs.mkdirSync(mediaDir, { recursive: true });
-      const stem = path
-        .basename(rawName, ext)
-        .replace(/[^a-zA-Z0-9._-]+/g, "_")
-        .slice(0, 48) || "upload";
-      const file = `${stem}-${Date.now()}${ext}`;
-      fs.writeFileSync(path.join(mediaDir, file), buf);
-      return json(res, 200, { ok: true, src: `media/${file}` });
+      const src = saveUploadedImage(s.project.rootDir, rawName, ext, buf);
+      return json(res, 200, { ok: true, src });
     }
 
     if (isMedia) {
@@ -4452,17 +4436,8 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       }
       const projectRoot = projectForRequest(url, null);
       await ensureSession(native, projectRoot);
-      const versionId = url.searchParams.get("version");
-      let rel, versionRoot;
-      try {
-        rel = decodeURIComponent(url.pathname.slice("/media/".length));
-        versionRoot = versionId && native.store.versionDir(projectRoot, versionId);
-      } catch {
-        return json(res, 400, { error: "invalid media path or version" });
-      }
-      const snapshot = versionRoot && safeMediaPath(versionRoot, rel);
-      const full = snapshot || safeMediaPath(projectRoot, rel);
-      if (!full) {
+      const full = safeMediaPath(projectRoot, url);
+      if (!full || !fs.existsSync(full)) {
         res.writeHead(404);
         return res.end("not found");
       }

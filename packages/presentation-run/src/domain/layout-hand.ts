@@ -26,6 +26,7 @@ import { pageGeometryIssues, SLIDE_HEIGHT, SLIDE_WIDTH, writePageColorIssues } f
 import { sampleTextElementIds, sampleTextIndexForRoot } from "./layout-sample-text.js";
 import { MaterialPackError } from "./material-pack.js";
 import { projectPackColorContext } from "./pack-color-context.js";
+import { unsafePageMedia } from "./page-image-srcs.js";
 import type { RunToolContext } from "./run-ledger.js";
 import type { SkillPageInput } from "./skill-pages.js";
 import { isExpandedTemplateElement } from "./template-component-expand.js";
@@ -192,6 +193,9 @@ function commit(
   const candidate = withDefinition(project.presentation, scope, definition);
   const schema = layoutSchemaIssues(candidate)[0];
   if (schema) return rejected(schema.code, schema.detail);
+  if (unsafePageMedia(asSkillPage(definition), root)) {
+    return rejected("missing_media", "母版或版式的图片地址不安全，请使用项目 media/ 目录内的素材。");
+  }
   // Off-palette colour is refused once for the whole layout, exactly as write_page refuses it.
   const packContext = projectPackColorContext(root);
   const colour = writePageColorIssues(asSkillPage(definition), project.presentation.theme, {

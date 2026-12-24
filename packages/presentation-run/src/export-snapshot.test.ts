@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { createEmptyProject } from "@open-slidestudio/pptd-v2";
 import { exportEditablePptx } from "./export-deck.js";
+import { listMedia, mediaExists, saveMediaFile } from "./domain/media-store.js";
 
 const EXPORT_EPOCH = "export-snapshot-epoch";
 
@@ -32,6 +33,31 @@ function writeComposedLedger(root: string): void {
   };
   fs.writeFileSync(path.join(root, "_agent", "run-ledger.v1.json"), `${JSON.stringify(ledger, null, 2)}\n`);
 }
+
+test("media lookup, storage and export snapshots stay inside the project media directory", async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "snapshot-media-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const root = path.join(base, "deck");
+  createEmptyProject(root, { title: "快照" });
+  writeComposedLedger(root);
+  const media = path.join(root, "media");
+  const other = path.join(base, "other");
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, "image.png"), "outside");
+  const original = saveMediaFile(root, "image", Buffer.from("original"));
+  assert.equal(mediaExists(root, original.src), true);
+  assert.equal(mediaExists(root, "media/../deck.pptd"), false);
+  fs.symlinkSync(path.join(other, "image.png"), path.join(media, "alias.png"));
+  assert.deepEqual(listMedia(root), [original.src]);
+  assert.throws(() => saveMediaFile(root, "alias", Buffer.from("replacement")));
+  fs.renameSync(media, `${media}-saved`);
+  fs.symlinkSync(other, media, "dir");
+  assert.deepEqual(listMedia(root), []);
+  assert.equal(mediaExists(root, original.src), false);
+  assert.throws(() => saveMediaFile(root, "new", Buffer.from("new")));
+  await assert.rejects(exportEditablePptx(root, { contextEpochId: EXPORT_EPOCH }), /media directory/);
+  assert.deepEqual(fs.readdirSync(other), ["image.png"]);
+});
 
 test("an export whose snapshot copy is refused leaves no snapshot directory in the temp root", async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "export-snapshot-temp-"));

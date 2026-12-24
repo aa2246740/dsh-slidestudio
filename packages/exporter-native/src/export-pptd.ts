@@ -18,6 +18,7 @@ import {
   elementFillPaint,
   pageSurface,
   probeImageSize,
+  resolveMediaSource,
   sanitizeProjectColors,
   tableCellSolidHex,
   tableCellTextHex,
@@ -113,6 +114,7 @@ export type Degradation = {
 
 export const HARD_DEGRADATION_KINDS = [
   "missing-image",
+  "unsafe-image-src",
   "error",
   "chart-export-failed",
   "line-geometry",
@@ -1479,22 +1481,24 @@ function srcRectForCrop(
 function locatedImage(
   src: string,
   rootDir: string,
-): { src: string; natural?: { w: number; h: number }; missing?: true } {
-  if (src.startsWith("http")) return { src };
-  if (src.startsWith("data:")) {
-    const comma = src.indexOf(",");
+): { src: string; natural?: { w: number; h: number }; missing?: true; unsafe?: string } {
+  const resolved = resolveMediaSource(rootDir, src, { allowDataUrl: true, requireExists: true });
+  if (!resolved.ok) {
+    if (resolved.reason === "unsafe") return { src, unsafe: resolved.message };
+    return { src, missing: true };
+  }
+  if (resolved.kind === "data") {
+    const comma = resolved.data.indexOf(",");
     try {
-      return { src, natural: probeImageSize(Buffer.from(src.slice(comma + 1), "base64")) };
+      return { src: resolved.data, natural: probeImageSize(Buffer.from(resolved.data.slice(comma + 1), "base64")) };
     } catch {
-      return { src };
+      return { src: resolved.data };
     }
   }
-  const local = path.join(rootDir, src);
-  if (!fs.existsSync(local)) return { src, missing: true };
   try {
-    return { src: local, natural: probeImageSize(fs.readFileSync(local)) };
+    return { src: resolved.path, natural: probeImageSize(fs.readFileSync(resolved.path)) };
   } catch {
-    return { src: local };
+    return { src: resolved.path };
   }
 }
 
@@ -1512,6 +1516,15 @@ function mapImage(
 ): void {
   const [x, y, w, h] = el.bounds;
   const resolved = locatedImage(el.src, rootDir);
+  if (resolved.unsafe) {
+    deg.push({
+      slideIndex,
+      elementId: el.elementId,
+      kind: "unsafe-image-src",
+      reason: `unsafe image src blocked: ${resolved.unsafe}`,
+    });
+    return;
+  }
   if (resolved.missing) {
     deg.push({
       slideIndex,
@@ -1624,25 +1637,24 @@ export async function exportProjectToPptx(
           color: hex(bg.color ?? "#FFFFFF", project.presentation.theme),
         };
       } else if (bg.type === "image" && bg.src) {
-        let src = bg.src;
-        if (!src.startsWith("http") && !src.startsWith("data:")) {
-          const local = path.join(project.rootDir, src);
-          if (fs.existsSync(local)) src = local;
-          else {
-            degradations.push({
-              slideIndex,
-              kind: "missing-image",
-              reason: `page background not found: ${bg.src}`,
-            });
-            src = "";
-          }
-        }
-        if (src) {
+        const resolved = resolveMediaSource(project.rootDir, bg.src, {
+          allowDataUrl: true,
+          requireExists: true,
+        });
+        if (!resolved.ok) {
+          degradations.push({
+            slideIndex,
+            kind: resolved.reason === "unsafe" ? "unsafe-image-src" : "missing-image",
+            reason:
+              resolved.reason === "unsafe"
+                ? `unsafe page background src blocked: ${resolved.message}`
+                : `page background not found: ${bg.src}`,
+          });
+        } else {
           try {
-            slide.background = {
-              path: src.startsWith("data:") ? undefined : src,
-              data: src.startsWith("data:") ? src : undefined,
-            } as PptxGenJS.BackgroundProps;
+            slide.background = (
+              resolved.kind === "data" ? { data: resolved.data } : { path: resolved.path }
+            ) as PptxGenJS.BackgroundProps;
           } catch {
             degradations.push({
               slideIndex,

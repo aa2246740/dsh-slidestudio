@@ -141,6 +141,7 @@
     "fflate": "0.8.3",
     "image-size": "2.3.0",
     "minimatch": "11.0.10",
+    "parse5": "8.1.1",
     "protobufjs": "7.6.6",
     "undici": "8.12.3",
     "vite": "6.4.6",

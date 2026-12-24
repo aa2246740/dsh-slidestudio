@@ -5,11 +5,11 @@
  * and the export show one outline.
  */
 import fs from "node:fs";
-import path from "node:path";
 import {
   CUSTOM_SHAPE_NAME,
   probeImageSize,
   resolveCustomGeometry,
+  resolveMediaSource,
   shapeGeometry,
   shapePath,
   type ImageCrop,
@@ -127,11 +127,9 @@ const sizeCache = new Map<string, { mtimeMs: number; size: [number, number] | un
 
 /** Natural size of a project picture under media/, cached by file stamp. */
 function naturalSize(rootDir: string, src: string): [number, number] | undefined {
-  const root = path.resolve(rootDir);
-  const file = path.resolve(root, src);
-  if (!src.startsWith("media/") || !file.startsWith(path.join(root, "media") + path.sep)) {
-    return undefined;
-  }
+  const resolved = resolveMediaSource(rootDir, src, { allowDataUrl: false });
+  if (!resolved.ok || resolved.kind !== "file") return undefined;
+  const file = resolved.path;
   try {
     const { mtimeMs } = fs.statSync(file);
     const cached = sizeCache.get(file);

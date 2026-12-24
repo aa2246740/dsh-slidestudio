@@ -16,7 +16,7 @@ import { parseBounds } from "./skill-pages.js";
 import { chartIssues, isGroupedBarExhibit, isVisibleChartExhibit } from "./layout-qa-chart.js";
 import { visibleRoleElements } from "./layout-qa-visibility.js";
 import { mediaExists } from "./media-store.js";
-import { pageImageSrcs } from "./page-image-srcs.js";
+import { pageImageSrcs, unsafePageMedia } from "./page-image-srcs.js";
 import { holdsOnlyTemplateComponents, templateComponentPaintCheck } from "./template-component-paint.js";
 import { hasHomemadeFourCircles, hasKidsDoodle, hasOfficialRecipe } from "./playbook-recipes.js";
 import { inferTodoExhibits, type TodoExhibitContract } from "./todo-exhibits.js";
@@ -709,6 +709,13 @@ export function writePageSchemaIssues(
   issues.push(...pageGeometryIssues(page));
   issues.push(...chartSlotWithoutExhibitIssues(page));
   issues.push(...photoExhibitIssues(page, ctx));
+  if (ctx.projectRoot && unsafePageMedia(page, ctx.projectRoot)) {
+    issues.push({
+      pageId: page.id,
+      code: "missing_media",
+      message: "页面图片地址不安全，请使用项目 media/ 目录内的素材。",
+    });
+  }
   issues.push(...writePageColorIssues(page, ctx.theme, ctx));
   if (ctx.siblingImageSrcs?.length) {
     const reused = reusedFullBleedSrcIssue(page, ctx.siblingImageSrcs);

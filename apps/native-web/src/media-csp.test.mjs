@@ -67,6 +67,10 @@ test("/media/* sandboxes live and versioned files, HEAD and error responses", as
     },
     { path: "/media/pixel.png", expectedType: "image/png", expectedBuffer: pixel },
     { path: "/media/marker.SVG?version=v1", expectedType: "image/svg+xml", expectedBody: versionedSvg },
+    { path: "/media/marker.SVG?version=v1", method: "HEAD", expectedType: "image/svg+xml", expectedBody: "" },
+    { path: "/media/pixel.png?version=v1", status: 404, expectedBody: "not found" },
+    { path: "/media/pixel.png?version=v1", method: "HEAD", status: 404, expectedBody: "" },
+    { path: "/media/pixel.png?version=", status: 400, expectedType: "application/json; charset=utf-8" },
     { path: "/media/marker.svg", method: "HEAD", expectedType: "image/svg+xml", expectedBody: "" },
     {
       path: "/media/pixel.png",
