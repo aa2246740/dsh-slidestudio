@@ -3,17 +3,10 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { assertValidMediaSource } from "@open-slidestudio/pptd-v2";
+import { mediaId } from "@open-slidestudio/presentation-run";
 
-const SAFE_ID = /[^a-zA-Z0-9_-]+/g;
-
-export function mediaId(raw: string, fallback = "img"): string {
-  const id = raw
-    .trim()
-    .replace(SAFE_ID, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  return id || fallback;
-}
+export { listMedia, mediaExists, mediaId } from "@open-slidestudio/presentation-run";
 
 export function saveMediaFile(
   projectRoot: string,
@@ -21,29 +14,12 @@ export function saveMediaFile(
   bytes: Buffer,
   ext = "png",
 ): { src: string; abs: string } {
-  const name = `${mediaId(id)}.${ext.replace(/^\./, "")}`;
-  const dir = path.join(projectRoot, "media");
-  fs.mkdirSync(dir, { recursive: true });
-  const abs = path.join(dir, name);
-  fs.writeFileSync(abs, bytes);
-  return { src: `media/${name}`, abs };
-}
-
-export function mediaExists(projectRoot: string, src: string): boolean {
-  const rel = src.replace(/^\/+/, "");
-  if (!rel.startsWith("media/")) return false;
-  const abs = path.resolve(projectRoot, rel);
-  const root = path.resolve(projectRoot);
-  if (!abs.startsWith(root + path.sep)) return false;
-  return fs.existsSync(abs);
-}
-
-export function listMedia(projectRoot: string): string[] {
-  const dir = path.join(projectRoot, "media");
-  if (!fs.existsSync(dir)) return [];
-  return fs
-    .readdirSync(dir)
-    .filter((name) => !name.startsWith("."))
-    .map((name) => `media/${name}`)
-    .sort();
+  const suffix = ext.replace(/^\./, "");
+  if (!/^[a-z0-9]+$/i.test(suffix)) throw new Error("invalid media extension");
+  const src = `media/${mediaId(id)}.${suffix}`;
+  const target = assertValidMediaSource(projectRoot, src, { allowDataUrl: false, requireExists: false });
+  if (target.kind !== "file") throw new Error("expected local media file");
+  fs.mkdirSync(path.dirname(target.path), { recursive: true });
+  fs.writeFileSync(target.path, bytes);
+  return { src, abs: target.path };
 }

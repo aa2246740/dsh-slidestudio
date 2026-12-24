@@ -103,6 +103,7 @@ import {
   clipboardTokenFromHtml,
 } from "./editor-clipboard.js";
 import { mountEditorAttachments } from "./editor-attachments.js";
+import { isCanvasKeyboardTarget } from "./editor-dom.js";
 import * as chartSemanticsRuntime from "/runtime/chart-semantics.js";
 const { chartDraftData, chartGridData, chartNumberCell, pasteChartTable } = chartSemanticsRuntime;
 import * as chartLayoutRuntime from "/runtime/chart-layout.js";
@@ -216,7 +217,6 @@ let lastPresentPage = -1;
 let previewModel = null;
 let tableCell = { row: 0, col: 0 };
 let tableAnchor = { row: 0, col: 0 };
-let tableFocusId = null;
 let editingCell = null;
 let editCellPrev = "";
 let shapeGroup = "";
@@ -722,6 +722,7 @@ function cancelTextEdit() {
   editingRich = false;
   pendingToolbarRange = null;
   render();
+  if (document.activeElement === document.body) $("slide")?.focus();
 }
 
 function tableElById(id) {
@@ -879,20 +880,25 @@ function cancelTableEdit() {
     td.classList.remove("is-editing-cell");
   }
   editingCell = null;
+  $("slide")?.focus?.();
 }
 
 async function moveTableCell(dr, dc, extend = false) {
-  const id =
-    editingCell?.id ||
-    tableFocusId ||
-    (selectedEl()?.type === "table" ? selectedEl().id : null);
-  const el = tableElById(id);
-  if (!el) return;
-  if (editingCell) await commitTableEdit();
-  const next = stepTableCell(el.tableRows || [], tableCell.row, tableCell.col, dr, dc);
+  const el = editingCell ? tableElById(editingCell.id) : selectedEl();
+  if (el?.type !== "table") return;
+  if (editingCell) {
+    await commitTableEdit();
+    // Repainting removes the focused cell. Don't steal focus from a control the user moved to during the save.
+    if (document.activeElement === document.body) $("slide")?.focus();
+  }
+  selectTableCell(el.id, stepTableCell(el.tableRows || [], tableCell.row, tableCell.col, dr, dc), extend);
+}
+
+/** @param {string} id @param {typeof tableCell} next */
+function selectTableCell(id, next, extend = false) {
   tableCell = next;
   if (!extend) tableAnchor = { ...next };
-  paintCellSelection(el.id);
+  paintCellSelection(id);
   renderCtxBar();
 }
 
@@ -903,7 +909,6 @@ async function tableToolbar(fn) {
   if (el?.type === "table") {
     tableCell = clampCell(el, tableCell.row, tableCell.col);
     tableAnchor = clampCell(el, tableAnchor.row, tableAnchor.col);
-    tableFocusId = el.id;
     paintCellSelection(el.id);
     renderCtxBar();
   }
@@ -1336,7 +1341,6 @@ function paintSlide(target, m, opts = {}) {
             void commitTableEdit().catch((error) =>
               showToast(t(`保存表格失败：{p0}`, { p0: error instanceof Error ? error.message : String(error) })));
           }
-          tableFocusId = el.id;
           tableCell = { row: ri, col: ci };
           if (!ev.shiftKey) tableAnchor = { row: ri, col: ci };
           const mark = () => {
@@ -1351,7 +1355,6 @@ function paintSlide(target, m, opts = {}) {
         },
         onEditCell(ev, ri, ci) {
           ev.stopPropagation();
-          tableFocusId = el.id;
           tableCell = { row: ri, col: ci };
           tableAnchor = { row: ri, col: ci };
           const edit = () => enterTableEdit(el.id, ri, ci);
@@ -3563,8 +3566,6 @@ function render() {
   if (!model) return;
   paintWorkAgentTarget();
   syncRailVisibility();
-  if (selectedEl()?.type === "table") tableFocusId = selectedEl().id;
-  else if (!editingCell && selectedEl()) tableFocusId = null;
   if (editingId) {
     const el = model.elements.find((e) => e.id === editingId);
     const node = slideElNode(editingId);
@@ -7275,11 +7276,6 @@ function handleOpenDialogKeydown(ev) {
 }
 
 /** @param {KeyboardEvent} ev */
-function keydownTargetIsTyping(ev) {
-  return ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target.isContentEditable;
-}
-
-/** @param {KeyboardEvent} ev */
 function handlePresentingKeydown(ev) {
   if (ev.key === "Escape") command("present", { on: false });
   if (ev.key === "ArrowRight" || ev.key === " " || ev.key === "Enter" || ev.key === "PageDown") {
@@ -7402,17 +7398,29 @@ function handleEscapeKeydown(ev) {
  * @returns {boolean} true when Tab moved the table cell or the canvas selection
  */
 function handleTabKeydown(ev, typing) {
-  if (ev.key === "Tab" && (editingCell || selectedEl()?.type === "table" || (tableFocusId && !selectedEl()))) {
+  if (ev.key !== "Tab" || previewVersion || !isCanvasKeyboardTarget(ev.target)) return false;
+  if (typing && !editingCell) return false;
+  const dir = ev.shiftKey ? -1 : 1;
+  const cur = selectedEl();
+  if (editingCell) {
     ev.preventDefault();
-    moveTableCell(0, ev.shiftKey ? -1 : 1);
+    moveTableCell(0, dir);
     return true;
   }
-  if (ev.key === "Tab" && !typing) {
-    ev.preventDefault();
-    command("tabSelect", { dir: ev.shiftKey ? -1 : 1 });
-    return true;
+  if (cur?.type === "table") {
+    const next = stepTableCell(cur.tableRows || [], tableCell.row, tableCell.col, 0, dir);
+    if (next.col !== tableCell.col) {
+      ev.preventDefault();
+      selectTableCell(cur.id, next);
+      return true;
+    }
   }
-  return false;
+  const pickable = (model?.elements || []).filter((el) => !el.hidden && !el.inherited);
+  const idx = pickable.findIndex((el) => el.id === cur?.id);
+  if (!pickable[idx + dir]) return false;
+  ev.preventDefault();
+  command("tabSelect", { dir });
+  return true;
 }
 
 /**
@@ -7528,9 +7536,9 @@ window.addEventListener("keydown", (ev) => {
     handlePresentingKeydown(ev);
     return;
   }
-  const typing = keydownTargetIsTyping(ev);
+  const typing = nativeClipboardTarget(ev.target);
   // Inputs outside the canvas own their keys, including ?, Tab and formatting.
-  if (typing && ev.key !== "Escape" && !$("slide")?.contains(ev.target)) return;
+  if (typing && ev.key !== "Escape" && !isCanvasKeyboardTarget(ev.target)) return;
   if (handleContextMenuArrowKeydown(ev)) return;
   if (ev.key === "Escape") {
     handleEscapeKeydown(ev);

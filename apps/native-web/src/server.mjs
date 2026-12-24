@@ -57,6 +57,7 @@ import { sharedPdfImages } from "./materials/pdf-images-run.mjs";
 import { lazyLegacyConverter } from "./materials/legacy-convert.mjs";
 import { enqueuePdfRender, publicPdfRenderStatus, readPdfPage } from "./materials/pdf-render-store.mjs";
 import { sendExportResponse } from "./export-response.mjs";
+import { rebuildImageSource, safeMediaPath, saveUploadedImage } from "./media-files.mjs";
 import { exportWireReport, rasterWireReport } from "./export-wire-report.mjs";
 import { deliveryActivityFields } from "./delivery-note.mjs";
 import { diagnostics } from "./logger.mjs";
@@ -2295,19 +2296,6 @@ function startRetentionSweep() {
   setInterval(run, intervalMs).unref?.();
 }
 
-function safeMediaPath(rootDir, rel) {
-  // Element srcs carry a leading media/ prefix; strip it, then confine to the
-  // media/ subtree so deck.pptd, pages/*.page and _agent/ are unreachable.
-  const cleaned = String(rel)
-    .replace(/^\/+/, "")
-    .replace(/\0/g, "")
-    .replace(/^media\/+/, "");
-  const mediaRoot = path.resolve(rootDir, "media");
-  const full = path.resolve(mediaRoot, cleaned);
-  if (!full.startsWith(mediaRoot + path.sep) && full !== mediaRoot) return null;
-  return full;
-}
-
 function ensureSession(native, projectRoot, pageHint, tabId = "default") {
   const root = path.resolve(projectRoot ?? lastProjectPath);
   const entry = liveEntryFor(root, tabId);
@@ -2596,8 +2584,15 @@ function serveLatestExport(res, projectRoot) {
 
 const server = http.createServer(diagnostics.wrap(async (req, res) => {
   try {
-    const native = await nativePromise;
     const url = new URL(req.url || "/", `http://127.0.0.1:${PORT}`);
+    const isMedia = url.pathname.startsWith("/media/");
+    // Set these before host checks and project lookup so errors inherit the same sandbox.
+    if (isMedia) {
+      res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "no-store");
+    }
+    const native = await nativePromise;
 
     if (!requestHostAllowed(req)) return json(res, 421, { error: "unrecognized host" });
     const isMutating = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method || "");
@@ -4200,15 +4195,18 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
             let mode = "prompt";
             const cfg = harnessLlmConfig();
             const el = native.canvas.getSelectedElement(s);
-            if (cfg && el?.src && !el.src.startsWith("data:")) {
+            const imageSrc = el?.elementType === "image" && el.src != null
+              ? rebuildImageSource(s.project.rootDir, el.src) : null;
+            if (cfg && imageSrc) {
               try {
                 const presentation = await import(
                   runtimeImport("@open-slidestudio/presentation-run"),
                 );
                 const nodes = await presentation.rebuildNodesFromImage(
                   cfg,
-                  path.join(s.project.rootDir, el.src),
+                  imageSrc,
                   body.prompt ? String(body.prompt) : undefined,
+                  { projectRoot: s.project.rootDir },
                 );
                 labels = nodes.map((n) => n.text);
                 mode = "llm";
@@ -4454,46 +4452,25 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       if (buf.length > 8 * 1024 * 1024) {
         return json(res, 413, { error: "image larger than 8MB" });
       }
-      const mediaDir = path.join(s.project.rootDir, "media");
-      fs.mkdirSync(mediaDir, { recursive: true });
-      const stem = path
-        .basename(rawName, ext)
-        .replace(/[^a-zA-Z0-9._-]+/g, "_")
-        .slice(0, 48) || "upload";
-      const file = `${stem}-${Date.now()}${ext}`;
-      fs.writeFileSync(path.join(mediaDir, file), buf);
-      return json(res, 200, { ok: true, src: `media/${file}` });
+      const src = saveUploadedImage(s.project.rootDir, rawName, ext, buf);
+      return json(res, 200, { ok: true, src });
     }
 
-    if (req.method === "GET" && url.pathname.startsWith("/media/")) {
+    if (isMedia) {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        res.setHeader("Allow", "GET, HEAD");
+        return json(res, 405, { error: "method not allowed" });
+      }
       const projectRoot = projectForRequest(url, null);
       await ensureSession(native, projectRoot);
-      const rel = decodeURIComponent(url.pathname.slice("/media/".length));
-      const versionId = url.searchParams.get("version");
-      let full = null;
-      if (versionId) {
-        const vdir = native.store.versionDir(projectRoot, versionId);
-        const candidate = path.resolve(vdir, rel.replace(/^\/+/, ""));
-        if (candidate.startsWith(path.resolve(vdir) + path.sep) && fs.existsSync(candidate)) {
-          full = candidate;
-        }
-      }
-      if (!full) full = safeMediaPath(projectRoot, rel);
+      const full = safeMediaPath(projectRoot, url);
       if (!full || !fs.existsSync(full)) {
         res.writeHead(404);
         return res.end("not found");
       }
-      const headers = {
-        "Content-Type": contentType(full),
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-      };
-      // Legacy decks may still carry svg media — serve it inert.
-      if (full.endsWith(".svg")) {
-        headers["Content-Security-Policy"] = "sandbox; default-src 'none'";
-      }
-      res.writeHead(200, headers);
-      return fs.createReadStream(full).pipe(res);
+      res.writeHead(200, { "Content-Type": contentType(full) });
+      if (req.method === "HEAD") return res.end();
+      return fs.createReadStream(full).on("error", (error) => res.destroy(error)).pipe(res);
     }
 
     if (req.method === "GET" && url.pathname.startsWith("/runtime/")) {

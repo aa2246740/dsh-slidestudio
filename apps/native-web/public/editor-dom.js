@@ -13,3 +13,14 @@ export function requireEditorElement(id) {
   if (!element) throw new Error(`Missing editor element: ${id}`);
   return element;
 }
+
+/** Returns true only when `target` is `#slide` or a descendant inside `#slide`.
+ * @param {EventTarget | null | undefined} target
+ * @returns {boolean} */
+export function isCanvasKeyboardTarget(target) {
+  const slide = editorElement("slide");
+  if (!slide || !target) return false;
+  if (target === slide) return true;
+  const NodeCtor = slide.ownerDocument?.defaultView?.Node ?? (typeof Node === "function" ? Node : null);
+  return Boolean(NodeCtor && target instanceof NodeCtor && slide.contains(target));
+}

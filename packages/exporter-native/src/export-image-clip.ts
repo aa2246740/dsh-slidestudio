@@ -12,11 +12,10 @@
  *
  * Patches are keyed by objectName, the same way the other post-pass patches are.
  */
-import fs from "node:fs";
-import path from "node:path";
 import type PptxGenJS from "pptxgenjs";
 import {
   CUSTOM_SHAPE_NAME,
+  resolveMediaSource,
   type Fill,
   type ImageCrop,
   type ImageElement,
@@ -142,18 +141,21 @@ export function shapeImageFillPatch(
   const fill = el.fill;
   if (fill?.type !== "image") return undefined;
   const source = mediaSource(fill.src, rootDir);
-  if (!source) {
+  if (!source.ok) {
     deg.push({
       slideIndex,
       elementId: el.elementId,
-      kind: "image-fill-as-solid",
-      reason: `fill image not found: ${fill.src}; solid placeholder`,
+      kind: source.reason === "unsafe" ? "unsafe-image-src" : "image-fill-as-solid",
+      reason:
+        source.reason === "unsafe"
+          ? `unsafe fill image src blocked: ${source.message}`
+          : `fill image not found: ${fill.src}; solid placeholder`,
     });
     return undefined;
   }
   const carrierName = `${el.elementId}-image-fill`;
   // The carrier is removed again, so its own geometry is irrelevant.
-  slide.addImage({ ...source, objectName: carrierName, x: 0, y: 0, w: 1, h: 1 });
+  slide.addImage({ ...source.image, objectName: carrierName, x: 0, y: 0, w: 1, h: 1 });
   return {
     kind: "fill",
     slideIndex,
@@ -176,12 +178,18 @@ export function applyImageClipPatches(xml: string, patches: readonly SlideImageC
   return next;
 }
 
-/** The pptxgenjs image option for a project picture, or undefined when the file is absent. */
-function mediaSource(src: string, rootDir: string): { data: string } | { path: string } | undefined {
-  if (src.startsWith("data:")) return { data: src };
-  if (src.startsWith("http")) return { path: src };
-  const local = path.join(rootDir, src);
-  return fs.existsSync(local) ? { path: local } : undefined;
+/** The pptxgenjs image option for a project picture, or an unsafe/missing rejection. */
+function mediaSource(
+  src: string,
+  rootDir: string,
+):
+  | { ok: true; image: { data: string } | { path: string } }
+  | { ok: false; reason: "unsafe" | "missing"; message: string } {
+  const resolved = resolveMediaSource(rootDir, src, { allowDataUrl: true, requireExists: true });
+  if (!resolved.ok) return resolved;
+  return resolved.kind === "data"
+    ? { ok: true, image: { data: resolved.data } }
+    : { ok: true, image: { path: resolved.path } };
 }
 
 /** A srcRect from crop fractions. A crop that leaves nothing visible is dropped. */

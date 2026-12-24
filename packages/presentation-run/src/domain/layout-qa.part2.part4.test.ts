@@ -122,6 +122,18 @@ describe("missing_media covers picture fills (ruling 114)", () => {
     );
   }
 
+  it("rejects a remote background or redirected picture fill before write_page", (t) => {
+    const root = mediaProject(["band.png"]);
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.symlinkSync(path.join(root, "deck.pptd"), path.join(root, "media", "linked.png"));
+    const page = bandPage("media/band.png");
+    page.background = { type: "image", src: "https://example.com/background.png" };
+    for (const candidate of [page, bandPage("media/linked.png")]) {
+      const issues = writePageSchemaIssues(candidate, { projectRoot: root });
+      assert.ok(issues.some((issue) => issue.code === "missing_media"));
+    }
+  });
+
   it("reports a picture fill whose media file was removed", () => {
     const issues = missingMedia([bandPage("media/ghost.png")], mediaProject([]));
     assert.equal(issues.length, 1);

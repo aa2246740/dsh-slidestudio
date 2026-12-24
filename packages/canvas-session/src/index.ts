@@ -36,6 +36,7 @@ import {
   type SmartArtLayout,
   shapeDefaults,
   probeImageSize,
+  assertValidMediaSource,
   setOwnPageBackground,
   type Page,
 } from "@open-slidestudio/pptd-v2";
@@ -624,19 +625,17 @@ const PLACEHOLDER_PNG = Buffer.from(
 
 export function insertImage(session: CanvasSession, controlId: string, src?: string): string {
   assertControl(session, controlId);
-  pushUndo(session);
-  let rel = src;
-  if (!rel) {
-    const mediaDir = path.join(session.project.rootDir, "media");
-    fs.mkdirSync(mediaDir, { recursive: true });
-    const file = path.join(mediaDir, "insert-placeholder.png");
-    if (!fs.existsSync(file)) fs.writeFileSync(file, PLACEHOLDER_PNG);
-    rel = "media/insert-placeholder.png";
+  const rel = src === undefined ? "media/insert-placeholder.png" : src;
+  const resolved = assertValidMediaSource(session.project.rootDir, rel, { requireExists: false });
+  if (src === undefined && resolved.kind === "file" && !resolved.exists) {
+    fs.mkdirSync(path.dirname(resolved.path), { recursive: true });
+    fs.writeFileSync(resolved.path, PLACEHOLDER_PNG, { flag: "wx" });
   }
+  pushUndo(session);
   const id = nextElementId(session, "image");
   let bounds: Bounds = [80, 80, 360, 200];
-  if (src) {
-    const dim = readPictureSize(path.join(session.project.rootDir, rel));
+  if (src && resolved.kind === "file" && resolved.exists) {
+    const dim = readPictureSize(resolved.path);
     if (dim) {
       const maxW = 640;
       const scale = Math.min(1, maxW / dim[0]);
@@ -1533,6 +1532,9 @@ export function setSelectedFill(session: CanvasSession, controlId: string, color
   const fillIssues = canonicalFillIssues(fill);
   if (fillIssues.length) throw new Error(`invalid fill: ${fillIssues.join("; ")}`);
   assertWritableFill(fill, session.project.presentation.theme);
+  if (fill.type === "image") {
+    assertValidMediaSource(session.project.rootDir, fill.src, { allowDataUrl: true, requireExists: false });
+  }
   pushUndo(session);
   if (el.elementType === "shape") (el as ShapeElement).fill = fill;
   else if (el.elementType === "icon") (el as IconElement).fill = fill;
@@ -1576,6 +1578,7 @@ export function setImageSrc(session: CanvasSession, controlId: string, src: stri
   assertControl(session, controlId);
   const el = mutableElement(session);
   if (el.elementType !== "image") throw new Error("selected element is not image");
+  assertValidMediaSource(session.project.rootDir, src, { allowDataUrl: true, requireExists: false });
   pushUndo(session);
   (el as ImageElement).src = src;
 }
@@ -1957,6 +1960,9 @@ export function setPageBackground(session: CanvasSession, controlId: string, col
   assertControl(session, controlId);
   const fill: Fill = typeof colorOrFill === "string" ? { type: "solid", color: colorOrFill } : colorOrFill;
   assertWritableFill(fill, session.project.presentation.theme);
+  if (fill.type === "image") {
+    assertValidMediaSource(session.project.rootDir, fill.src, { allowDataUrl: true, requireExists: false });
+  }
   pushUndo(session);
   // A page's background becomes its own, so a later layout refresh does not overwrite it.
   if (session.surface.kind === "page") setOwnPageBackground(currentPage(session), fill);

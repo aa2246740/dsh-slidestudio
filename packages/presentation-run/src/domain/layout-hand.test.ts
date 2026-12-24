@@ -108,6 +108,18 @@ it("write_layout defines a master and a layout; an identical repeat is skipped-i
   );
 });
 
+it("write_layout refuses unsafe media before saving masters or layouts", async (t) => {
+  const root = fixture(t);
+  const background = { type: "image", src: "https://example.com/cover.png" };
+  const result = await call(root, "write_layout", { ...master, background });
+  assert.equal(result.payload.error, "missing_media");
+  assert.equal(loadProject(root).presentation.masters?.length ?? 0, 0);
+  assert.equal((await call(root, "write_layout", master)).ok, true);
+  const layout = await call(root, "write_layout", bodyLayout({ ...logo(860, 20), src: "../logo.png" }));
+  assert.equal(layout.payload.error, "missing_media");
+  assert.equal(loadProject(root).presentation.layouts?.length ?? 0, 0);
+});
+
 it("write_layout refuses invalid layouts in Chinese and leaves the deck unchanged", async (t) => {
   const root = fixture(t);
   assert.equal((await call(root, "write_layout", master)).ok, true);

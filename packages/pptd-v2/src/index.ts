@@ -216,6 +216,13 @@ export {
   type ResolvedElementShadow,
 } from "./effect-paint.js";
 export { probeImageSize } from "./image-size.js";
+export {
+  assertValidMediaSource,
+  isSafeImageDataUrl,
+  resolveMediaSource,
+  type MediaSourceOptions,
+  type MediaSourceResult,
+} from "./media-source.js";
 export { UNSTYLED_LINE_COLOR, UNSTYLED_LINE_WIDTH, resolvedLineBorder, unstyledLineColor } from "./line-border.js";
 export {
   ooxmlShapePath,

@@ -145,13 +145,16 @@ function copyExportSnapshot(root: string, snapDir: string): void {
     const mediaDir = path.join(root, "media");
     const snapMediaDir = path.join(snapDir, "media");
     fs.mkdirSync(snapMediaDir, { recursive: true });
-    if (fs.existsSync(mediaDir)) {
-      for (const file of fs.readdirSync(mediaDir)) {
-        const srcPath = path.join(mediaDir, file);
-        if (fs.lstatSync(srcPath).isFile() && !fs.lstatSync(srcPath).isSymbolicLink()) {
-          copyRegularFile(srcPath, path.join(snapMediaDir, file));
-        }
-      }
+    const media = fs.lstatSync(mediaDir, { throwIfNoEntry: false });
+    if (media) {
+      if (!media.isDirectory()) throw new Error("export snapshot refuses an invalid media directory");
+      fs.cpSync(mediaDir, snapMediaDir, {
+        recursive: true,
+        filter: (src) => {
+          const entry = fs.lstatSync(src);
+          return entry.isDirectory() || entry.isFile();
+        },
+      });
     }
   } catch (error) {
     fs.rmSync(snapDir, { recursive: true, force: true });
