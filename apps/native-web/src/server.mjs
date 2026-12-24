@@ -1850,7 +1850,7 @@ const GENERATION_PAUSE_CODES = new Set([
 ]);
 const GENERATION_WAIT_RESUME_CODES = new Set(["provider-quota", "provider-token-plan", "provider-rate-limit"]);
 
-/** @param {any} native @param {string} root */
+/** @param {Awaited<ReturnType<typeof loadNative>>} native @param {string} root */
 function readGenerationProjectMeta(native, root) {
   try {
     const project = native.pptd.loadProject(root);
@@ -1959,7 +1959,8 @@ async function readGenerationActivity(native, root) {
     activity.phase,
   );
   // Imported revisions are edit baselines, not evidence that generation is in progress.
-  const attached = slice.attached === true && loaded && Boolean(boundSessionId) && !error;
+  const conversation = readProjectRecord(path.join(agentDir, "assistant-conversation.v1.json"));
+  const attached = slice.attached === true && loaded && Boolean(boundSessionId) && !error && conversation.mode !== "generate";
   const resolvedPhase = attached ? "complete" : phase;
   const stages = applyGenerationErrorStage(activity.stages, error, phase);
   return {
@@ -1973,9 +1974,8 @@ async function readGenerationActivity(native, root) {
     stages: attached ? [] : stages,
     events: activity.events,
     traceSource,
-    conversation: readProjectRecord(path.join(agentDir, "assistant-conversation.v1.json")),
-    assistantArtifacts: assistantVersionArtifacts(root, native.store.listVersions(root),
-      readProjectRecord(path.join(agentDir, "assistant-conversation.v1.json"))),
+    conversation,
+    assistantArtifacts: assistantVersionArtifacts(root, native.store.listVersions(root), conversation),
     reviewSubmissions: readCommentSubmissions(root),
     inspection,
     execution: snapshot.execution,
@@ -2365,8 +2365,10 @@ function proxyToKernel(req, res) {
       up.pipe(res);
     },
   );
-  upstream.setTimeout(KERNEL_PROXY_TIMEOUT_MS, () => {
-    upstream.destroy(new Error(`DSH kernel on ${kernelPort} timed out after ${KERNEL_PROXY_TIMEOUT_MS}ms`));
+  const timeout = req.url?.split("?")[0] === "/slides/assistant-intent"
+    ? Math.max(KERNEL_PROXY_TIMEOUT_MS, 305_000) : KERNEL_PROXY_TIMEOUT_MS;
+  upstream.setTimeout(timeout, () => {
+    upstream.destroy(new Error(`DSH kernel on ${kernelPort} timed out after ${timeout}ms`));
   });
   upstream.on("error", () => {
     if (!res.headersSent) json(res, 502, { error: `DSH kernel on ${kernelPort} is unreachable` });

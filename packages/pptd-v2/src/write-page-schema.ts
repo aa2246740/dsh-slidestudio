@@ -4,7 +4,7 @@ import { CUSTOM_SHAPE_NAME, customGeometryIssues } from "./custom-geometry.js";
 import { record, typeIssue, unionIssues } from "./write-page-diagnostics.js";
 import { misplacedStyleIssue } from "./write-page-style-catalog.js";
 import { PROVENANCE_PROPERTY, canonicalProvenanceIssues, type ProvenanceDeclaration } from "./write-page-provenance.js";
-import { semanticIssues } from "./write-page-semantics.js";
+import { semanticIssues, textStyleIssues } from "./write-page-semantics.js";
 import { effectIssues, fillEffectIssues, shadowIssues } from "./effect-issues.js";
 
 export type Schema =
@@ -528,7 +528,7 @@ export function canonicalTextStylePatchIssues(patch: unknown): string[] {
   const properties = textContent.properties ?? {};
   const issues: string[] = [];
   for (const [key, value] of Object.entries(rec)) {
-    const spec = properties[key];
+    const spec = Object.hasOwn(properties, key) ? properties[key] : undefined;
     if (!spec) {
       issues.push(`$.${key} is not allowed`);
       continue;
@@ -537,7 +537,8 @@ export function canonicalTextStylePatchIssues(patch: unknown): string[] {
     if (value === null || value === undefined) continue;
     issues.push(...schemaIssues(spec, value, `$.${key}`));
   }
-  return issues;
+  if (issues.length) return issues;
+  return textStyleIssues(Object.fromEntries(Object.entries(rec).filter(([, value]) => value != null)), "$");
 }
 
 export { coerceLineArrowHead, normalizeWritePageLineArrows, normalizeWritePageDialect } from "./write-page-dialect.js";

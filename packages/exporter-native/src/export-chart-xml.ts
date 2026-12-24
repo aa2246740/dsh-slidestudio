@@ -13,7 +13,7 @@ import {
   type WorksheetSeries,
 } from "./export-chart-categories.js";
 import { patchRadarSeries, patchSeriesGradients, type ChartSeriesFill } from "./export-chart-kinds.js";
-import { patchAxisTitles, patchRadarChartXml } from "./export-ooxml-chart-extras.js";
+import { inheritRadarLabels, patchAxisTitles, patchRadarChartXml } from "./export-ooxml-chart-extras.js";
 import { patchPointLabels, patchSeriesVisualXml, type SeriesVisualSpec } from "./export-ooxml-chart-series.js";
 import {
   patchDLbls,
@@ -185,6 +185,10 @@ function declaredChartAxes(plotArea: string) {
 }
 
 function patchPlotAxes(xml: string): string {
+  // pptxgenjs also uses its category-axis writer for scatter X. CT_ValAx forbids these children.
+  xml = xml.replace(/<c:valAx>[\s\S]*?<\/c:valAx>/g, (axis) =>
+    axis.replace(/<c:(?:auto|lblAlgn|noMultiLvlLbl|tickLblSkip)\b[^>]*\/>/g, ""),
+  );
   return xml.replace(/<c:plotArea>[\s\S]*?<\/c:plotArea>/g, (plotArea) => {
     const axes = declaredChartAxes(plotArea);
     return plotArea.replace(PLOT_GROUP, (group, kind: string) => {
@@ -276,6 +280,7 @@ function patchGapWidth(xml: string, gapWidth: number): string {
 
 function applyPreCategoryPatches(preview: string, patch: ChartPatch): string {
   let xml = patchChartFonts(preview);
+  if (patch.radar) xml = xml.replace(/<c:radarChart>[\s\S]*?<\/c:radarChart>/g, inheritRadarLabels);
   xml = patchSeriesFormatCodes(xml, patch.seriesFormatCodes);
   if (patch.seriesIndexes) xml = patchSeriesIndexes(xml, patch.seriesIndexes);
   xml = patchSeriesGradients(xml, patch.seriesFills ?? []);

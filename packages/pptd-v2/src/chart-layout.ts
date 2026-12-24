@@ -52,6 +52,7 @@ export {
   alignedSecondaryScale,
   boundScale,
   categoricalAxes,
+  chartScaleFraction,
   chartNumberFormatCode,
   chartZeroHiddenFormatCode,
   clampDouble,

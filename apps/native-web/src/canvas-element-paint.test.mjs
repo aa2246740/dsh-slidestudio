@@ -93,7 +93,20 @@ test("text painting preserves rich runs, links, wrapping, list paragraphs and ve
     assert.equal(node.style.justifyContent, "center");
     assert.equal(must(node.querySelector("span")).style.fontWeight, "700");
     node.replaceChildren();
-    paintCanvasText(node, { ...element, text: "First\n\n第三", list: "number" }, false);
+    paintCanvasText(
+      node,
+      { ...element, text: "New\n段落", lang: "zh-CN", padding: [1, 2, 3, 4], hangingIndent: 16, paragraphSpacing: 6 },
+      false,
+    );
+    assert.equal(node.style.padding, "1px 2px 3px 4px");
+    assert.equal(node.lang, "zh-CN");
+    const paragraphs = must(node.querySelector("div")).querySelectorAll("div");
+    assert.equal(paragraphs[0].style.textIndent, "-16px");
+    assert.equal(paragraphs[0].style.paddingInlineStart, "16px");
+    assert.equal(paragraphs[1].style.marginBlockStart, "6px");
+    node.replaceChildren();
+    paintCanvasText(node, { ...element, text: "First\n\n第三", list: "number", paragraphSpacing: 8 }, false);
+    assert.equal(node.querySelectorAll("li")[1].style.marginBlockStart, "8px");
     assert.deepEqual(
       [...node.querySelectorAll("ol > li")].map((item) => item.textContent),
       ["First", "", "第三"],

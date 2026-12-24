@@ -1,10 +1,11 @@
 import type { ChartElement, ChartGrouping, ChartSeriesLineStyle } from "./types.js";
 import { planDualAxisCorridors, presentValues, stackedCategory } from "./chart-plan.js";
-import { columnIndex, finiteNumber } from "./chart-columns.js";
-import { niceScale, type ChartScale } from "./chart-layout.js";
+import { columnIndex, finiteNumber, missingObservation } from "./chart-columns.js";
+import { clampDouble, niceScale, type ChartScale } from "./chart-scale.js";
 
 export type { WaterfallBar, WaterfallChartModel } from "./chart-waterfall.js";
 export { waterfallChartModel } from "./chart-waterfall.js";
+export { chartDraftData, chartGridData, chartNumberCell, pasteChartTable } from "./chart-columns.js";
 export type { ScatterChartModel, ScatterLabelPlacement, ScatterLabelPoint, ScatterPoint } from "./chart-scatter.js";
 export { placeScatterLabels, scatterChartModel } from "./chart-scatter.js";
 
@@ -86,7 +87,7 @@ function groupedScale(series: CategoricalChartSeries[], grouping: ChartGrouping,
       const max = Math.max(...values);
       if (min > 0 && min / max > 0.78) {
         const span = max - min || max * 0.1;
-        return niceScale([Math.max(0, min - span * 0.6), max + span * 0.35]);
+        return niceScale([Math.max(0, min - span * 0.6), clampDouble(max + span * 0.35)]);
       }
     }
     return niceScale(values, { includeZero: series.some((s) => s.kind !== "radar") });
@@ -164,6 +165,7 @@ function buildPieOrDoughnutModel(input: ChartSemanticInput, kind: "pie" | "dough
       : cols.findIndex((_, index) => index !== categoryIndex && isNumericColumn(input, index));
   const safeValueIndex = valueIndex >= 0 ? valueIndex : Math.min(1, Math.max(0, cols.length - 1));
   const values = rows.map((row) => finiteNumber(row[safeValueIndex]));
+  const missing = rows.map((row) => missingObservation(row[safeValueIndex]));
   const firstFormat = String(first?.formatCode ?? "").trim() || undefined;
   return {
     kind,
@@ -174,6 +176,7 @@ function buildPieOrDoughnutModel(input: ChartSemanticInput, kind: "pie" | "dough
       {
         name: first?.name ?? cols[safeValueIndex] ?? "值",
         values,
+        ...(missing.some(Boolean) ? { missing } : {}),
         kind,
         axis: first?.axis ?? "primary",
         ...(firstFormat ? { formatCode: firstFormat } : {}),
@@ -189,7 +192,12 @@ function buildSeriesDefinitions(input: ChartSemanticInput, categoryIndex: number
   const cols = input.data.cols;
   const numericCandidates = cols
     .map((_, index) => index)
-    .filter((index) => index !== categoryIndex && isNumericColumn(input, index));
+    .filter(
+      (index) =>
+        index !== categoryIndex &&
+        (isNumericColumn(input, index) ||
+          (input.series.length === cols.length - 1 && input.data.rows.every((row) => missingObservation(row[index])))),
+    );
   const expandFirst = (index: number) => ({
     name: cols[index],
     valueIndex: index,
@@ -236,10 +244,7 @@ export function categoricalChartModel(input: ChartSemanticInput): CategoricalCha
   const { categoryIndex, valueKey, orientation, yIndex } = cartesianColumns(input);
   const safeDefinitions = buildSeriesDefinitions(input, categoryIndex, valueKey, yIndex);
   const series: CategoricalChartSeries[] = safeDefinitions.map((definition) => {
-    const missingFlags = rows.map((row) => {
-      const cell = row[definition.valueIndex];
-      return cell === null || cell === undefined || (typeof cell === "string" && cell.trim() === "");
-    });
+    const missingFlags = rows.map((row) => missingObservation(row[definition.valueIndex]));
     return {
       name: definition.name ?? "值",
       values: rows.map((row) => finiteNumber(row[definition.valueIndex])),

@@ -231,12 +231,13 @@ function scoreCandidateY(p: CandidateParams, cy: number) {
   const areaShade = p.strokes.some((s) => s.area && cy > s.top);
   const flip = line && Math.abs(cy - flipped) < Math.abs(cy - a.y);
   const baseTarget = flip && preferred === a.y ? flipped : preferred;
+  const overflow = crossing || (outside && hit);
   const baseCost =
     Math.abs(cx - a.x + spread) * 1.25 +
     Math.abs(cy - baseTarget) +
     (flip && preferred === a.y ? 3 : 0) +
     (blocksLater && cy < ctx.min + gap && cy < a.y ? ctx.step * 2 : 0) +
-    ((outside && hit) || crossing ? ctx.plot.w + ctx.plot.h + 10 * ctx.step : 0);
+    (overflow ? ctx.plot.w + ctx.plot.h + 10 * ctx.step : 0);
   const cost = baseCost + linePenalty(p, cy, hit, areaShade, lowContrastHit);
   const placement: ChartLabelPlacement = {
     ...a,
@@ -244,9 +245,9 @@ function scoreCandidateY(p: CandidateParams, cy: number) {
     dy: cy - a.y,
     flip: flip ? (a.defaultPos === "b" ? "t" : "b") : undefined,
     flipDy: flip ? flipped - a.y : 0,
-    barCollision: outside && hit,
+    barCollision: (outside || (line && crossing)) && hit,
     lineCollision: crossing,
-    overflow: crossing || (outside && hit),
+    overflow,
   };
   return { cost, placement };
 }
@@ -406,7 +407,7 @@ function placeSingleAnchor(ctx: LabelSearchContext, i: number, a: ChartLabelAnch
     (r) => r.x < start + half && r.x + r.w > start - half && base > r.y && base - ctx.f < r.y + r.h,
   );
   const placement: ChartLabelPlacement = choice ?? {
-    barCollision: outside && covered,
+    barCollision: (outside || line) && covered,
     lineCollision: ctx.segments
       .flatMap((s) => clipStroke(s, start - half, start + half))
       .some((s) => base > s.top && base - ctx.f < s.bottom),

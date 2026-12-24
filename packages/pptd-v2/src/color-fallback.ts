@@ -224,6 +224,12 @@ function cleanTable(draft: Draft, theme: Theme | undefined): boolean {
  */
 function cleanChart(draft: Draft, theme: Theme | undefined): boolean {
   let changed = false;
+  if (isObject(draft.title) && unresolvable(draft.title.color, theme)) {
+    const title = { ...draft.title };
+    delete title.color;
+    draft.title = title;
+    changed = true;
+  }
   if (Array.isArray(draft.colors)) {
     const original = draft.colors as unknown[];
     const colors = original.map((color) => (unresolvable(color, theme) ? "" : color));

@@ -542,12 +542,10 @@ export function createPresentationRun(deps: PresentationRunDeps = {}): Presentat
       let title = "";
       let pageOrder: string[] = [];
       try {
-        if (fs.existsSync(path.join(binding.projectRoot, "deck.pptd"))) {
-          const project = loadProject(binding.projectRoot);
-          pageCount = project.pages.length;
-          title = project.presentation.title ?? "";
-          pageOrder = project.pages.map((loaded) => path.basename(loaded.path).replace(/\.page$/i, ""));
-        }
+        const project = loadProject(binding.projectRoot);
+        pageCount = project.pages.length;
+        title = project.presentation.title ?? "";
+        pageOrder = project.pages.map((loaded) => path.basename(loaded.path).replace(/\.page$/i, ""));
       } catch {
         pageCount = 0;
       }

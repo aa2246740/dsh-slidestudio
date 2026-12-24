@@ -1,6 +1,6 @@
 import type { ChartElement } from "./types.js";
 import { columnIndex, finiteNumber } from "./chart-columns.js";
-import { boundScale, niceScale, type ChartScale } from "./chart-layout.js";
+import { boundScale, clampDouble, niceScale, type ChartScale } from "./chart-scale.js";
 
 export type WaterfallBar = {
   label: string;
@@ -80,7 +80,7 @@ export function waterfallChartModel(input: ChartSemanticInput): WaterfallChartMo
         label,
         value,
         start: blockBase,
-        end: blockBase + value,
+        end: clampDouble(blockBase + value),
         kind: "subtotal",
       });
       return;
@@ -95,8 +95,8 @@ export function waterfallChartModel(input: ChartSemanticInput): WaterfallChartMo
     }
 
     const start = running;
-    running += value;
-    blockDelta += value;
+    running = clampDouble(running + value);
+    blockDelta = clampDouble(blockDelta + value);
     bars.push({
       label,
       value,

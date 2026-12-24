@@ -11,8 +11,8 @@ function tableCoveredOrigins(rows) {
   rows.forEach((row, r) => {
     row.forEach((cell, c) => {
       if (covered.has(`${r}:${c}`)) return;
-      const rs = Math.max(1, Math.floor(Number(cell.rowSpan) || 1));
-      const cs = Math.max(1, Math.floor(Number(cell.colSpan) || 1));
+      const rs = Math.min(rows.length - r, Math.max(1, Math.floor(Number(cell.rowSpan) || 1)));
+      const cs = Math.min(row.length - c, Math.max(1, Math.floor(Number(cell.colSpan) || 1)));
       for (let dr = 0; dr < rs; dr += 1) {
         for (let dc = 0; dc < cs; dc += 1) {
           if (dr || dc) covered.set(`${r + dr}:${c + dc}`, { row: r, col: c });
@@ -230,7 +230,12 @@ export function buildCanvasTable(el, opts) {
     }
     row.forEach((cell, ci) => {
       if (covered.has(`${ri}:${ci}`)) return;
-      tr.append(buildTableCell(cell, ri, ci, tableBorderColor, rowH, density, range, opts));
+      const bounded = {
+        ...cell,
+        rowSpan: Math.min(rowCount - ri, cell.rowSpan ?? 1),
+        colSpan: Math.min(row.length - ci, cell.colSpan ?? 1),
+      };
+      tr.append(buildTableCell(bounded, ri, ci, tableBorderColor, rowH, density, range, opts));
     });
     tbody.append(tr);
   });

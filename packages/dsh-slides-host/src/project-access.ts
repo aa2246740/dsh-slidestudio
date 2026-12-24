@@ -2,6 +2,23 @@ import fs from "node:fs";
 import path from "node:path";
 import type { SlidesHostRuntime } from "./routes.js";
 
+function aclAccess(raw: string, principal: string): "allowed" | "denied" {
+  const { version, localOnly, owner, collaborators = [] } = JSON.parse(raw) as Record<string, unknown>;
+  if (!Array.isArray(collaborators)) return "denied";
+  // Standalone requests have no identity header. Keep this distinct from a missing or revoked ACL.
+  if (localOnly === true) {
+    return version === 1 && owner === null && !principal && !collaborators.length ? "allowed" : "denied";
+  }
+  if (
+    typeof owner !== "string" ||
+    !owner.trim() ||
+    owner.trim() !== owner ||
+    !collaborators.every((id) => typeof id === "string" && id.trim() === id && id.length > 0)
+  )
+    return "denied";
+  return principal === owner || collaborators.includes(principal) ? "allowed" : "denied";
+}
+
 /** The kernel trusts only the principal re-stamped by the serving host. Never impersonate the owner. */
 export function projectAccess(root: string, principal: string): "missing" | "denied" | "allowed" {
   const agent = path.join(root, "_agent");
@@ -13,7 +30,7 @@ export function projectAccess(root: string, principal: string): "missing" | "den
     if (!dir.isDirectory()) return "denied";
     const stat = fs.lstatSync(file, { throwIfNoEntry: false });
     if (!stat) return "missing";
-    if (!stat.isFile() || !principal) return "denied";
+    if (!stat.isFile()) return "denied";
     const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
     const fd = fs.openSync(file, flags);
     let raw: string;
@@ -23,20 +40,7 @@ export function projectAccess(root: string, principal: string): "missing" | "den
     } finally {
       fs.closeSync(fd);
     }
-    const { owner, collaborators = [] } = JSON.parse(raw) as {
-      owner?: unknown;
-      collaborators?: unknown;
-    };
-    if (
-      typeof owner !== "string" ||
-      !owner.trim() ||
-      owner.trim() !== owner ||
-      !Array.isArray(collaborators) ||
-      !collaborators.every((id) => typeof id === "string" && id.trim() === id && id.length > 0)
-    ) {
-      return "denied";
-    }
-    return principal === owner || collaborators.includes(principal) ? "allowed" : "denied";
+    return aclAccess(raw, principal);
   } catch {
     return "denied";
   }

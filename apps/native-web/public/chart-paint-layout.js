@@ -8,19 +8,9 @@ import { escapeHtmlText } from "./rich-text-editor.js";
 /** @type {ChartRuntime | null} */
 let runtime = null;
 
-/** @param {number} span */
-const flooredSpan = (span) => Math.max(1e-9, span);
-
-/** @param {number} value @param {number} min @param {number} max @param {(span: number) => number} [divisor] */
-export function scaleFraction(value, min, max, divisor = flooredSpan) {
-  let span = max - min;
-  let offset = value - min;
-  if (!Number.isFinite(span) || !Number.isFinite(offset)) {
-    span = max / 2 - min / 2;
-    offset = value / 2 - min / 2;
-  }
-  const fraction = offset / divisor(span);
-  return Number.isFinite(fraction) ? fraction : 0;
+/** @param {number} value @param {number} min @param {number} max */
+export function scaleFraction(value, min, max) {
+  return chartRuntime().chartScaleFraction(value, min, max);
 }
 
 /** @param {ChartRuntime} next */

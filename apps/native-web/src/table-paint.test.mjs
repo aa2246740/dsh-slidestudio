@@ -10,6 +10,10 @@ import {
   tableCoveredCells,
 } from "../public/table-paint.js";
 
+test("legacy spans are bounded by actual table dimensions", () => {
+  assert.equal(tableCoveredCells([[{ text: "A", rowSpan: 100, colSpan: 100 }]]).size, 0);
+});
+
 test("table paint skips rowSpan/colSpan covered cells and keeps logical cell lookup", () => {
   const dom = new JSDOM("<!doctype html><body></body>");
   const previous = globalThis.document;

@@ -379,4 +379,44 @@ describe("DSH 4-service thin shell", () => {
       live.close();
     }
   });
+
+  it("attaches an imported local deck through the plugin before opening its first read-only turn", async () => {
+    const projectPath = "projects/imported";
+    const root = path.join(dataRoot, projectPath);
+    fs.mkdirSync(path.join(root, "pages"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "presentation.pptd"),
+      "version: v2\nsize: [960, 540]\npages: [pages/intro.page]\n",
+    );
+    fs.writeFileSync(path.join(root, "pages/intro.page"), "elements: []\n");
+    const modelSelection = { provider: "scripted", model: "scripted-1" };
+    const before = requests.length;
+    const response = await call(base, "POST", "/slides/sessions/attach", { projectPath, modelSelection });
+    assert.equal(response.status, 200, JSON.stringify(response.json));
+    assert.equal(requests.length, before);
+    const { sessionId } = response.json;
+    const state = () => call(base, "GET", `/slides/state/${sessionId}`);
+    assert.equal((await state()).json.agentStatus, "idle");
+    const result = await call(base, "POST", `/slides/sessions/${sessionId}/turn`, {
+      text: "先别改，只讨论第一页",
+      currentPage: 1,
+      currentPageId: "intro",
+      conversationMode: "discuss",
+      modelSelection,
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.json));
+    await waitFor(async () => (await state()).json.agentStatus === "idle", "the imported deck discussion");
+    assert.equal(requests.length, before + 1);
+    const sent = requests.at(-1)!;
+    assert.equal(sent.model, modelSelection.model);
+    assert.match(JSON.stringify(sent.messages), /第1页（intro）/);
+    assert.ok(sent.tools?.some((tool) => tool.name === "read_page"));
+    assert.ok(!sent.tools?.some((tool) => tool.name === "write_page"));
+    assert.equal(fs.readFileSync(path.join(root, "pages/intro.page"), "utf8"), "elements: []\n");
+    fs.writeFileSync(path.join(root, "_agent/owner.json"), JSON.stringify({ owner: "private-owner" }));
+    const forged = await fetch(`${base}/slides/state/${sessionId}`, {
+      headers: { "x-slides-principal": "private-owner" },
+    });
+    assert.equal(forged.status, 403);
+  });
 });

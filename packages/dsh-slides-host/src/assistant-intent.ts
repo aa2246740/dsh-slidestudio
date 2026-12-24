@@ -4,6 +4,7 @@ import type { AssistantMode } from "./assistant-conversation.js";
 import {
   AssistantIntentValidationError,
   extractFirstBalancedJsonObject,
+  allowedPageMention,
   hasWholeDeckRewriteEvidence,
   normalizePageNumbers,
   normalizeScopeSource,
@@ -94,7 +95,7 @@ const PAGE_OBJ =
   "(?:第\\s*[\\d一二三四五六七八九十]+(?:\\s*[、,，和与]\\s*[\\d一二三四五六七八九十]+)*\\s*页|[这那]\\s*页|当前\\s*页)";
 
 const STRUCTURAL_ADD_RE =
-  /(?:新?增|添加|加|插入|插|补|做)[^，。；;.!?！？]{0,12}(?:一|两|几|新|张)\s*(?:页|幻灯片)(?!码|眉|脚|边|距)|(?:复制|拷贝|克隆)[^，。；;.!?！？]{0,12}(?:(?:一|两|几|新)\s*(?:页|幻灯片)|第\s*\d+\s*(?:页|幻灯片))|\b(?:add|insert|append|duplicate)\s+(?:a\s+|one\s+|new\s+|another\s+)?(?:page|slide)\b/;
+  /(?:新?增|添加|加|插入|插|补|做)[^，。；;.!?！？第]{0,12}(?:[一二两三四五六七八九十\d]+|几|新|张)\s*(?:页|幻灯片)(?!码|眉|脚|边|距)|(?:复制|拷贝|克隆)[^，。；;.!?！？]{0,12}(?:(?:一|两|几|新)\s*(?:页|幻灯片)|第\s*\d+\s*(?:页|幻灯片))|\b(?:add|insert|append|duplicate)\s+(?:(?:a|one|another)\s+)?(?:new\s+)?(?:page|slide)\b/i;
 
 const STRUCTURAL_REMOVE_RE = new RegExp(
   `(?:把|将)\\s*${PAGE_OBJ}(?!\\s*的)[^，。；;.!?！？]{0,10}(?:删掉|删除|删了|去掉|移除|合并|并成|合成|拆成|拆分|拆|分)` +
@@ -115,7 +116,7 @@ const STRUCTURAL_REORDER_RE = new RegExp(
 );
 
 const CONFIRMS_RE =
-  /按.{0,30}(?:方案|建议)|(?:用|选)(?:第)?[一二三四五六七八九十\d]+(?:个|种)?方案|^(?:好[的啊]?|可以|同意|确认|就这样|执行|继续)[。！!\s]*$|\b(?:proceed|do it|go ahead|use (?:the )?(?:first|second|third) (?:option|plan))\b/i;
+  /^\s*(?:(?:就|请)?按[^不别，,。；;!?！？]{0,30}(?:方案|建议)(?:来|执行|做|修改)?|(?:就)?(?:用|选)(?:第)?[一二三四五六七八九十\d]+(?:个|种)?方案|好[的啊]?|可以|同意|确认|就这样(?:做)?|执行|继续|proceed|do it|go ahead|use (?:the )?(?:first|second|third) (?:option|plan))[.。！!\s]*$/i;
 
 const DECK_RANGE_RE =
   /(?:所有|全部|每[一个]?|各)\s*(?:页面|页|幻灯片)|(?:整[个份套]|全[部套])\s*(?:PPT|文稿|演示|幻灯片|页面|配色|主题|色调|风格|色系)|全稿|全文|\b(?:all|every|each|whole|entire)\b.{0,25}\b(?:slides?|pages?|deck|presentation)\b/i;
@@ -268,6 +269,16 @@ function validateScopeEvidence(
     ["request", "continuation"].includes(source) &&
     (source !== "continuation" ||
       (Boolean(historyQuote) && input.history.some((row) => quoteMatchesText(row.text, historyQuote))));
+  if (
+    normalizedPages &&
+    !normalizedPages.every(
+      (page) =>
+        allowedPageMention(page, source === "continuation" ? historyQuote : input.text) &&
+        (!quoteValid || source === "continuation" || pageMentionedInText(page, quote)),
+    )
+  ) {
+    throw new AssistantIntentValidationError("助手返回的页码与修改范围不一致。这条消息尚未执行，请重试。");
+  }
   if (quoteValid) {
     if (evidence) evidence.source = source;
     return false;
@@ -276,8 +287,9 @@ function validateScopeEvidence(
     scope === "pages" &&
     !structureOnly &&
     normalizedPages &&
-    (!sourceRaw || source === "request") &&
-    normalizedPages.every((page) => pageMentionedInText(page, input.text))
+    !evidence &&
+    normalizedPages.length === 1 &&
+    !/(?:不要|别|不动|排除|跳过|除外|\b(?:except|skip|exclude|not|don't)\b)/i.test(input.text)
   ) {
     return true;
   }
@@ -298,7 +310,12 @@ function extractEditableMeta(
   }
   const evidence = value.scopeEvidence as Record<string, unknown> | null | undefined;
   const metaGround =
-    evidence && typeof evidence === "object" && evidence.source === "continuation"
+    evidence?.source === "continuation" &&
+    typeof evidence.historyQuote === "string" &&
+    typeof evidence.quote === "string" &&
+    CONFIRMS_RE.test(input.text) &&
+    quoteMatchesText(input.text, evidence.quote) &&
+    input.history.some((row) => quoteMatchesText(row.text, String(evidence.historyQuote)))
       ? String(evidence.historyQuote || input.text)
       : input.text;
   const granted = claimed.filter((field) =>
@@ -319,7 +336,7 @@ function hasExplicitStructuralEvidence(range: string, groundingText: string, fie
   if ((insertIndex !== undefined || addCount !== undefined) && !STRUCTURAL_ADD_RE.test(range)) return false;
   if (deletablePages && !STRUCTURAL_REMOVE_RE.test(range)) return false;
   if (reorderTo && !STRUCTURAL_REORDER_RE.test(range)) return false;
-  const mentioned = (n: number) => pageMentionedInText(n, groundingText);
+  const mentioned = (n: number) => allowedPageMention(n, groundingText);
   return (editablePages ?? []).every(mentioned) && (deletablePages ?? []).every(mentioned);
 }
 
@@ -360,7 +377,7 @@ export function parseAssistantIntent(raw: string, input: ParseInput): AssistantI
     const range = continuation ? String(evidence.historyQuote || "") : quote;
     const groundingText = continuation ? String(evidence.historyQuote || "") : input.text;
     const explicit = hasExplicitRangeEvidence(scope, rewriteRequested, structureOnly, fields, range, groundingText);
-    if (!explicit || (continuation && !CONFIRMS_RE.test(quote))) {
+    if (!explicit || (continuation && !CONFIRMS_RE.test(input.text))) {
       return { intent: "edit", scope: "current", pages: [], ...(editableMeta ? { editableMeta } : {}) };
     }
   }
@@ -420,7 +437,6 @@ export async function inferAssistantIntent(
   const payload = buildIntentPayload(input);
   const budgets = resolveAssistantIntentBudgets(route.reasoningEffort);
   let repairNote = "";
-  let lastParseError: unknown;
   let lastFinish: Awaited<ReturnType<typeof collectIntentStream>>["finish"] | undefined;
   // Keep adapter sampling defaults: some registered models reject explicit temperature.
   for (let attempt = 0; attempt < budgets.length; attempt += 1) {
@@ -448,11 +464,9 @@ export async function inferAssistantIntent(
       return parseAssistantIntent(assembled.text, input);
     } catch (error) {
       if (error instanceof AssistantIntentValidationError && !error.retryable) throw error;
-      lastParseError = error;
       if (attempt + 1 >= budgets.length) throw error;
       repairNote = JSON_REPAIR_NOTE;
     }
   }
-  if (lastParseError) throw lastParseError;
   throw intentStreamError(lastFinish);
 }

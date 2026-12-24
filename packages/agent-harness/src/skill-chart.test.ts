@@ -35,6 +35,8 @@ it("keeps chart levels, per-series styling and numeric bounds in compose_deck", 
           },
         ],
         axis,
+        title: { text: "Q1 & Q2", color: "#111111" },
+        gapWidth: 0,
         legend: { position: "bottom" },
       },
     ],
@@ -42,6 +44,8 @@ it("keeps chart levels, per-series styling and numeric bounds in compose_deck", 
   const chart = page?.elements[0] as ChartElement;
   assert.deepEqual(chart.data.categoryLevels, categoryLevels);
   assert.deepEqual(chart.axis, axis);
+  assert.deepEqual(chart.title, { text: "Q1 & Q2", color: "#111111" });
+  assert.equal(chart.gapWidth, 0);
   assert.deepEqual(chart.legend, { position: "bottom" });
   assert.deepEqual(chart.series[0]?.pointColors, ["#111111", "#222222"]);
   assert.equal(chart.series[1]?.lineStyle, "dashed");

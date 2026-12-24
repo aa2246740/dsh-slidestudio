@@ -10,6 +10,8 @@ export type KernelLease = {
 
 const LOCK_REL = path.join("_agent", "kernel.lock");
 
+export class ProjectLeaseConflict extends Error {}
+
 function lockPath(projectRoot: string): string {
   return path.join(projectRoot, LOCK_REL);
 }
@@ -34,17 +36,15 @@ export function readProjectLease(projectRoot: string): KernelLease | undefined {
   }
 }
 
-export function acquireProjectLease(
-  projectRoot: string,
-  kernel: "dsh",
-  sessionId?: string,
-): KernelLease {
+export function acquireProjectLease(projectRoot: string, kernel: "dsh", sessionId?: string): KernelLease {
   fs.mkdirSync(path.join(projectRoot, "_agent"), { recursive: true });
   const existing = readProjectLease(projectRoot);
-  if (existing && existing.kernel !== kernel && pidAlive(existing.pid)) {
-    throw new Error(
-      `project leased by ${existing.kernel} pid ${existing.pid}; ${kernel} cannot write`,
-    );
+  if (
+    existing &&
+    (existing.kernel !== kernel || (existing.sessionId && existing.sessionId !== sessionId)) &&
+    pidAlive(existing.pid)
+  ) {
+    throw new ProjectLeaseConflict(`project leased by ${existing.kernel} pid ${existing.pid}; ${kernel} cannot write`);
   }
   const lease: KernelLease = {
     kernel,

@@ -53,7 +53,7 @@ export type ChartExportSeries = {
   gradient?: GradientFill;
 };
 
-export type PointLabelShift = { ink?: string; dx: number; dy: number; flip?: "b" | "t" };
+export type PointLabelShift = { ink?: string; dx: number; dy: number; flip?: "b" | "t"; hidden?: boolean };
 
 export type ChartExportModel = {
   /** Carries label placement shifts for every series in declaration order. */
@@ -141,9 +141,13 @@ function buildExportStaggers(
 ): PointLabelShift[][] {
   // CT_ManualLayout factor offsets are fractions of the chart frame, not the inner plot.
   // Only lines allow native t/b. Area labels keep the complete manual displacement.
-  return labelPlan.map((row, index) =>
-    row.map(({ dx, dy, flip, flipDy, ink, inkOverride }) => {
-      const series = semantic.series[index];
+  if (semantic.orientation === "horizontal" || !["bar", "line", "area"].includes(semantic.kind)) return [];
+  return labelPlan.map((row, index) => {
+    const series = semantic.series[index]!;
+    return series.values.map((_, point) => {
+      const placement = row[point];
+      if (!placement) return { dx: 0, dy: 0, hidden: true };
+      const { dx, dy, flip, flipDy, ink, inkOverride } = placement;
       const line = series?.kind === "line";
       const stackedBarDefault =
         semantic.grouping !== "clustered" && series?.kind === "bar"
@@ -155,8 +159,8 @@ function buildExportStaggers(
         dy: (dy - (line ? flipDy : 0)) / Math.max(1, bounds[3]),
         flip: line ? flip : undefined,
       };
-    }),
-  );
+    });
+  });
 }
 
 export function mapChartElement(el: ChartElement, style?: TemplateChartStyle): ChartExportModel {

@@ -20,7 +20,7 @@ export function resolveAssistantIntentTimeoutMs(env: NodeJS.ProcessEnv = process
 
 /** Resolve bounded completion token retry budgets for intent classification. */
 export function resolveAssistantIntentBudgets(reasoningEffort: string | undefined): readonly number[] {
-  return reasoningEffort ? [4096, 8192] : [512, 2048];
+  return reasoningEffort ? [2048, 2048] : [512, 2048];
 }
 
 function skipWhitespace(text: string, start: number): number {
@@ -38,7 +38,7 @@ export function stripLeadingThinkBlocks(raw: string): string {
   let cursor = 0;
   while (lower.startsWith("<think>", cursor)) {
     const closeIdx = lower.indexOf("</think>", cursor + 7);
-    if (closeIdx < 0) break;
+    if (closeIdx < 0) return "";
     cursor = skipWhitespace(trimmed, closeIdx + 8);
   }
   return cursor === 0 ? trimmed : trimmed.slice(cursor);
@@ -79,6 +79,7 @@ export function extractFirstBalancedJsonObject(text: string): Record<string, unk
   let inString = false;
   let escaped = false;
   let attempts = 0;
+  let result: Record<string, unknown> | undefined;
 
   for (let i = 0; i < slice.length; i += 1) {
     const ch = slice[i];
@@ -98,10 +99,11 @@ export function extractFirstBalancedJsonObject(text: string): Record<string, unk
       if (attempts >= MAX_JSON_PARSE_ATTEMPTS) return undefined;
       attempts += 1;
       const found = tryParseIntentCandidate(slice.slice(start, i + 1));
-      if (found) return found;
+      if (found && result) return undefined;
+      if (found) result = found;
     }
   }
-  return undefined;
+  return stack.length ? undefined : result;
 }
 
 /**
@@ -206,6 +208,18 @@ export function normalizePageNumbers(raw: unknown, pageCount: number): number[] 
 
 /** Check whether a 1-based page number is literally named in `text` (Arabic, Chinese, page/slide, or P3). */
 export function pageMentionedInText(page: number, text: string): boolean {
+  text = text.replace(/(\d)\s*(?:两|三|四)页/g, "$1页");
+  for (const [, from, to] of text.matchAll(
+    /(?<![\d一二三四五六七八九十])第?([\d一二三四五六七八九十]+)\s*页?\s*(?:至|到|[-–—~])\s*第?([\d一二三四五六七八九十]+)\s*页/gu,
+  )) {
+    if (Number(chineseOrdinalToArabic(from!)) <= page && page <= Number(chineseOrdinalToArabic(to!))) return true;
+  }
+  for (const [list] of text.matchAll(/\b(?:pages?|slides?)\s*\d+(?:\s*(?:,?\s*\band\b|,|[-–—]|\bto\b)\s*\d+)*\b/gi)) {
+    if (list.match(/\d+/g)?.some((n) => Number(n) === page)) return true;
+    for (const [, from, to] of list.matchAll(/(\d+)\s*(?:[-–—]|\bto\b)\s*(\d+)/gi)) {
+      if (Number(from) <= page && page <= Number(to)) return true;
+    }
+  }
   const forms = page >= 1 && page <= 99 ? [String(page), cnNumber(page)] : [String(page)];
   if (
     forms.some((form) =>
@@ -216,7 +230,19 @@ export function pageMentionedInText(page: number, text: string): boolean {
   ) {
     return true;
   }
-  return new RegExp(`(?:\\b(?:pages?|slides?)\\s*${page}\\b|\\bP0?${page}\\b)`, "i").test(text);
+  return new RegExp(`\\bP0?${page}\\b`, "i").test(text);
+}
+
+/** A page mentioned only as an exclusion is not a valid target, even when quoted verbatim. */
+export function allowedPageMention(page: number, text: string): boolean {
+  const excluded =
+    /不要|别(?:动|改|碰)|不(?:要)?(?:动|改|碰|变)|除[了去]?|排除|跳过|\b(?:except|skip|exclude|unchanged|do not|don't)\b/i;
+  return (
+    pageMentionedInText(page, text) &&
+    !text
+      .split(/(?<!\d)[,，]|[,，](?!\s*\d)|[。;；!！?？\n]/u)
+      .some((clause) => excluded.test(clause) && pageMentionedInText(page, clause))
+  );
 }
 
 const WHOLE_DECK_REWRITE_RE = new RegExp(
@@ -224,7 +250,7 @@ const WHOLE_DECK_REWRITE_RE = new RegExp(
     `|(?:整[个份]|全部|所有|整篇|这[份个])\\s*(?:PPT|文稿|演示|幻灯片|稿子)[^，。；;.!?！？第页]{0,8}(?:重做|重写|重新写|重新生成|推翻|重新做)` +
     `|(?:推翻重来|从头再来|从头重做|全部重做|整稿重做|整份重做|全部重写|整稿重写|完全重做|整体重做|重构大纲)` +
     `|\\b(?:start over|start from scratch)\\b` +
-    `|\\b(?:rewrite|regenerate|redo)\\b[^,.;!?]{0,25}\\b(?:deck|slides?|presentation|everything|whole|entire|all)\\b`,
+    `|\\b(?:rewrite|regenerate|redo)\\b[^,.;!?]{0,25}\\b(?:deck|presentation|everything|(?:whole|entire|all)\\s+(?:the\\s+)?slides)\\b`,
   "i",
 );
 
@@ -260,18 +286,21 @@ function readAnsweredQuestions(root: string): { role: "user"; text: string; at: 
 
 function readTraceAssistantMessages(root: string): { role: "assistant"; text: string; at: string }[] {
   const file = path.join(root, "_agent", "agent-trace.jsonl");
-  if (!fs.existsSync(file)) return [];
-  const fd = fs.openSync(file, "r");
-  let text = "";
+  let fd: number | undefined;
+  let text: string;
   try {
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return [];
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const size = fs.fstatSync(fd).size;
     const start = Math.max(0, size - 262144);
     const buffer = Buffer.alloc(size - start);
-    fs.readSync(fd, buffer, 0, buffer.length, start);
-    text = buffer.toString("utf8");
+    const read = fs.readSync(fd, buffer, 0, buffer.length, start);
+    text = buffer.toString("utf8", 0, read);
     if (start) text = text.slice(text.indexOf("\n") + 1);
+  } catch {
+    return [];
   } finally {
-    fs.closeSync(fd);
+    if (fd !== undefined) fs.closeSync(fd);
   }
   const messages = new Map<string, { role: "assistant"; text: string; at: string }>();
   for (const line of text.split("\n")) {

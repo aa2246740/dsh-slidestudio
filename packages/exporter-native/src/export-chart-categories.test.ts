@@ -70,6 +70,90 @@ function checkAxis(xml: string, axes: number, series: number) {
   }
 }
 
+test("scatter axes use value-axis children and preserve units on both axes", async () => {
+  const scatter = trend("scatter");
+  delete scatter.data.categoryLevels;
+  scatter.series = [{ type: "scatter", encode: { x: "Units", y: "Rate" } }];
+  const [xml] = await exportChartParts([scatter]);
+  const axes = xml!.match(/<c:valAx>[\s\S]*?<\/c:valAx>/g) ?? [];
+  assert.equal(axes.length, 2);
+  for (const axis of axes) {
+    assert.doesNotMatch(axis, /<c:(?:auto|lblAlgn|noMultiLvlLbl|tickLblSkip)\b/);
+    assert.match(axis, /<c:majorUnit\b/);
+  }
+});
+
+test("negative waterfall totals stay negative and crossing stacks span both sides of zero", async () => {
+  const el = trend("waterfall");
+  el.data = {
+    cols: ["Quarter", "Units"],
+    rows: [
+      ["Start", 3],
+      ["Change", -5],
+      ["More", -1],
+      ["Net", -3],
+    ],
+  };
+  el.colors = ["#112233", "#224466", "#336699", "#4455AA"];
+  const [xml] = await exportChartParts([el]);
+  const series = [...xml!.matchAll(/<c:ser>[\s\S]*?<\/c:ser>/g)].map(
+    ([part]) => readChartValues(makeEl("c:ser", part)).values,
+  );
+  assert.ok(xml!.includes("4455AA"));
+  assert.deepEqual(series[0], [0, 0, -2, 0]);
+  assert.deepEqual(series[2], [0, 3, -1, 0]);
+  assert.deepEqual(series[3], [0, -2, 0, 0]);
+  assert.deepEqual(series[4], [3, 0, 0, -3]);
+});
+
+test("stacked bars suppress zero and tiny point labels without hiding adjacent values", async () => {
+  const el = trend("bar");
+  el.data = {
+    cols: ["Quarter", "Units", "Rate"],
+    rows: [
+      ["Q1", 0, 1000],
+      ["Q2", 1, 999],
+      ["Q3", 500, 500],
+    ],
+  };
+  el.grouping = "stacked";
+  el.labels = true;
+  el.series.push({ type: "bar", name: "Rate", encode: { x: "Quarter", y: "Rate" } });
+  const [xml] = await exportChartParts([el]);
+  const [first, second] = Array.from(xml!.matchAll(/<c:ser>[\s\S]*?<\/c:ser>/g), ([part]) => part);
+  assert.match(first!, /<c:idx val="0"\/><c:delete val="1"\/>/);
+  assert.match(first!, /<c:idx val="1"\/><c:delete val="1"\/>/);
+  assert.doesNotMatch(first!, /<c:idx val="2"\/><c:delete val="1"\/>/);
+  assert.doesNotMatch(second!, /<c:delete val="1"\/>/);
+});
+
+test("combo types, secondary bars, partial fills and radar labels retain their own settings", async () => {
+  const mixed = trend("bar");
+  delete mixed.data.categoryLevels;
+  mixed.series.push({ type: "area", name: "Rate", encode: { x: "Quarter", y: "Rate" } });
+  const dual = structuredClone(mixed);
+  dual.grouping = "percentStacked";
+  dual.series[1] = { type: "bar", name: "Rate", axis: "secondary", encode: { x: "Quarter", y: "Rate" } };
+  const points = trend("bar");
+  delete points.data.categoryLevels;
+  points.colors = ["#112233", "#445566", "#778899", "#C0FFEE"];
+  points.series[0]!.pointColors = ["#AAAAAA"];
+  const radar = trend("radar");
+  delete radar.data.categoryLevels;
+  radar.series[0]!.formatCode = "0.00%";
+  radar.series[0]!.labelColor = "#FF00CC";
+  const fraction = trend("line");
+  delete fraction.data.categoryLevels;
+  fraction.data.rows[0]![1] = 1e-10;
+  fraction.series[0]!.formatCode = "0.##########";
+  const parts = await exportChartParts([mixed, dual, points, radar, fraction]);
+  assert.ok(parts[0]!.includes("<c:areaChart>") && parts[0]!.includes("<c:barChart>"));
+  assert.equal(parts[1]!.match(/<c:grouping val="percentStacked"/g)?.length, 1);
+  assert.ok(parts[2]!.includes("AAAAAA") && parts[2]!.includes("445566"));
+  assert.ok(parts[3]!.includes('formatCode="0.00%"') && parts[3]!.includes("FF00CC"));
+  assert.ok(parts[4]!.includes('formatCode="0.##########"'));
+});
+
 test("bar, line and area use two editable category columns, one-level charts retain the original range", async () => {
   const flat = trend("bar");
   delete flat.data.categoryLevels;

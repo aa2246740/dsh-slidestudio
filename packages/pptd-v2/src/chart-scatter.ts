@@ -1,5 +1,5 @@
 import type { ChartElement } from "./types.js";
-import { columnIndex, finiteNumber } from "./chart-columns.js";
+import { columnIndex, finiteNumber, missingObservation } from "./chart-columns.js";
 import { CHART_TEXT_PX, boundScale, niceScale, type ChartScale } from "./chart-layout.js";
 
 export type ScatterPoint = {
@@ -47,11 +47,17 @@ export function scatterChartModel(input: ScatterInput): ScatterChartModel {
   if (labelIndex === xIndex || labelIndex === yIndex) {
     labelIndex = input.data.cols.findIndex((_, index) => index !== xIndex && index !== yIndex);
   }
-  const points = input.data.rows.map((row, index) => ({
-    label: labelIndex >= 0 ? String(row[labelIndex] ?? `P${index + 1}`) : `P${index + 1}`,
-    x: finiteNumber(row[xIndex]),
-    y: finiteNumber(row[yIndex]),
-  }));
+  const points = input.data.rows.flatMap((row, index) =>
+    missingObservation(row[xIndex]) || missingObservation(row[yIndex])
+      ? []
+      : [
+          {
+            label: labelIndex >= 0 ? String(row[labelIndex] ?? `P${index + 1}`) : `P${index + 1}`,
+            x: finiteNumber(row[xIndex]),
+            y: finiteNumber(row[yIndex]),
+          },
+        ],
+  );
   const xScale = niceScale(points.map((point) => point.x));
   const yScale = boundScale(niceScale(points.map((point) => point.y)), {
     min: input.axis?.yMin,

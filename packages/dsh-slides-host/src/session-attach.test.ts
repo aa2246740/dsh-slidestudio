@@ -90,8 +90,8 @@ async function fixture(t: TestContext, manifest = "deck.pptd") {
   const port = address.port;
   async function call(route: string, body?: unknown, principal = owner) {
     const response = await fetch(`http://127.0.0.1:${port}${route}`, {
-      method: body ? "POST" : "GET",
-      headers: { "content-type": "application/json", "x-slides-principal": principal },
+      method: body !== undefined ? "POST" : "GET",
+      headers: { "content-type": "application/json", ...(principal ? { "x-slides-principal": principal } : {}) },
       body: JSON.stringify(body),
     });
     return { status: response.status, body: await response.json() };
@@ -202,6 +202,14 @@ for (const manifest of ["deck.pptd", "presentation.pptd"]) {
       pages: [{ pageId, pageSha256, revision: revision.revision }],
     };
     assert.equal((await h.call(turn, { ...discuss, editorEdit: edit })).status, 400);
+    h.runtime.agentBusy = () => true;
+    assert.equal((await h.call(turn, { text: "改标题", editorEdit: edit })).status, 409);
+    h.runtime.agentBusy = () => false;
+    assert.equal(
+      readRunLedger(h.root)?.facts.some((f) => f.type === "page.edit-authorized"),
+      false,
+    );
+    assert.equal((await h.call(turn, { text: "只讨论", editorEdit: edit })).status, 400);
     assert.equal((await h.call(turn, { text: "改标题", editorEdit: edit })).status, 200);
     const item = {
       pageId,
@@ -229,12 +237,14 @@ for (const manifest of ["deck.pptd", "presentation.pptd"]) {
     assert.equal((await h.call(attach, input, collaborator)).status, 403);
     fs.unlinkSync(h.acl);
     assert.equal((await h.call(`/slides/state/${id}`)).status, 403);
+    assert.equal((await h.call(attach, input, "")).status, 403);
   });
 }
 
 test("rejects forged or malformed access, traversal, symlinks and invalid decks before agent setup", async (t) => {
   const h = await fixture(t);
   const input = { projectPath };
+  assert.equal((await h.call(attach, null)).status, 400);
   assert.equal((await h.call(attach, { ...input, principal: owner }, "foreign")).status, 403);
   assert.equal((await h.call(attach, input, "")).status, 403);
   assert.equal((await h.call(attach, { ...input, modelSelection: { provider: 42 } })).status, 400);
@@ -254,6 +264,42 @@ test("rejects forged or malformed access, traversal, symlinks and invalid decks 
   assert.equal((await h.call(attach, input)).status, 400);
   assert.equal(h.agents.length, 0);
   assert.equal(fs.existsSync(bindingPath(h.root)), false);
+});
+
+test("local imports without identity headers remain usable after restart, never after ACL removal", async (t) => {
+  const h = await fixture(t);
+  fs.unlinkSync(h.acl);
+  const response = await h.call(attach, { projectPath }, "");
+  assert.equal(response.status, 200);
+  const id = response.body.sessionId;
+  h.restart();
+  assert.equal((await h.call(`/slides/state/${id}`, undefined, "")).status, 200);
+  assert.equal((await h.call(attach, { projectPath }, "")).body.sessionId, id);
+  assert.equal((await h.call(attach, { projectPath }, "other")).status, 403);
+  fs.unlinkSync(h.acl);
+  assert.equal((await h.call(`/slides/state/${id}`, undefined, "")).status, 403);
+});
+
+test("a foreign live kernel lease cannot be overwritten while attaching", async (t) => {
+  const h = await fixture(t);
+  const file = path.join(h.agentDir, "kernel.lock");
+  const prior = JSON.stringify({ kernel: "dsh", pid: process.pid, sessionId: "other" });
+  fs.writeFileSync(file, prior);
+  assert.equal((await h.call(attach, { projectPath })).status, 409);
+  assert.equal(fs.readFileSync(file, "utf8"), prior);
+  assert.equal(fs.existsSync(bindingPath(h.root)), false);
+});
+
+test("a cached binding cannot mask a stale project identity in the persisted run", async (t) => {
+  const h = await fixture(t);
+  const first = await h.call(attach, { projectPath });
+  assert.equal(first.status, 200);
+  const run = path.join(h.agentDir, "presentation-run.v1.json");
+  const prior = JSON.parse(fs.readFileSync(run, "utf8"));
+  fs.writeFileSync(run, JSON.stringify({ ...prior, projectRoot: h.root + "-other" }));
+  assert.equal((await h.call(attach, { projectPath })).status, 409);
+  h.restart();
+  assert.equal((await h.call(attach, { projectPath })).status, 409);
 });
 
 test("unavailable model leaves the project untouched, can retry without a poisoned binding", async (t) => {

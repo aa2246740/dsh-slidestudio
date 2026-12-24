@@ -213,6 +213,14 @@ function applyNegativePrefix(prefix: string, explicitNeg: boolean): string {
   return prefix.startsWith("-") ? `−${prefix.slice(1)}` : prefix;
 }
 
+function scientificText(value: number, exponent: RegExpExecArray): string {
+  const [mantissa, power] = Math.abs(value)
+    .toExponential(Math.min(20, exponent[1]?.length ?? 0))
+    .split("e");
+  const sign = Number(power) < 0 ? "-" : exponent[2] === "+" ? "+" : "";
+  return `${value < 0 ? "−" : ""}${mantissa}E${sign}${String(Math.abs(Number(power))).padStart(exponent[3]!.length, "0")}`;
+}
+
 /**
  * Format chart values according to an Excel number format code (`"0.00%"`, `"#,##0"`,
  * `"0.0\"万\""`, `"hh:mm"`) so canvas SVG and native PPTX stay aligned.
@@ -228,6 +236,8 @@ export function formatChartValueWithCode(
   const sections = splitFormatSections(trimmed);
   const { section, explicitNeg } = pickSectionForValue(value, sections);
   if (value === 0 && sections.length >= 3 && section.trim() === "") return "";
+  const exponent = /^0(?:\.(0+))?E([+-])(0+)$/i.exec(section);
+  if (exponent) return scientificText(value, exponent);
   const clockText = formatClockSection(value, section, fallbackDecimals);
   if (clockText !== null) return clockText;
   const parsed = parseFormatSection(section);

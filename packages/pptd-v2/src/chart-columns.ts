@@ -15,6 +15,10 @@ export function finiteNumber(value: unknown): number {
   return Number.isFinite(number) ? number : 0;
 }
 
+export function missingObservation(cell: unknown): boolean {
+  return cell == null || (typeof cell === "string" && !cell.trim()) || !Number.isFinite(Number(cell));
+}
+
 export function chartNumberCell(cell: string | number | null | undefined) {
   if (cell == null) return null;
   const text = String(cell).trim();
@@ -140,13 +144,17 @@ export function matchChartParents(rows: ChartData["rows"], original: ChartData["
     result[i] = parents[j];
     candidates.delete(j);
   };
+  // Reserve stationary rows before an edit can consume an unchanged sibling's identical signature.
   rows.forEach((row, i) => {
     const candidates = groups.get(String(row[0] ?? ""));
-    if (!candidates) return;
+    if (candidates?.has(i) && keys[i] === rowSignature(row)) take(i, candidates, i);
+  });
+  rows.forEach((row, i) => {
+    const candidates = groups.get(String(row[0] ?? ""));
+    if (!candidates || result[i] !== undefined) return;
     const key = rowSignature(row);
     const matches = [...candidates].filter((j) => keys[j] === key);
-    if (matches.includes(i)) take(i, candidates, i);
-    else if (hasUniqueParent(matches, parents)) take(i, candidates, matches[0]!);
+    if (hasUniqueParent(matches, parents)) take(i, candidates, matches[0]!);
   });
   rows.forEach((row, i) => {
     const candidates = groups.get(String(row[0] ?? ""));

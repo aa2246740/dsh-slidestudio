@@ -85,7 +85,9 @@ export function discussionContext(root: string | undefined, body: Record<string,
           .map((item) => item.slice(0, 100))
       : [];
     const index = readPageDataIndex(root);
-    const data = formatPageDataContext(index, id) || formatPageDataContext(index, String(position));
+    const data =
+      formatPageDataContext(index, id) ||
+      (!pages.includes(String(position)) && formatPageDataContext(index, String(position)));
     return [
       `当前页：第${position}页（${id}）`,
       selected.length ? `已选元素 ID：${JSON.stringify(selected)}` : "",

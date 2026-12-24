@@ -149,7 +149,7 @@ export function paintStackedBarsSvg(options) {
     dataLabelPx: fonts.dataLabel,
     ink,
     valueText,
-    paint,
+    paint: (index, category) => paint(series.indexOf(bars[index]), category),
   });
   const lineMarkup = stackedLinesSvg(lines, series, options.appearance, bandCenter, along, paint);
   const categoryLabels =

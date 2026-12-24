@@ -96,6 +96,18 @@ export function skillChartAxis(raw: unknown): ChartElement["axis"] {
   return Object.keys(parsed).length ? parsed : undefined;
 }
 
+export function skillChartPresentation(input: Record<string, unknown>): Pick<ChartElement, "title" | "gapWidth"> {
+  const style: Pick<ChartElement, "title" | "gapWidth"> = {};
+  const { title, gapWidth } = input;
+  const object = record(title);
+  const label = text(object?.text);
+  const color = text(object?.color);
+  if (label) style.title = { text: label, ...(color ? { color } : {}) };
+  else if (text(title)) style.title = text(title);
+  if (finite(gapWidth) && gapWidth >= 0 && gapWidth <= 500) style.gapWidth = gapWidth;
+  return style;
+}
+
 export function skillTypography(input: Record<string, unknown>): Partial<TextContent> {
   const style: Partial<TextContent> = {};
   const { padding, paragraphSpacing, hangingIndent, lang } = input;

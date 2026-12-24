@@ -395,10 +395,10 @@
       }
     },
     "packages/dsh-slides-host/src/routes.ts": {
-      "lines": 1147,
+      "lines": 1129,
       "functions": {
-        "callback#11": 177,
-        "callback#19": 29,
+        "callback#9": 176,
+        "callback#16": 29,
         "requestGuardFailure#1": 23,
         "reviewScopeEntryFrom#1": 25
       }

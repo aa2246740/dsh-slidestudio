@@ -149,6 +149,8 @@ function registerRoutes(
           res.end("Access denied");
           return;
         }
+        // This shell does not authenticate per-project identities. Only a trusted host adapter can stamp one.
+        delete req.headers["x-slides-principal"];
         handleSlidesRequest(runtime, req, res);
       },
     });

@@ -19,6 +19,8 @@ export function applyTextStyleToNode(node, el, liveRich) {
   node.style.lineHeight = el.lineHeight != null ? String(el.lineHeight) : "1.2";
   node.style.letterSpacing = el.letterSpacing != null ? `${el.letterSpacing}px` : "";
   node.style.textAlign = ha;
+  if (el.padding) node.style.padding = el.padding.map((n) => `${n}px`).join(" ");
+  if (el.lang) node.lang = el.lang;
   if (el.backgroundColor) node.style.backgroundColor = el.backgroundColor;
 }
 
@@ -243,6 +245,24 @@ export function paintCanvasText(node, el, liveRich) {
     text.style.whiteSpace = el.wrap === false ? "nowrap" : "pre-wrap";
     fillNodeFromRuns(text, runs ?? [{ text: String(el.text ?? "") }]);
     node.append(text);
+  }
+  applyParagraphSpacing(node, el);
+}
+
+/** @param {HTMLElement} node @param {RenderElement} el */
+function applyParagraphSpacing(node, el) {
+  if (el.hangingIndent || el.paragraphSpacing !== undefined) {
+    for (const paragraph of node.querySelectorAll(":scope > * > div, :scope > * > li")) {
+      const style = /** @type {HTMLElement} */ (paragraph).style;
+      if (el.paragraphSpacing !== undefined) {
+        style.marginBlock = "0";
+        if (paragraph.previousElementSibling) style.marginBlockStart = `${el.paragraphSpacing}px`;
+      }
+      if (el.hangingIndent) {
+        style.paddingInlineStart = `${el.hangingIndent}px`;
+        style.textIndent = `-${el.hangingIndent}px`;
+      }
+    }
   }
 }
 

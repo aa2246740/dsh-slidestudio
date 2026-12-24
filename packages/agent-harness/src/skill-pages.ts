@@ -23,6 +23,7 @@ import type {
 import {
   skillChartAxis,
   skillChartData,
+  skillChartPresentation,
   skillChartSeries,
   skillTypography,
   unescapePlainText,
@@ -1340,12 +1341,12 @@ export function parseElement(raw: unknown, index: number): PptdElement | null {
       elementType: "chart",
       data,
       series: skillChartSeries(rec.series, data),
+      ...skillChartPresentation(rec),
     };
     if (Array.isArray(rec.colors)) {
       const colors = rec.colors.map((color) => asString(color)).filter((color): color is string => Boolean(color));
       if (colors.length) chart.colors = colors;
     }
-    if (asString(rec.title)) chart.title = asString(rec.title);
     const legend = asRecord(rec.legend);
     if (typeof rec.legend === "boolean") chart.legend = rec.legend;
     else if (legend) chart.legend = legend;

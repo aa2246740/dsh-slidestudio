@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import { SlideToolArgsError } from "./contract.js";
 import { isCanonicalWritePageArgs, loadProject, type Theme } from "@open-slidestudio/pptd-v2";
@@ -228,7 +227,6 @@ function backgroundColorsFromLoadedPages(
 
 export function readWritePageDisk(projectRoot: string): WritePageDiskView | undefined {
   try {
-    if (!fs.existsSync(path.join(projectRoot, "deck.pptd"))) return undefined;
     const project = loadProject(projectRoot);
     const last = project.pages.at(-1);
     let templateFontPolicy: TemplateFontPolicy | undefined;

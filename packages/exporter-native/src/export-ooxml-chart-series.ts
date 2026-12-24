@@ -95,6 +95,7 @@ function buildPointDLbl(
     flags: string;
   },
 ): TopLevelElement | undefined {
+  if (shift?.hidden) return makeEl("c:dLbl", `<c:dLbl><c:idx val="${index}"/><c:delete val="1"/></c:dLbl>`);
   const x = Number(shift?.dx.toFixed(9) ?? 0);
   const y = Number(shift?.dy.toFixed(9) ?? 0);
   const layout =
@@ -123,7 +124,7 @@ export function patchPointLabels(serXml: string, shifts?: readonly PointLabelShi
   const integerCode = integerLabelCode(code);
   if (integerCode === code && !shifts?.length) return serXml;
   const present = row.values.flatMap((value, k) => (row.missing[k] ? [] : [k]));
-  const integers = new Set(present.filter((k) => Math.abs(row.values[k]! - Math.round(row.values[k]!)) < 1e-9));
+  const integers = new Set(present.filter((k) => Number.isInteger(row.values[k])));
   const allInteger = integers.size > 0 && integers.size === present.length;
   const numFmt = '<c:numFmt formatCode="' + escapeXml(integerCode) + '" sourceLinked="0"/>';
   return serXml.replace(/<c:dLbls>[\s\S]*?<\/c:dLbls>/, (block) =>
@@ -196,6 +197,9 @@ function applyPointColorsVisual(
   rank: (name: string) => number,
 ): TopLevelElement[] {
   const next = kids.filter((k) => k.localName !== "dPt");
+  const inherited = kids.filter(
+    (k) => k.localName === "dPt" && !normalizeHex(pointColors[Number(childVal(directChildren(k.xml), "idx"))]),
+  );
   const inv = '<c:invertIfNegative val="0"/>';
   const dPts = pointColors
     .map((c, idx) => {
@@ -208,6 +212,7 @@ function applyPointColorsVisual(
     })
     .filter((x): x is TopLevelElement => Boolean(x));
   const dPtRank = rank("dPt");
+  dPts.push(...inherited);
   const pos = next.findIndex((k) => rank(k.localName) > dPtRank);
   if (pos < 0) next.push(...dPts);
   else next.splice(pos, 0, ...dPts);

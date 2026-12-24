@@ -6,6 +6,7 @@ import {
   alignedSecondaryScale,
   boundScale,
   chartAxisLocks,
+  chartScaleFraction,
   clampDouble,
   columnLabelScale,
   formatChartValueWithCode,
@@ -328,10 +329,7 @@ export function planRadarLabelOffsets(input: { series: readonly Values[]; scale?
   const { series } = input;
   const count = input.categoryCount ?? Math.max(0, ...series.map((s) => s.values.length));
   const scale = input.scale ?? niceScale(series.flatMap(presentValues));
-  const rawSpan = scale.max - scale.min;
-  const halfSpan = scale.max / 2 - scale.min / 2 || 1;
-  const fracOf = (v: number) =>
-    Number.isFinite(rawSpan) ? (v - scale.min) / (rawSpan || 1) : (v / 2 - scale.min / 2) / halfSpan;
+  const fracOf = (v: number) => chartScaleFraction(v, scale.min, scale.max);
   const offsets = series.map(() => Array<LabelOffset | undefined>(count).fill(undefined));
   for (let k = 0; k < count; k++) {
     const theta = -Math.PI / 2 + (2 * Math.PI * k) / count;
@@ -383,14 +381,14 @@ function overflowStackedCategory(cells: readonly number[]) {
     ends[sign] += scaled[seriesIndex]!;
     return {
       seriesIndex,
-      from: from * factor[sign],
-      to: ends[sign] * factor[sign],
+      from: clampDouble(from * factor[sign]),
+      to: clampDouble(ends[sign] * factor[sign]),
       value,
     };
   });
   return {
-    positive: ends[1] * factor[1],
-    negative: ends[-1] * factor[-1],
+    positive: clampDouble(ends[1] * factor[1]),
+    negative: clampDouble(ends[-1] * factor[-1]),
     segments,
   };
 }

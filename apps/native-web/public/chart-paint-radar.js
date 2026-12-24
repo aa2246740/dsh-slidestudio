@@ -14,13 +14,6 @@ export function radarGeometry(plot) {
   };
 }
 
-/** @param {{cx: number, cy: number, radius: number}} geometry @param {{min: number, max: number}} scale @param {number} index @param {number} count @param {number} value */
-function radarPoint(geometry, scale, index, count, value) {
-  const angle = -Math.PI / 2 + (index * 2 * Math.PI) / count;
-  const r = geometry.radius * scaleFraction(value, scale.min, scale.max);
-  return { x: geometry.cx + r * Math.cos(angle), y: geometry.cy + r * Math.sin(angle), angle };
-}
-
 /** @param {RadarPt} pt @param {{dx: number, dy: number} | undefined} offset @param {number} radius @param {number} dotR @param {number} dataLabelPx */
 function radarLabelPosition(pt, offset, radius, dotR, dataLabelPx) {
   const dy = dataLabelPx * 0.35;
@@ -118,20 +111,21 @@ export function paintRadarSvg(options) {
   const unfilled = marker || style?.radarStyle === "standard";
   const lineWidth = style?.radarLineWidthPt === undefined ? 2 : style.radarLineWidthPt * rt.chartPointScale(style);
   const geometry = radarGeometry(plot);
+  const { radarPoint } = rt;
   const { cx, cy, radius } = geometry;
   const count = categories.length;
   /** @param {number} value */
   const ringRadius = (value) => radius * scaleFraction(value, scale.min, scale.max);
-  // Keep 4-5 concentric web rings independent of tick label visibility; compute radii directly from fractions so ±Number.MAX_VALUE stays finite.
-  const rings = Math.max(4, Math.min(5, scale.ticks.length - 1));
-  const grid = Array.from({ length: rings }, (_, ringIndex) => {
-    const r = radius * ((ringIndex + 1) / rings);
-    const ring = Array.from({ length: count }, (_, index) => {
-      const angle = -Math.PI / 2 + (index * 2 * Math.PI) / count;
-      return `${cx + r * Math.cos(angle)},${cy + r * Math.sin(angle)}`;
-    }).join(" ");
-    return `<polygon data-chart-grid points="${ring}" fill="none" stroke="${escapeHtmlText(gridColor)}" stroke-width="1"></polygon>`;
-  }).join("");
+  const grid = scale.ticks
+    .map((tick) => {
+      const r = ringRadius(tick);
+      const ring = Array.from({ length: count }, (_, index) => {
+        const angle = -Math.PI / 2 + (index * 2 * Math.PI) / count;
+        return `${cx + r * Math.cos(angle)},${cy + r * Math.sin(angle)}`;
+      }).join(" ");
+      return `<polygon data-chart-grid points="${ring}" fill="none" stroke="${escapeHtmlText(gridColor)}" stroke-width="1"></polygon>`;
+    })
+    .join("");
   const ticks =
     appearance?.showTicks === false
       ? ""

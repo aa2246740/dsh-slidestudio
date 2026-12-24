@@ -31,6 +31,15 @@ export type ChartScale = Readonly<{
 
 const NICE_STEPS = [1, 2, 2.5, 5, 10];
 
+/** Divide before subtracting if a finite pair spans more than the double range. */
+export function chartScaleFraction(value: number, min: number, max: number): number {
+  if (!(max > min)) return 0;
+  if (value <= min) return 0;
+  if (value >= max) return 1;
+  const span = max - min;
+  return Number.isFinite(span) ? (value - min) / span : (value / 2 - min / 2) / (max / 2 - min / 2);
+}
+
 function niceStep(roughStep: number): number {
   if (!Number.isFinite(roughStep) || roughStep <= 0) return 1;
   const magnitude = 10 ** Math.floor(Math.log10(roughStep));
@@ -45,7 +54,7 @@ function expandDegenerateRange(lo: number, hi: number, includeZero: boolean): [n
   if (lo !== hi) return [lo, hi];
   if (lo === 0) return [0, 1];
   const pad = Math.max(Math.abs(lo) * 0.1, 1);
-  if (!includeZero) return [lo - pad, hi + pad];
+  if (!includeZero) return [clampDouble(lo - pad), clampDouble(hi + pad)];
   return lo < 0 ? [lo, hi + pad] : [lo - pad, hi];
 }
 
@@ -75,6 +84,12 @@ export function niceScale(values: readonly number[], opts?: { includeZero?: bool
   const fix = (v: number) => clampDouble(Number(tickDecimals <= 100 ? v.toFixed(tickDecimals) : v.toPrecision(15)));
   const first = Math.floor(Number((lo / step).toPrecision(15)));
   const last = Math.ceil(Number((hi / step).toPrecision(15)));
+  // At the limits of double precision the step may underflow or both quotients may round to one index.
+  if (!(step > 0) || !Number.isFinite(step) || !(last > first) || last - first > tickCount + 2) {
+    const fallback = Number.isFinite(span) ? span : roughStep;
+    const ticks = Number.isFinite(span) ? [lo, hi] : [lo, 0, hi];
+    return { min: lo, max: hi, step: fallback, ticks, tickDecimals: decimalsForStep(fallback) };
+  }
   const ticks: number[] = [];
   for (let index = 0; index <= last - first; index += 1) ticks.push(fix((first + index) * step));
   return { min: fix(first * step), max: fix(last * step), step, ticks, tickDecimals };
@@ -132,11 +147,20 @@ export function boundScale(
   const lower = min !== undefined && Number.isFinite(min) ? min : base.min;
   const upper = max !== undefined && Number.isFinite(max) ? max : base.max;
   const intervals = Math.max(1, Math.floor(fixedIntervals ?? base.ticks.length - 1));
-  const step = (upper - lower) / intervals;
+  const span = upper - lower;
+  const step = Number.isFinite(span) ? span / intervals : upper / intervals - lower / intervals;
   if (!(step > 0) || !Number.isFinite(step)) return base;
   const tickDecimals = Math.max(decimalsForStep(step), decimalsForStep(lower), decimalsForStep(upper));
   const ticks = Array.from({ length: intervals + 1 }, (_, index) =>
-    index === 0 ? lower : index === intervals ? upper : lower + step * index,
+    index === 0
+      ? lower
+      : index === intervals
+        ? upper
+        : Number.isFinite(span)
+          ? lower + step * index
+          : index <= intervals / 2
+            ? lower + step * index
+            : upper - step * (intervals - index),
   );
   return { min: lower, max: upper, step, ticks, tickDecimals };
 }
@@ -245,6 +269,7 @@ export function fitChartScales(model: CategoricalChartModel, axis: ChartElement[
   const scale = fitSingleAxisScale(model, model.scale, false, locks, height, font);
   const secondaryScale =
     model.secondaryScale && fitSingleAxisScale(model, model.secondaryScale, true, locks, height, font);
+  if (scale === model.scale && secondaryScale === model.secondaryScale) return model;
   return { ...model, scale, secondaryScale };
 }
 

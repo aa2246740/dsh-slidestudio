@@ -10,7 +10,12 @@ import {
   type FontEmbedOptions,
   type FontFaceSource,
 } from "@open-slidestudio/exporter-native";
-import { calculateMaterialFingerprint, loadProject, withProjectWriteLock } from "@open-slidestudio/pptd-v2";
+import {
+  calculateMaterialFingerprint,
+  loadProject,
+  projectManifestName,
+  withProjectWriteLock,
+} from "@open-slidestudio/pptd-v2";
 import { resolveRepoRoot } from "./catalog.js";
 import { inspectRunLedger, readRunLedger, recordExportSucceeded } from "./domain/run-ledger.js";
 import { writeFileAtomic, writeJsonAtomic } from "./domain/atomic-file.js";
@@ -123,7 +128,8 @@ function copyRegularFile(src: string, dest: string): void {
 function copyExportSnapshot(root: string, snapDir: string): void {
   try {
     fs.mkdirSync(snapDir, { recursive: true });
-    copyRegularFile(path.join(root, "deck.pptd"), path.join(snapDir, "deck.pptd"));
+    const manifest = projectManifestName(root) ?? "deck.pptd";
+    copyRegularFile(path.join(root, manifest), path.join(snapDir, manifest));
 
     const pagesDir = path.join(root, "pages");
     const snapPagesDir = path.join(snapDir, "pages");

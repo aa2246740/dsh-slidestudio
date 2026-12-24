@@ -472,7 +472,11 @@ export function createEmptyProject(
   return project;
 }
 
-/** Calculate the material fingerprint covering deck.pptd, pages, and media. */
+export function projectManifestName(root: string) {
+  return ["deck.pptd", "presentation.pptd"].find((name) => fs.existsSync(path.join(root, name)));
+}
+
+/** Calculate the material fingerprint covering the project manifest, pages, and media. */
 export function calculateMaterialFingerprint(rootDir: string): string {
   const root = path.resolve(rootDir);
   const files: Array<{ rel: string; bytes: Buffer }> = [];
@@ -488,7 +492,12 @@ export function calculateMaterialFingerprint(rootDir: string): string {
       if (st.isDirectory()) {
         visit(abs, nextRel);
       } else if (st.isFile()) {
-        if (nextRel === "deck.pptd" || nextRel.startsWith("pages/") || nextRel.startsWith("media/")) {
+        if (
+          nextRel === "deck.pptd" ||
+          nextRel === "presentation.pptd" ||
+          nextRel.startsWith("pages/") ||
+          nextRel.startsWith("media/")
+        ) {
           files.push({ rel: nextRel, bytes: fs.readFileSync(abs) });
         }
       }

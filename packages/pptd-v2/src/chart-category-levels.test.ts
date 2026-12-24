@@ -23,6 +23,13 @@ const levels = [
   ["North", "North", "South", "North"],
   ["Q1", "Q2", "Q1", "Q3"],
 ];
+
+test("changing a value to equal another Q1 never moves its parent", () => {
+  const chart = fixture();
+  const rows = chart.data.rows.map((row) => [...row]);
+  rows[0]![0] = rows[2]![0]!;
+  assert.deepEqual(chartEditData({ cols: chart.data.cols, rows }, chart).categoryLevels, levels);
+});
 function fixture(): ChartElement {
   return {
     elementId: "chart",

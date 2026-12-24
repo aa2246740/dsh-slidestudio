@@ -5,7 +5,13 @@
  */
 
 export type * from "./types.js";
-export { skillChartAxis, skillChartData, skillChartSeries, skillTypography } from "./skill-chart.js";
+export {
+  skillChartAxis,
+  skillChartData,
+  skillChartPresentation,
+  skillChartSeries,
+  skillTypography,
+} from "./skill-chart.js";
 export { normalizeSourceFonts, type SourceFontMapping } from "./source-fonts.js";
 export {
   WRITE_PAGE_PARAMETER_SPEC,
@@ -69,7 +75,7 @@ export {
 export { chartDraftData, chartNumberCell, parseDelimitedTable, pasteChartTable } from "./chart-columns.js";
 export * from "./chart-plan.js";
 export * from "./chart-label-plan.js";
-export { chartAxisLocks } from "./chart-scale.js";
+export { chartAxisLocks, chartScaleFraction } from "./chart-scale.js";
 export { chartEditData, chartKindIssues } from "./chart-kind-rules.js";
 export {
   CHART_GRID,
@@ -138,6 +144,7 @@ export {
   titleOnlyCoverPage,
   listComposedPage,
   calculateMaterialFingerprint,
+  projectManifestName,
   PptdError,
 } from "./parse.js";
 export {

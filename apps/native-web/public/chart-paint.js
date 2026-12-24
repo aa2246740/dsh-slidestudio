@@ -318,11 +318,12 @@ function paintLineAreaSvg(input) {
       const runs = presentPointRuns(pts);
       if (input.type === "area") {
         return runs
-          .filter((run) => run.length >= 2)
           .map((run) => {
             const first = run[0];
             const last = run[run.length - 1];
             if (!first || !last) return "";
+            if (run.length === 1)
+              return `<circle cx="${first.x}" cy="${first.y}" r="${markerRadius}" fill="${color}"/>`;
             const coords = run.map((p) => `${p.x},${p.y}`).join(" ");
             return `<polygon ${fills.area(color, "55")} stroke="${color}" stroke-width="2" points="${coords} ${last.x},${zeroY} ${first.x},${zeroY}"></polygon>`;
           })

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { chartFrame } from "./chart-frame.js";
+import { categoricalChartModel } from "./chart-semantics.js";
 import {
   CHART_TEXT_PX,
   boundScale,
@@ -14,6 +16,40 @@ import {
 } from "./chart-layout.js";
 
 describe("chart number formats and bounded axes", () => {
+  it("formats axis labels from the fitted ticks rather than the initial integer domain", () => {
+    const model = categoricalChartModel({
+      series: [{ type: "line", name: "v" }],
+      data: {
+        cols: ["Q", "v"],
+        rows: [
+          ["A", 1],
+          ["B", 5],
+        ],
+      },
+    });
+    const frame = chartFrame(model, { bounds: [0, 0, 400, 220], labels: true });
+    assert.equal(model.scale.tickDecimals, 0);
+    assert.equal(frame.scale?.tickDecimals, 1);
+    assert.equal(frame.primaryAxisFormatCode, "#,##0.0");
+  });
+  it("keeps finite ordered ticks for constant extremes, adjacent floats and subnormal spans", () => {
+    for (const values of [
+      [Number.MAX_VALUE],
+      [-Number.MAX_VALUE],
+      [0, 5 * Number.MIN_VALUE],
+      [1e308, 1.0000000000000002e308],
+    ]) {
+      const scale = niceScale(values);
+      assert.ok(scale.step > 0 && Number.isFinite(scale.step));
+      assert.ok(scale.min <= Math.min(...values) && scale.max >= Math.max(...values));
+      assert.ok(scale.ticks.length >= 2 && scale.ticks.length < 10);
+      assert.ok(scale.ticks.every((tick, i, ticks) => Number.isFinite(tick) && (!i || tick > ticks[i - 1]!)));
+    }
+    const locked = boundScale(niceScale([0, 10]), { min: -1e308, max: 1e308 }, 4);
+    assert.deepEqual(locked.ticks, [-1e308, -5e307, 0, 5e307, 1e308]);
+    assert.equal(formatChartValueWithCode(5e-301, chartNumberFormatCode(301)), "5.0E-301");
+  });
+
   it("formats values according to explicit Excel formatCode and resolves axis format", () => {
     assert.equal(formatChartValueWithCode(0.9714, "0.00%"), "97.14%");
     assert.equal(formatChartValueWithCode(-0.064, "0%"), "−6%");

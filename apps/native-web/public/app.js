@@ -104,6 +104,7 @@ import {
 } from "./editor-clipboard.js";
 import { mountEditorAttachments } from "./editor-attachments.js";
 import * as chartSemanticsRuntime from "/runtime/chart-semantics.js";
+const { chartDraftData, chartGridData, chartNumberCell, pasteChartTable } = chartSemanticsRuntime;
 import * as chartLayoutRuntime from "/runtime/chart-layout.js";
 
 import { conversationEvents, settledAssistantActivity, commentIsDraft, acceptedReviewSubmissions } from "./assistant-conversation.js";
@@ -741,10 +742,8 @@ function tableTd(id, row, col) {
 
 function clampCell(el, row, col) {
   const { rows, cols } = tableSize(el);
-  return {
-    row: Math.max(0, Math.min(row, Math.max(0, rows - 1))),
-    col: Math.max(0, Math.min(col, Math.max(0, cols - 1))),
-  };
+  return resolveTableCellCoord(el.tableRows || [],
+    Math.max(0, Math.min(row, rows - 1)), Math.max(0, Math.min(col, cols - 1)));
 }
 
 function paintCellSelection(id) {
@@ -6373,16 +6372,9 @@ async function setCommentMode(on, { preserveScope = false, focus = false } = {})
   if (!on && focus) button?.focus();
 }
 
-function persistChartRows(rows, cols = chartCols) {
-  return command("setChartData", {
-    data: {
-      cols: cols.slice(),
-      rows: rows.map((r) => [
-        String(r[0] ?? ""),
-        ...r.slice(1, cols.length).map((c) => Number(c)),
-      ]),
-    },
-  });
+function chartSnapshot(rows) {
+  const { parents, middle, categoryIndex } = chartDraft;
+  return chartDraftData(chartCols, rows, parents, categoryIndex, undefined, middle);
 }
 
 function markChartDraftDirty() {
@@ -6418,9 +6410,7 @@ async function flushPendingChartDraft() {
     throw error;
   }
   const revision = draft.revision;
-  const rows = draft.rows.map((row) => row.slice());
-  const cols = chartCols.slice();
-  const operation = persistChartRows(rows, cols).then(() => {
+  const operation = command("setChartData", { data: chartSnapshot(draft.rows) }).then(() => {
     if (chartDraft === draft && draft.revision === revision) {
       draft.dirty = false;
       setChartDraftStatus();
@@ -6473,32 +6463,23 @@ function dismissSavedChartOverlay() {
 function liveChartFromRows(el, rows, focus = chartFocusRow) {
   const cur = selectedEl() || el;
   if (!cur || cur.type !== "chart") return;
-  const nextRows = rows.map((r) => [r[0], ...r.slice(1, chartCols.length).map((c) => Number(c) || 0)]);
   repaintChartNode(cur, {
-    chartData: { cols: chartCols.slice(), rows: nextRows },
+    chartData: chartSnapshot(rows),
     chartFocusRow: focus,
   });
-}
-
-function parseTablePaste(text) {
-  return text
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => line.split(/\t|,/).map((c) => c.trim()))
-    .filter((row) => row.some((c) => c !== ""));
 }
 
 function openChartOverlay(el) {
   const box = $("chart-overlay");
   const table = $("chart-grid");
   if (!box || !table) return;
-  chartCols = el.chartData?.cols?.length ? el.chartData.cols.slice() : [t("类目"), t("数值")];
-  const rows = el.chartData?.rows?.length
-    ? el.chartData.rows.map((r) => Array.from({ length: chartCols.length }, (_, i) => r[i] ?? (i ? 0 : "")))
-    : [["2024", 1], ["2025", 2]];
+  const categoryIndex = el.chartData ? chartSemanticsRuntime.chartCategoryIndex({ data: el.chartData, series: el.chartSeries || [] }) : 0;
+  const { cols, rows, parents, middle } = chartGridData(el.chartData, categoryIndex);
+  chartCols = cols;
   const status = $("chart-data-status");
   chartDraft = {
     elementId: el.id,
+    categoryIndex, parents, middle,
     rows,
     table,
     status,
@@ -6619,7 +6600,10 @@ function openChartOverlay(el) {
       const idx = document.createElement("span");
       idx.textContent = String(i + 1);
       n.append(idx, delBtn(t("删除行"), () => {
+        if (rows.length === 1) return showStatus(t("图表至少需要一行数据。"));
         rows.splice(i, 1);
+        chartDraft.parents?.splice(i, 1);
+        chartDraft.middle?.splice(i, 1);
         if (chartFocusRow === i) chartFocusRow = -1;
         else if (chartFocusRow > i) chartFocusRow -= 1;
         flushPersist();
@@ -6653,13 +6637,13 @@ function openChartOverlay(el) {
           }
           const raw = input.value.trim();
           if (raw === "") {
-            rows[i][j] = 0;
+            rows[i][j] = null;
             setNumericValidity(input, true);
             liveChartFromRows(el, rows, i);
             schedulePersist();
             return;
           }
-          const n = Number(raw);
+          const n = chartNumberCell(raw);
           if (Number.isFinite(n)) {
             rows[i][j] = n;
             setNumericValidity(input, true);
@@ -6682,15 +6666,15 @@ function openChartOverlay(el) {
           }
           const raw = input.value.trim();
           if (raw === "") {
-            if (rows[i][j] !== 0) {
-              rows[i][j] = 0;
+            if (rows[i][j] !== null) {
+              rows[i][j] = null;
               markChartDraftDirty();
             }
             setNumericValidity(input, true);
             flushDirtyDraft();
             return;
           }
-          const n = Number(raw);
+          const n = chartNumberCell(raw);
           if (Number.isFinite(n)) {
             if (rows[i][j] !== n) {
               rows[i][j] = n;
@@ -6722,6 +6706,7 @@ function openChartOverlay(el) {
     addBtn.textContent = t("+ 行");
     addBtn.addEventListener("click", () => {
       rows.push(Array.from({ length: chartCols.length }, (_, i) => (i === 0 ? "" : 0)));
+      for (const level of [chartDraft.parents, chartDraft.middle]) level?.push(level.at(-1) ?? "");
       flushPersist();
       paint();
     });
@@ -6747,32 +6732,17 @@ function openChartOverlay(el) {
     const text = ev.clipboardData?.getData("text");
     if (!text || !text.includes("\n") && !text.includes("\t")) return;
     ev.preventDefault();
-    const parsed = parseTablePaste(text);
-    if (!parsed.length) return;
-    const first = parsed[0];
-    const looksHeader = /category|类目|s1|s2|数值/i.test(String(first?.[0] || ""));
-    let body = parsed;
-    if (looksHeader) {
-      const nextCols = [first[0] || t("类目"), ...first.slice(1).map((c, i) => c || `S${i + 1}`)];
-      if (nextCols.length >= 2) chartCols = nextCols;
-      body = parsed.slice(1);
-    }
-    if (!body.length) return;
-    const invalid = [];
-    for (let r = 0; r < body.length; r++) {
-      for (let c = 1; c < chartCols.length; c++) {
-        const raw = String(body[r]?.[c] ?? "").trim();
-        if (raw && !Number.isFinite(Number(raw))) invalid.push(`${r + 1}:${c + 1}`);
-      }
-    }
-    if (invalid.length) {
-      showStatus(t(`粘贴未应用：{p0} 个数值单元格不是数字。`, { p0: invalid.length }));
+    try {
+      const data = pasteChartTable(text, chartCols, rows, chartDraft.parents, chartDraft.middle);
+      if (!data) return;
+      const grid = chartGridData(data, 0);
+      chartCols = grid.cols;
+      rows.splice(0, rows.length, ...grid.rows);
+      chartDraft.parents = grid.parents;
+      chartDraft.middle = grid.middle;
+    } catch (error) {
+      showStatus(error instanceof Error ? error.message : String(error));
       return;
-    }
-    rows.length = 0;
-    for (const row of body) {
-      const padded = Array.from({ length: chartCols.length }, (_, i) => (i === 0 ? row[0] ?? "" : Number(row[i]) || 0));
-      rows.push(padded);
     }
     flushPersist();
     paint();

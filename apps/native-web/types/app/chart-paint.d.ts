@@ -24,6 +24,7 @@ export type ChartRuntime = Pick<
   | "CHART_TEXT_PX"
   | "chartChrome"
   | "chartFrame"
+  | "chartScaleFraction"
   | "chartLayout"
   | "chartMetrics"
   | "chartPointScale"

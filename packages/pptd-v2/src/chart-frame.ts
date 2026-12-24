@@ -83,13 +83,12 @@ function applyManualPlotLayout(
   layout: ChartLayout,
   manual: NonNullable<ReturnType<typeof planBarChartDensity>["plotManualLayout"]>,
   bounds: readonly [number, number, number, number],
-  hasCategoryLevels: boolean,
   showTicks: boolean,
   legend: LegendSpec,
 ): ChartLayout {
   const [, , width, height] = bounds;
   const plot = { ...layout.plot, y: manual.y * height, h: manual.h * height };
-  if (layout.categoryBand && hasCategoryLevels) {
+  if (layout.categoryBand) {
     plot.h = Math.max(1, Math.min(plot.h, layout.categoryBand.y - 4 - plot.y));
   }
   const horizontalLegend = !legend.show || ["top", "topRight", "bottom"].includes(legend.position);
@@ -196,28 +195,30 @@ export function chartFrame(model: CategoricalChartModel | null, input: FrameInpu
   const vertical = Boolean(model && model.orientation !== "horizontal" && ["bar", "line", "area"].includes(model.kind));
   const compact = vertical && style?.autoPlotLayout === true;
   if (bars.length) fonts.dataLabel = (style?.dataLabelFontPt ?? 8) * chartPointScale(style);
-  const axes = model ? categoricalAxes(model, axis) : undefined;
+  let axes = model ? categoricalAxes(model, axis) : undefined;
   const scale = input.scale ?? model?.scale;
-  let layout = chartLayout(
-    { w: bounds[2], h: bounds[3] },
-    buildLayoutOptions(model, input, legend, fonts, showTicks, compact, axes, scale),
-  );
+  const layoutFor = (current: typeof model) =>
+    chartLayout(
+      { w: bounds[2], h: bounds[3] },
+      buildLayoutOptions(current, input, legend, fonts, showTicks, compact, axes, current?.scale ?? scale),
+    );
+  let layout = layoutFor(model);
   const density = bars.length && model ? computeBarDensity(model, bars, input, layout, legend, compact) : undefined;
   if (density) fonts.dataLabel = density.dataLabelFontPt * chartPointScale(style);
-  if (density?.plotManualLayout) {
-    layout = applyManualPlotLayout(
-      layout,
-      density.plotManualLayout,
-      bounds,
-      Boolean(model?.categoryLevels),
-      showTicks,
-      legend,
-    );
-  }
+  const withManualPlot = (frame: ChartLayout) =>
+    density?.plotManualLayout
+      ? applyManualPlotLayout(frame, density.plotManualLayout, bounds, showTicks, legend)
+      : frame;
+  layout = withManualPlot(layout);
   const fitted =
     model && vertical && labels !== false ? fitChartScales(model, axis, layout.plot.h, fonts.dataLabel) : model;
+  if (fitted && fitted !== model) {
+    axes = categoricalAxes(fitted, axis);
+    layout = withManualPlot(layoutFor(fitted));
+  }
   const labelPlan = planFrameLabels(fitted, density, bars.length, layout, fonts.dataLabel, input);
   const placed = labelPlan.flat();
+  const fittedScale = fitted?.scale ?? scale;
   return {
     labelPlan,
     barCollisions: placed.filter((p) => p.barCollision).length,
@@ -225,8 +226,8 @@ export function chartFrame(model: CategoricalChartModel | null, input: FrameInpu
     density,
     layout,
     legend,
-    scale: fitted?.scale ?? scale,
-    tickDecimals: fitted?.scale.tickDecimals ?? scale?.tickDecimals ?? 0,
+    scale: fittedScale,
+    tickDecimals: fittedScale?.tickDecimals ?? 0,
     secondaryScale: fitted?.secondaryScale ?? axes?.secondaryScale,
     primaryAxisFormatCode: axes?.primaryAxisFormatCode,
     secondaryAxisFormatCode: axes?.secondaryAxisFormatCode,

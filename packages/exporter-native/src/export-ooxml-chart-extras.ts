@@ -108,6 +108,26 @@ function radarLabels(
   });
 }
 
+/** pptxgenjs emits only chart-level defaults for radar. Materialize them before applying series overrides. */
+export function inheritRadarLabels(xml: string): string {
+  return transformChildren(xml, (kids) => {
+    const labels = kids.find((k) => k.localName === "dLbls");
+    if (!labels) return kids;
+    return kids.map((k) =>
+      k.localName !== "ser"
+        ? k
+        : makeEl(
+            k.name,
+            transformChildren(k.xml, (series) =>
+              series.some((node) => node.localName === "dLbls")
+                ? series
+                : upsertXml(series, "c:dLbls", labels.xml, RANKS.radarSer),
+            ),
+          ),
+    );
+  });
+}
+
 /** Apply isotropic radar point-label layout overrides so adjacent vertices stay readable. */
 export function patchRadarChartXml(xml: string, scale?: { min: number; max: number }): string {
   return transformChildren(xml, (kids) => {

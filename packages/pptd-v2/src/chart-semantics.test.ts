@@ -8,6 +8,7 @@ import {
   isDarkChartSurface,
   placeScatterLabels,
   scatterChartModel,
+  stackedCategory,
   waterfallChartModel,
 } from "./chart-semantics.js";
 
@@ -25,7 +26,52 @@ function panelUnder(solidCss: string | undefined, overrides: Record<string, unkn
 }
 
 describe("chart semantics", () => {
+  it("never borrows a neighboring series or plots non-finite observations as zeros", () => {
+    const data = {
+      cols: ["x", "A", "B"],
+      rows: [
+        ["Q1", null, 0],
+        ["Q2", "", 2],
+        ["Q3", NaN, 3],
+      ],
+    };
+    const { series } = categoricalChartModel({
+      data,
+      series: [
+        { type: "line", name: "A" },
+        { type: "line", name: "B" },
+      ],
+    });
+    assert.deepEqual(series[0]?.missing, [true, true, true]);
+    assert.deepEqual(series[1]?.values, [0, 2, 3]);
+    const explicit = categoricalChartModel({ data, series: [{ type: "line", encode: { x: "x", y: "A" } }] });
+    assert.deepEqual(explicit.series[0]?.missing, [true, true, true]);
+    const scatter = scatterChartModel({
+      data: { ...data, rows: [...data.rows, ["valid", 0, 0]] },
+      series: [{ type: "scatter", encode: { x: "A", y: "B" } }],
+    });
+    assert.deepEqual(scatter.points, [{ x: 0, y: 0, label: "valid" }]);
+  });
+
+  it("keeps overflowing waterfall balances finite", () => {
+    const chart = waterfallChartModel({
+      data: {
+        cols: ["label", "v"],
+        rows: [
+          ["start", 1e308],
+          ["increase", 1e308],
+          ["end", 1e308],
+        ],
+      },
+      series: [{ type: "waterfall" }],
+    });
+    assert.equal(chart.bars[1]?.end, Number.MAX_VALUE);
+  });
+
   it("saturates stacked totals of two 1e308 segments at a finite axis", () => {
+    const totals = stackedCategory([{ values: [1.2e308] }, { values: [1.2e308] }], 0, false);
+    assert.equal(totals.positive, Number.MAX_VALUE);
+    assert.equal(totals.segments[1]?.to, Number.MAX_VALUE);
     const chart = {
       grouping: "stacked",
       data: {

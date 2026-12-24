@@ -42,6 +42,21 @@ export async function collectIntentStream(
   chunks: AsyncIterable<DshStreamChunk>,
   signal: AbortSignal,
 ): Promise<{ text: string; finish: IntentFinish }> {
+  signal.throwIfAborted();
+  // An adapter may stop yielding without reacting to cancellation.
+  let abort!: () => void;
+  const timeout = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    return await Promise.race([assembleIntent(chunks, signal), timeout]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+async function assembleIntent(chunks: AsyncIterable<DshStreamChunk>, signal: AbortSignal) {
   const partials = new Map<number, IntentPartial>();
   const order: number[] = [];
   let finish: IntentFinish | undefined;
@@ -67,6 +82,7 @@ export async function collectIntentStream(
       if (!partial.closed) partial.closed = chunk.block;
     } else if (chunk.type === "finish") {
       finish = chunk.reason;
+      break;
     }
   }
   signal.throwIfAborted();

@@ -14,8 +14,8 @@ import {
 import { isForbiddenGenerateRoute } from "./args.js";
 import { readConversation } from "./assistant-conversation.js";
 import { readJson, sendJson } from "./http-json.js";
-import { acquireProjectLease, readProjectLease, releaseProjectLease } from "./lease.js";
-import { projectAccess } from "./project-access.js";
+import { acquireProjectLease, ProjectLeaseConflict, readProjectLease, releaseProjectLease } from "./lease.js";
+import { projectAccess, sessionForbidden } from "./project-access.js";
 import type { SliceSessionBinding } from "./protocol.js";
 import type { SlidesHostRuntime } from "./routes.js";
 import { readSliceRuntimeFile } from "./runtime.js";
@@ -65,10 +65,11 @@ function validateTree(root: string) {
   }
 }
 
-function readDeck(root: string, principal: string) {
+function readDeck(root: string, principal: string, requireOwner = false) {
   // Decks created before per-project ACLs have no owner file; only an explicit
   // denial blocks the attach. bindProject stamps ownership at bind time.
-  if (projectAccess(root, principal) === "denied") throw new AttachError(403, "无权访问此文稿");
+  const access = projectAccess(root, principal);
+  if (access === "denied" || (requireOwner && access === "missing")) throw new AttachError(403, "无权访问此文稿");
   try {
     validateTree(root);
     const deck = loadProject(root);
@@ -90,13 +91,17 @@ function existingBinding(runtime: SlidesHostRuntime, root: string): SliceSession
   const run = path.join(root, "_agent", "presentation-run.v1.json");
   if (!fs.existsSync(file) && !fs.existsSync(run)) return;
   try {
-    const { dshSessionId } = JSON.parse(fs.readFileSync(file, "utf8"));
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    const { dshSessionId } = saved;
     const binding = runtime.store.bindingFor(dshSessionId);
+    const persisted = fs.existsSync(run) ? JSON.parse(fs.readFileSync(run, "utf8")) : undefined;
     if (
       binding &&
+      saved.version === 1 &&
+      saved.projectRoot === binding.projectRoot &&
+      saved.attached === binding.attached &&
       runtime.store.resolveRoot(binding) === root &&
-      ((!binding.attached && !fs.existsSync(run)) ||
-        JSON.parse(fs.readFileSync(run, "utf8")).sessionId === dshSessionId)
+      ((!binding.attached && !persisted) || (persisted?.sessionId === dshSessionId && persisted.projectRoot === root))
     )
       return binding;
   } catch {
@@ -107,13 +112,13 @@ function existingBinding(runtime: SlidesHostRuntime, root: string): SliceSession
 
 /** Decks without an ACL become owned by the principal that attached them. */
 function stampOwnership(root: string, principal: string) {
-  if (!principal || projectAccess(root, principal) !== "missing") return;
+  if (projectAccess(root, principal) !== "missing") return;
+  const identity = principal ? { owner: principal } : { owner: null, localOnly: true };
   const file = path.join(root, "_agent", "owner.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(
     file,
-    JSON.stringify({ version: 1, owner: principal, collaborators: [], createdAt: new Date().toISOString() }, null, 2) +
-      "\n",
+    JSON.stringify({ version: 1, ...identity, collaborators: [], createdAt: new Date().toISOString() }, null, 2) + "\n",
     { flag: "wx" },
   );
 }
@@ -125,6 +130,7 @@ async function bindProject(
   selection: Partial<ModelSelectionInput>,
 ) {
   const sessionId = crypto.randomUUID();
+  const requireOwner = projectAccess(root, principal) === "allowed";
   let agent;
   try {
     if (!runtime.createIdleAgent) throw new Error("agent unavailable");
@@ -139,12 +145,19 @@ async function bindProject(
   try {
     // Recheck the ACL and deck after asynchronous provider and agent setup.
     if (runtime.store.existingRoot(root) !== root) throw new AttachError(404, "找不到文稿");
-    const deck = readDeck(root, principal);
+    const deck = readDeck(root, principal, requireOwner);
     if (existingBinding(runtime, root)) throw new AttachError(409, "文稿会话已变更，请刷新");
     const prior = fs.existsSync(path.join(dir, "runtime.json")) ? readSliceRuntimeFile(root) : {};
     const brief = typeof prior.brief === "string" ? prior.brief : (deck.presentation.title ?? "");
     const conversation = readConversation(root);
-    acquireProjectLease(root, "dsh", sessionId);
+    withProjectWriteLock(root, () => {
+      try {
+        acquireProjectLease(root, "dsh", sessionId);
+      } catch (error) {
+        if (error instanceof ProjectLeaseConflict) throw new AttachError(409, "文稿正在由其他会话使用，请稍后重试");
+        throw error;
+      }
+    });
     leased = true;
     await runtime.presentation.open({
       projectRoot: root,
@@ -156,7 +169,7 @@ async function bindProject(
     });
     if (runtime.store.existingRoot(root) !== root) throw new AttachError(404, "找不到文稿");
     return withProjectWriteLock(root, () => {
-      const current = readDeck(root, principal);
+      const current = readDeck(root, principal, requireOwner);
       writeDomainRuntime(root, {
         designDirection: "self-directed",
         ...prior,
@@ -242,13 +255,15 @@ export async function handleSessionAttach({
     const body = await readJson(req).catch(() => {
       throw new AttachError(400, "请求格式无效");
     });
-    if (typeof body.projectPath !== "string" || !body.projectPath.trim()) throw new AttachError(400, "请指定文稿目录");
+    if (typeof body?.projectPath !== "string" || !body.projectPath.trim()) throw new AttachError(400, "请指定文稿目录");
     const root = runtime.store.existingRoot(body.projectPath);
     if (!root) throw new AttachError(404, "找不到文稿");
     const selection = modelSelection(body.modelSelection);
     await withSessionTransition(`attach:${root}`, async () => {
       readDeck(root, principal);
       const existing = existingBinding(runtime, root);
+      if (existing && sessionForbidden(runtime, existing.dshSessionId, principal))
+        throw new AttachError(403, "无权访问此文稿");
       const binding = existing ?? (await bindProject(runtime, root, principal, selection));
       sendJson(res, 200, {
         ok: true,

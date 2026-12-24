@@ -1,4 +1,5 @@
 import type { ChartElement, ChartSeries, TemplateChartStyle } from "./types.js";
+import { chartScaleFraction } from "./chart-scale.js";
 /**
  * Chart ink, palette, contrast, and text-measurement helpers. Kept beside
  * `chart-layout.ts` so the browser can load `/runtime/chart-chrome.js`.
@@ -148,8 +149,7 @@ export function radarPoint(
   value: number,
 ) {
   const angle = -Math.PI / 2 + (index * 2 * Math.PI) / count;
-  const range = Math.max(1e-9, scale.max - scale.min);
-  const r = (geometry.radius * (value - scale.min)) / range;
+  const r = geometry.radius * chartScaleFraction(value, scale.min, scale.max);
   return { x: geometry.cx + r * Math.cos(angle), y: geometry.cy + r * Math.sin(angle), angle };
 }
 

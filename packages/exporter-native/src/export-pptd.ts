@@ -616,7 +616,7 @@ function mapText(
     fit: textFitMode(st.fontSize),
     lineSpacing: cssPxToPt(lineFontSizePx * Math.max(1, st.lineHeight)),
     underline: st.underline ? { style: "sng" } : undefined,
-    ...(st.lang ? { lang: st.lang } : {}),
+    ...(st.lang && /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(st.lang) ? { lang: st.lang } : {}),
     ...(textObjectName ? { objectName: textObjectName } : {}),
   };
   const face = singleFontFace(st.fontFamily);
@@ -625,7 +625,7 @@ function mapText(
   const bullet = textBullet(st.list);
   if (bullet !== undefined) opts.bullet = bullet;
   if (st.href) opts.hyperlink = { url: st.href };
-  const runs = parseRichText(el.content?.text ?? "");
+  const runs = st.runs;
   const makeRunOptions = (run?: (typeof runs)[number]): PptxGenJS.TextPropsOptions => ({
     fontSize: cssPxToPt(run?.fontSize ?? st.fontSize),
     color: hex(run?.color ?? st.colorHex, theme),
@@ -634,11 +634,12 @@ function mapText(
     fontFace: face,
     charSpacing: st.letterSpacing ? cssPxToPt(st.letterSpacing) : undefined,
     underline: (run?.underline ?? st.underline) ? { style: "sng" } : undefined,
-    ...(st.lang ? { lang: st.lang } : {}),
+    ...(opts.lang ? { lang: opts.lang } : {}),
+    ...(bullet ? { bullet } : {}),
   });
   const needsRuns =
     runs.length > 1 || st.text.includes("\n") || Boolean(runs[0] && (runs[0].fontSize || runs[0].color));
-  if (needsRuns && !st.list) {
+  if (needsRuns && (!st.list || hasParagraphSpacing)) {
     const styledRuns = useRealParagraphs
       ? buildParagraphRuns(runs, makeRunOptions, hasParagraphSpacing ? cssPxToPt(st.paragraphSpacing!) : undefined)
       : buildSoftBreakRuns(runs, makeRunOptions);
@@ -797,8 +798,9 @@ function mapTable(
   const covered = new Set<string>();
   el.rows.forEach((row, r) =>
     row.forEach((cell, c) => {
-      const rs = Math.max(1, Math.floor(Number(cell.rowSpan) || 1));
-      const cs = Math.max(1, Math.floor(Number(cell.colSpan) || 1));
+      if (covered.has(`${r}:${c}`)) return;
+      const rs = Math.min(el.rows.length - r, Math.max(1, Math.floor(Number(cell.rowSpan) || 1)));
+      const cs = Math.min(row.length - c, Math.max(1, Math.floor(Number(cell.colSpan) || 1)));
       for (let dr = 0; dr < rs; dr += 1) {
         for (let dc = 0; dc < cs; dc += 1) {
           if (dr || dc) covered.add(`${r + dr}:${c + dc}`);
@@ -818,7 +820,7 @@ function mapTable(
           bold: cell.bold ?? isHeader,
           color: tableCellTextHex(cell.color, theme).replace("#", ""),
           fill: { color: fillHex.replace("#", "") },
-          valign: "middle",
+          valign: (cell.align?.[1] as PptxGenJS.VAlign) ?? "middle",
           align: (cell.align?.[0] as PptxGenJS.HAlign) ?? "left",
           // CSS .el-table td pads 4px vertical / 6px horizontal at 96 CSS px
           // per inch. pptxgenjs TableCellProps.margin is in inches here.
@@ -839,10 +841,10 @@ function mapTable(
         // Merged regions: the origin cell carries the span; covered cells are
         // placeholders in the PPTD grid and must be omitted from the row.
         if (typeof cell.colSpan === "number" && cell.colSpan > 1) {
-          options.colspan = Math.floor(cell.colSpan);
+          options.colspan = Math.min(row.length - c, Math.floor(cell.colSpan));
         }
         if (typeof cell.rowSpan === "number" && cell.rowSpan > 1) {
-          options.rowspan = Math.floor(cell.rowSpan);
+          options.rowspan = Math.min(el.rows.length - r, Math.floor(cell.rowSpan));
         }
         return { text: cell.text ?? "", options, covered: covered.has(`${r}:${c}`) };
       })
@@ -883,9 +885,8 @@ function comboChartPlan(mapped: {
     !hasSecondary &&
     mapped.grouping === "clustered" &&
     mapped.barDir !== "bar" &&
-    seriesKinds.size === 2 &&
-    seriesKinds.has("line") &&
-    (seriesKinds.has("bar") || seriesKinds.has("area"));
+    seriesKinds.size >= 2 &&
+    [...seriesKinds].every((kind) => ["bar", "line", "area"].includes(kind));
   const canDualAxis =
     hasSecondary && mapped.barDir !== "bar" && !["pie", "doughnut", "radar"].includes(mapped.pptxType);
   const combo = canDualAxis || (seriesKinds.size >= 2 && mapped.grouping !== "clustered") || primaryCombo;
@@ -1009,11 +1010,16 @@ function writeComboChart(
       // pptxgenjs shares one position across all parts and validates it
       // against the first; patchDataLabelPositions then sets outEnd on
       // the bar part and `t` on the line part.
-      dataLabelPosition: group[0]!.pptxType === "bar" ? barLabelPosition(mapped.grouping) : "inEnd",
+      dataLabelPosition:
+        group[0]!.pptxType === "bar"
+          ? barLabelPosition(group[0]!.axis === "secondary" ? "clustered" : mapped.grouping)
+          : "inEnd",
       chartColors: group.map((series) => hexNoHash(series.color)),
       ...(group[0]!.pptxType === "bar" ? { barDir: "col" as const } : {}),
       ...(group[0]!.pptxType === "bar" && mapped.grouping !== "clustered"
-        ? { barGrouping: mapped.grouping, barOverlapPct: 100 }
+        ? group[0]!.axis === "secondary"
+          ? { barGrouping: "clustered" as const, barOverlapPct: -8 }
+          : { barGrouping: mapped.grouping, barOverlapPct: 100 }
         : {}),
       ...comboLineAreaOptions(group[0]!.pptxType),
     },
@@ -1073,6 +1079,10 @@ function writeComboChart(
   addMultiChart(multi, opts);
 }
 
+function chartTitleInk(title: ChartElement["title"], theme: PptdProject["presentation"]["theme"], ink: string) {
+  return typeof title === "object" && title?.color ? hex(title.color, theme) : ink;
+}
+
 function mapChart(
   slide: PptxGenJS.Slide,
   el: ChartElement,
@@ -1114,15 +1124,16 @@ function mapChart(
     const labelPt = Math.max(8, fontPt(CHART_TEXT_PX.dataLabel));
     const legendPt = fontPt(CHART_TEXT_PX.legend);
     const titlePt = fontPt(CHART_TEXT_PX.title);
+    const titleInk = chartTitleInk(el.title, theme, ink);
     const axisTitlePt = fontPt(CHART_TEXT_PX.axisTitle);
 
     if (kind === "waterfall") {
-      mapWaterfallChart(
+      const seriesNames = mapWaterfallChart(
         slide,
         el,
         size,
         layout,
-        { ink, grid, background: surface },
+        { ink, titleInk, grid, background: surface },
         tickPt,
         catPt,
         labelPt,
@@ -1134,7 +1145,7 @@ function mapChart(
         elementId: el.elementId,
         seriesFormatCodes: [],
         gapWidth: el.gapWidth,
-        seriesNames: ["基线", "增加", "减少", "合计"],
+        seriesNames,
         fontFace: chartFontFace,
       });
       editData.ok.push(el.elementId);
@@ -1146,7 +1157,7 @@ function mapChart(
         el,
         size,
         layout,
-        { ink, grid, background: surface },
+        { ink, titleInk, grid, background: surface },
         tickPt,
         catPt,
         axisTitlePt,
@@ -1294,11 +1305,12 @@ function mapChart(
         h: pxToIn(t.h, size[1], layout.h),
         fontFace: chartFontFace,
         fontSize: titlePt,
-        color: ink,
-        align: "left",
+        color: titleInk,
+        align: "center",
         valign: "middle",
         margin: 0,
-        wrap: false,
+        wrap: true,
+        fit: "shrink",
       });
     };
     if (combo) {

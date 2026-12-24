@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   canonicalFontName,
   isSlideFont,
+  projectManifestName,
   loadProject,
   saveProject,
   withProjectWriteLock,
@@ -344,7 +345,7 @@ export function adoptionThemeEffect(
 ): { changes: boolean; error?: string } {
   try {
     const seed = adoptedThemeSeed(root, sourceIds, designAspects);
-    if (!seed || !fs.existsSync(path.join(root, "deck.pptd"))) return { changes: false };
+    if (!seed || !projectManifestName(root)) return { changes: false };
     const current = loadProject(root).presentation.theme;
     return {
       changes: JSON.stringify(seededTheme(current, seed)) !== JSON.stringify(current ?? {}),
@@ -362,7 +363,7 @@ export function seedAdoptedDesignTheme(
 ): string | undefined {
   try {
     const seed = adoptedThemeSeed(root, sourceIds, designAspects);
-    if (!seed || !fs.existsSync(path.join(root, "deck.pptd"))) return undefined;
+    if (!seed || !projectManifestName(root)) return undefined;
     return withProjectWriteLock(root, (): string | undefined => {
       // The theme is saved only while the editor authority still holds under this lock.
       if (editorTurnAuthorityLost(root)) return EDITOR_AUTHORITY_LOST_DETAIL;
