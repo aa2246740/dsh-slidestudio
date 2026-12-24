@@ -1,6 +1,6 @@
 import type { ChartElement } from "./types.js";
 import { columnIndex, finiteNumber } from "./chart-columns.js";
-import { niceScale, type ChartScale } from "./chart-layout.js";
+import { boundScale, niceScale, type ChartScale } from "./chart-layout.js";
 
 export type WaterfallBar = {
   label: string;
@@ -18,7 +18,7 @@ export type WaterfallChartModel = {
   scale: ChartScale;
 };
 
-type ChartSemanticInput = Pick<ChartElement, "data" | "series" | "grouping">;
+type ChartSemanticInput = Pick<ChartElement, "data" | "series" | "grouping" | "axis">;
 
 function isTruthyTotal(value: unknown): boolean {
   if (value === true || value === 1) return true;
@@ -116,7 +116,7 @@ export function waterfallChartModel(input: ChartSemanticInput): WaterfallChartMo
   if (!floats.length && !ends.length) {
     return { bars, valueMin: 0, valueMax: 1, scale: niceScale([0, 1]) };
   }
-  const scale = niceScale([...floats, ...ends]);
+  const scale = boundScale(niceScale([...floats, ...ends]), { min: input.axis?.yMin, max: input.axis?.yMax });
   return { bars, valueMin: scale.min, valueMax: scale.max, scale };
 }
 

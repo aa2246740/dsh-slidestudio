@@ -33,10 +33,25 @@ function identityIssues(element: PptdElement, path: string, ids: Set<string>): s
 }
 
 function textIssues(element: TextElement, path: string): string[] {
-  if (element.content.align && element.content.align.length !== 2) {
-    return [`${path}.content.align must contain exactly 2 strings`];
+  const issues: string[] = [];
+  const { align, padding, paragraphSpacing, hangingIndent, lang } = element.content;
+  if (align && align.length !== 2) issues.push(`${path}.content.align must contain exactly 2 strings`);
+  if (padding) {
+    if (padding.length !== 4) issues.push(`${path}.content.padding must contain exactly 4 numbers`);
+    else if (padding.some((n) => n < 0 || n > 48)) {
+      issues.push(`${path}.content.padding values must be between 0 and 48`);
+    }
   }
-  return [];
+  if (paragraphSpacing !== undefined && (paragraphSpacing < 0 || paragraphSpacing > 72)) {
+    issues.push(`${path}.content.paragraphSpacing must be between 0 and 72`);
+  }
+  if (hangingIndent !== undefined && (hangingIndent < 0 || hangingIndent > 72)) {
+    issues.push(`${path}.content.hangingIndent must be between 0 and 72`);
+  }
+  if (lang !== undefined && !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(lang)) {
+    issues.push(`${path}.content.lang must be a valid BCP-47 language tag`);
+  }
+  return issues;
 }
 
 function lineIssues(element: LineElement, path: string): string[] {

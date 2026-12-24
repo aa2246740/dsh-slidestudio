@@ -3560,6 +3560,17 @@ body.is-presenting #ctx-menu {
   border: 1px solid #d1d5db;
   padding: 4px 6px;
 }
+.el-table.is-dense td {
+  padding: 1px 2px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.el-table.is-dense td.is-header {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: visible;
+}
 .el.table.selected {
   cursor: grab;
 }

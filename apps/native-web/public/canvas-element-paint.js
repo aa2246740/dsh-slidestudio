@@ -1,4 +1,4 @@
-import { appendTextRuns, escapeHtmlText } from "./rich-text-editor.js";
+import { fillNodeFromRuns, escapeHtmlText } from "./rich-text-editor.js";
 import { record } from "./generation-data.js";
 import { t } from "./i18n.js";
 /** @typedef {import("@open-slidestudio/canvas-session").RenderElement} RenderElement */
@@ -240,7 +240,11 @@ export function paintCanvasText(node, el, liveRich) {
     node.title = el.href;
     node.classList.add("is-link");
   }
-  if (el.wrap === false) node.style.whiteSpace = "nowrap";
+  if (el.wrap === false) {
+    node.style.whiteSpace = "nowrap";
+    // Match Office/WPS wrap="none" semantics so single-line display numerals are never clipped mid-glyph.
+    node.style.overflow = "visible";
+  }
   if (va === "middle" || va === "bottom") {
     node.style.display = "flex";
     node.style.flexDirection = "column";
@@ -258,9 +262,15 @@ export function paintCanvasText(node, el, liveRich) {
       list.append(li);
     }
     node.append(list);
-  } else if (runs) {
-    appendTextRuns(node, runs);
-  } else node.textContent = String(el.text || "");
+  } else {
+    // Only the wrapper participates in flex layout. Paragraph spans stay inline.
+    const text = node.ownerDocument.createElement("div");
+    text.style.width = "100%";
+    text.style.flex = "none";
+    text.style.whiteSpace = el.wrap === false ? "nowrap" : "pre-wrap";
+    fillNodeFromRuns(text, runs ?? [{ text: String(el.text ?? "") }]);
+    node.append(text);
+  }
 }
 
 /** @param {string | undefined} effect */

@@ -1,4 +1,4 @@
-import type { Theme } from "./types.js";
+import type { TextContent, Theme } from "./types.js";
 import { resolveFontPair } from "./font-policy.js";
 import { DEFAULT_TEXT_LINE_HEIGHT } from "./text-layout.js";
 import { colorAlpha, resolveThemeColor, toRgbHex } from "./official-color.js";
@@ -133,6 +133,10 @@ export type ResolvedTextStyle = {
   backgroundColor?: string;
   lineHeight: number;
   letterSpacing?: number;
+  padding?: [number, number, number, number];
+  paragraphSpacing?: number;
+  hangingIndent?: number;
+  lang?: string;
   align: [string, string];
   wrap: boolean;
   list?: "bullet" | "number";
@@ -481,30 +485,34 @@ export function unescapePlainText(text: string): string {
   return text.replace(/\\n/g, "\n").replace(/\\t/g, "\t");
 }
 
+function resolveTypographyExtras(
+  content: Partial<TextContent>,
+  fromTheme: Record<string, unknown>,
+): Pick<ResolvedTextStyle, "padding" | "paragraphSpacing" | "hangingIndent" | "lang"> {
+  const padding =
+    content.padding ??
+    (Array.isArray(fromTheme.padding) && fromTheme.padding.length === 4
+      ? (fromTheme.padding as [number, number, number, number])
+      : undefined);
+  const paragraphSpacing =
+    content.paragraphSpacing ??
+    (typeof fromTheme.paragraphSpacing === "number" ? fromTheme.paragraphSpacing : undefined);
+  const hangingIndent =
+    content.hangingIndent ?? (typeof fromTheme.hangingIndent === "number" ? fromTheme.hangingIndent : undefined);
+  const lang = content.lang ?? (typeof fromTheme.lang === "string" ? fromTheme.lang : undefined);
+  return {
+    ...(padding ? { padding } : {}),
+    ...(paragraphSpacing !== undefined ? { paragraphSpacing } : {}),
+    ...(hangingIndent !== undefined ? { hangingIndent } : {}),
+    ...(lang ? { lang } : {}),
+  };
+}
+
 /**
  * Resolve text style chain: content fields > theme textStyles[style] > defaults.
  * `style` may be `"$pageTitle"` or `"pageTitle"`.
  */
-export function resolveTextStyle(
-  content: {
-    text?: string;
-    style?: string;
-    color?: string;
-    fontSize?: number;
-    fontFamily?: string | { latin: string; ea: string };
-    bold?: boolean;
-    italic?: boolean;
-    underline?: boolean;
-    backgroundColor?: string;
-    lineHeight?: number;
-    letterSpacing?: number;
-    align?: [string, string];
-    wrap?: boolean;
-    list?: "bullet" | "number";
-    href?: string;
-  },
-  theme?: Theme,
-): ResolvedTextStyle {
+export function resolveTextStyle(content: Partial<TextContent>, theme?: Theme): ResolvedTextStyle {
   const styleKey = content.style?.replace(/^\$/, "");
   const fromTheme =
     styleKey && theme?.textStyles?.[styleKey] ? (theme.textStyles[styleKey] as Record<string, unknown>) : {};
@@ -551,6 +559,7 @@ export function resolveTextStyle(
     backgroundColor,
     lineHeight,
     letterSpacing,
+    ...resolveTypographyExtras(content, fromTheme),
     align: content.align ?? ["left", "top"],
     wrap: content.wrap !== false,
     list: content.list,

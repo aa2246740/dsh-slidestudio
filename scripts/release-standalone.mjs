@@ -388,10 +388,17 @@ async function verifyMcp(cli, dataRoot, context) {
         const { editorUrl } = JSON.parse(message.result.content[0].text);
         const origin = new URL(editorUrl).origin;
         for (const p of [
-          "/runtime/chart-semantics.js",
-          "/runtime/chart-layout.js",
+          "/runtime/chart-categorical-labels.js",
           "/runtime/chart-chrome.js",
           "/runtime/chart-columns.js",
+          "/runtime/chart-format.js",
+          "/runtime/chart-frame.js",
+          "/runtime/chart-label-plan.js",
+          "/runtime/chart-layout.js",
+          "/runtime/chart-plan.js",
+          "/runtime/chart-scale.js",
+          "/runtime/chart-scatter.js",
+          "/runtime/chart-semantics.js",
           "/runtime/chart-waterfall.js",
           "/fonts/IBMPlexSans-Latin-400.woff2",
           "/fonts/NotoSansSC-400.woff2",

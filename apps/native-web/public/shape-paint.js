@@ -116,19 +116,21 @@
   }
 
   /**
-   * The outline style: colour and width, each optional. Null when present but malformed.
+   * The outline style: colour, width and dash pattern, each optional. Null when present but malformed.
    * @param {unknown} border
-   * @returns {{color: string | undefined, width: number | undefined} | null}
+   * @returns {{color: string | undefined, width: number | undefined, style: string | undefined} | null}
    */
   function borderInput(border) {
-    if (border === undefined) return { color: undefined, width: undefined };
+    if (border === undefined) return { color: undefined, width: undefined, style: undefined };
     if (!isRecord(border)) return null;
-    const { color, width } = border;
+    const { color, width, style } = border;
     if (color !== undefined && typeof color !== "string") return null;
     if (width !== undefined && !finiteNonNegative(width)) return null;
+    if (style !== undefined && typeof style !== "string") return null;
     return {
       color: typeof color === "string" ? color : undefined,
       width: typeof width === "number" ? width : undefined,
+      style: typeof style === "string" ? style : undefined,
     };
   }
 
@@ -282,23 +284,32 @@
     return { fill: escAttr(rawFill), defs: "" };
   }
 
+  /** @param {string | undefined} pattern */
+  function strokeDashAttr(pattern) {
+    if (pattern === "dashed") return ' stroke-dasharray="6 4"';
+    if (pattern === "dotted") return ' stroke-dasharray="2 3"';
+    return "";
+  }
+
   /**
    * The body outline and the open leader path (a callout's pointer), both non-scaling.
    * @param {ShapePaintInput} el @param {string} fill
    */
   function shapePaths(el, fill) {
     const stroke = el.border?.color || "none";
-    const sw = el.border?.width ?? 0;
+    const pattern = el.border?.style;
+    const dash = strokeDashAttr(pattern);
+    const sw = pattern === "none" ? 0 : (el.border?.width ?? 0);
     const hasStroke = Boolean(stroke) && stroke !== "none";
     const bodyStroke = sw > 0 && hasStroke ? escAttr(stroke) : "none";
     const bodySw = bodyStroke === "none" ? 0 : sw;
     const leaderStroke = hasStroke ? escAttr(stroke) : "#111";
-    const leaderSw = el.border?.width === undefined ? 1.5 : sw;
+    const leaderSw = pattern === "none" ? 0 : (el.border?.width ?? 1.5);
     const body = el.pathD
-      ? `<path d="${escAttr(el.pathD)}" fill="${fill}" stroke="${bodyStroke}" stroke-width="${bodySw}" fill-rule="evenodd" vector-effect="non-scaling-stroke"/>`
+      ? `<path d="${escAttr(el.pathD)}" fill="${fill}" stroke="${bodyStroke}" stroke-width="${bodySw}"${dash} fill-rule="evenodd" vector-effect="non-scaling-stroke"/>`
       : "";
     const extra = el.pathStroke
-      ? `<path d="${escAttr(el.pathStroke)}" fill="none" stroke="${leaderStroke}" stroke-width="${leaderSw}" vector-effect="non-scaling-stroke"/>`
+      ? `<path d="${escAttr(el.pathStroke)}" fill="none" stroke="${leaderStroke}" stroke-width="${leaderSw}"${dash} vector-effect="non-scaling-stroke"/>`
       : "";
     return body + extra;
   }

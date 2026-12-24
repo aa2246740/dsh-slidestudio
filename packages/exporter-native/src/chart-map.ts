@@ -5,21 +5,25 @@
  * chart lands where the canvas painted it.
  */
 import {
-  alignedSecondaryScale,
+  chartFrame,
+  chartPointScale,
+  estimateInsideLabelWidth,
+  formatChartValueWithCode,
+  insideSegmentLabelInk,
+  percentText,
+  presentValues,
   categoricalChartModel,
-  chartLayout,
   chartNumberFormatCode,
   chartSwatch,
   CHART_PALETTE,
-  formatChartValue,
-  resolveChartLegend,
   seriesDecimals,
-  widestTickText,
   type CategoricalKind,
   type ChartElement,
   type ChartGrouping,
   type ChartLayout,
   type ChartScale,
+  type TemplateChartStyle,
+  type ChartSeriesLineStyle,
   type GradientFill,
   type LegendSpec,
 } from "@open-slidestudio/pptd-v2";
@@ -32,27 +36,46 @@ export type ChartExportSeries = {
   name: string;
   labels: string[];
   values: number[];
+  missing?: boolean[];
   pptxType: CategoricalKind;
   axis: "primary" | "secondary";
   color: string;
   /** Per-series Excel format code for its data labels. */
   formatCode: string;
+  explicitFormat?: boolean;
+  /** Optional line style (`"solid" | "dashed" | "dotted" | "none"`). */
+  lineStyle?: ChartSeriesLineStyle;
+  /** Optional per-category fill colors written as `<c:dPt>`. */
+  pointColors?: string[];
+  /** Optional per-series data label ink color. */
+  labelColor?: string;
   /** Gradient fill the series paints with; written as `a:gradFill` in its `c:spPr`. */
   gradient?: GradientFill;
 };
 
+export type PointLabelShift = { ink?: string; dx: number; dy: number; flip?: "b" | "t" };
+
 export type ChartExportModel = {
+  /** Carries label placement shifts for every series in declaration order. */
+  density?: Partial<NonNullable<ReturnType<typeof chartFrame>["density"]>> & {
+    staggers: PointLabelShift[][];
+  };
   pptxType: CategoricalKind;
   /** Bar grouping. Stacked and percent-stacked bars take a full overlap (`c:overlap` 100). */
   grouping: ChartGrouping;
   barDir?: "col" | "bar";
   categories: string[];
+  categoryLevels?: string[][];
   series: ChartExportSeries[];
   /** Hex with #; one color per bar (single series) or per series. */
   colors: string[];
   /** Shared nice value axis for the primary axis. */
   scale: ChartScale;
   secondaryScale?: ChartScale;
+  /** Primary value axis tick format code. */
+  primaryAxisFormatCode: string;
+  /** Secondary value axis tick format code. */
+  secondaryAxisFormatCode?: string;
   /** Kept for compatibility with existing tests: scale.max. */
   valueMax: number;
   primaryValueMax: number;
@@ -87,93 +110,114 @@ function seriesGradient(el: ChartElement, index: number): GradientFill | undefin
   return typeof fill === "object" && fill.type === "gradient" ? fill : undefined;
 }
 
-export function mapChartElement(el: ChartElement): ChartExportModel {
+function stackedBarLabelColor(
+  item: ReturnType<typeof categoricalChartModel>["series"][number],
+  grouping: ChartGrouping,
+  orientation: "vertical" | "horizontal",
+  swatch: string,
+  density: ReturnType<typeof chartFrame>["density"],
+  style: TemplateChartStyle | undefined,
+): string | undefined {
+  if (item.labelColor) return item.labelColor;
+  if (item.kind !== "bar" || grouping === "clustered") return undefined;
+  const fontPx = (density?.dataLabelFontPt ?? style?.dataLabelFontPt ?? 8) * chartPointScale(style);
+  const dec = seriesDecimals(presentValues(item));
+  const maxLabelPx = item.values.reduce((best, value, k) => {
+    if (item.missing?.[k] || !Number.isFinite(value) || value === 0) return best;
+    const txt =
+      grouping === "percentStacked"
+        ? percentText(value)
+        : formatChartValueWithCode(value, item.formatCode, dec || undefined);
+    return Math.max(best, estimateInsideLabelWidth(txt, fontPx));
+  }, 0);
+  return insideSegmentLabelInk(swatch, maxLabelPx, orientation === "horizontal" ? 0 : (density?.barWidthPx ?? 0));
+}
+
+function buildExportStaggers(
+  semantic: ReturnType<typeof categoricalChartModel>,
+  labelPlan: ReturnType<typeof chartFrame>["labelPlan"],
+  bounds: ChartElement["bounds"],
+  style: TemplateChartStyle | undefined,
+): PointLabelShift[][] {
+  // CT_ManualLayout factor offsets are fractions of the chart frame, not the inner plot.
+  // Only lines allow native t/b. Area labels keep the complete manual displacement.
+  return labelPlan.map((row, index) =>
+    row.map(({ dx, dy, flip, flipDy, ink, inkOverride }) => {
+      const series = semantic.series[index];
+      const line = series?.kind === "line";
+      const stackedBarDefault =
+        semantic.grouping !== "clustered" && series?.kind === "bar"
+          ? (style?.dataLabelTextColor ?? "#1F2329")
+          : undefined;
+      return {
+        ink: (inkOverride ? ink : undefined) ?? series?.labelColor ?? ink ?? stackedBarDefault,
+        dx: dx / Math.max(1, bounds[2]),
+        dy: (dy - (line ? flipDy : 0)) / Math.max(1, bounds[3]),
+        flip: line ? flip : undefined,
+      };
+    }),
+  );
+}
+
+export function mapChartElement(el: ChartElement, style?: TemplateChartStyle): ChartExportModel {
   const semantic = categoricalChartModel(el);
   const categories = semantic.categories;
   const values = semantic.series.map((series) => series.values);
-  const legend = resolveChartLegend(el.legend);
-  const secondarySeries = semantic.series.filter((s) => s.axis === "secondary");
-  const secondaryScale = secondarySeries.length
-    ? alignedSecondaryScale(
-        secondarySeries.flatMap((s) => s.values),
-        semantic.scale,
-      )
-    : undefined;
+  const { density, scale, labelPlan, layout, legend, secondaryScale, primaryAxisFormatCode, secondaryAxisFormatCode } =
+    chartFrame(semantic, {
+      ...el,
+      style,
+      title: chartTitle(el),
+    });
+  const staggers = buildExportStaggers(semantic, labelPlan, el.bounds, style);
   const dataLabelFormatCode = chartNumberFormatCode(Math.max(0, ...values.map((v) => seriesDecimals(v))));
-  const series: ChartExportSeries[] = semantic.series.map((item, index) => ({
-    name: item.name,
-    labels: categories,
-    values: item.values,
-    pptxType: item.kind,
-    axis: item.axis,
-    color: chartSwatch(el, index),
-    formatCode: chartNumberFormatCode(seriesDecimals(item.values)),
-    gradient: seriesGradient(el, index),
-  }));
+  const series: ChartExportSeries[] = semantic.series.map((item, index) => {
+    const color = chartSwatch(el, index);
+    return {
+      name: item.name,
+      labels: categories,
+      values: item.values,
+      ...(item.missing ? { missing: item.missing } : {}),
+      pptxType: item.kind,
+      axis: item.axis,
+      color,
+      ...(item.formatCode ? { explicitFormat: true } : {}),
+      formatCode: item.formatCode ?? chartNumberFormatCode(seriesDecimals(item.values)),
+      ...(item.lineStyle ? { lineStyle: item.lineStyle } : {}),
+      ...(item.pointColors ? { pointColors: item.pointColors } : {}),
+      labelColor: stackedBarLabelColor(item, semantic.grouping, semantic.orientation, color, density, style),
+      gradient: seriesGradient(el, index),
+    };
+  });
   const pptxType = semantic.kind;
-  // A gradient bar series paints one fill across its bars, so it skips the per-point colours
-  // pptxgenjs writes for a single series. Single-series horizontal bars share the same
-  // per-category color spread as vertical columns and the native canvas painter.
   const perCategoryColors = pptxType === "bar" && semantic.series.length === 1 && !series[0]?.gradient;
   const sliced = pptxType === "pie" || pptxType === "doughnut";
   const colors = sliced
     ? categories.map((_, i) => chartSwatch(el, i, categories.length))
     : perCategoryColors
-      ? // One series is one color. Passing the category count made later bars
-        // look like extra series and pull CHART_PALETTE (amber/green) even
-        // when the author set a single fill.
-        categories.map((_, i) => chartSwatch(el, i, 1))
+      ? categories.map((_, i) => chartSwatch(el, i, 1))
       : series.map((_, s) => chartSwatch(el, s, series.length));
-  const primaryValues = semantic.series
-    .filter((series) => series.axis === "primary")
-    .flatMap((series) => series.values);
-  const secondaryValues = secondarySeries.flatMap((s) => s.values);
-  // A percent-stacked axis paints whole percentages, so its left reserve is sized from them.
-  const widestTickLabel = widestTickText(semantic.scale, semantic.grouping === "percentStacked");
-  const secondaryTickLabels = secondaryScale
-    ? secondaryScale.ticks.map((t) => formatChartValue(t, secondaryScale.tickDecimals))
-    : undefined;
-  const widestSecondaryTickLabel = secondaryTickLabels?.reduce(
-    (best, label) => (label.length > best.length ? label : best),
-    "0",
-  );
-  const widestCategoryLabel = categories.reduce(
-    (best, label) => (String(label).length > best.length ? String(label) : best),
-    "",
-  );
-  const legendItems = sliced ? categories : series.map((series) => series.name);
-  const bounds = el.bounds;
-  const layout = chartLayout(
-    { w: bounds[2], h: bounds[3] },
-    {
-      title: chartTitle(el) ?? "",
-      legend,
-      legendItems,
-      widestTickLabel,
-      widestCategoryLabel,
-      categoryCount: Math.max(1, categories.length),
-      hasSecondaryAxis: Boolean(secondaryScale),
-      widestSecondaryTickLabel,
-      axis: el.axis,
-      reserveBelowLabel:
-        !sliced && semantic.orientation !== "horizontal" && (semantic.scale.min < 0 || (secondaryScale?.min ?? 0) < 0),
-    },
-  );
+  const resolvedScale = scale ?? semantic.scale;
   return {
     pptxType,
+    density: { ...density, staggers },
     grouping: semantic.grouping,
     barDir: pptxType === "bar" ? (semantic.orientation === "horizontal" ? "bar" : "col") : undefined,
     categories,
+    ...(semantic.categoryLevels ? { categoryLevels: semantic.categoryLevels } : {}),
     series,
     colors,
-    scale: semantic.scale,
+    scale: resolvedScale,
     secondaryScale,
-    valueMax: semantic.scale.max,
-    primaryValueMax: semantic.scale.max,
+    primaryAxisFormatCode: primaryAxisFormatCode ?? dataLabelFormatCode,
+    secondaryAxisFormatCode,
+    valueMax: resolvedScale.max,
+    primaryValueMax: resolvedScale.max,
     secondaryValueMax: secondaryScale?.max,
     title: chartTitle(el),
     legend,
-    showLegend: legend.show,
+    // Include an implicit top legend in the same geometry pass as an explicit one.
+    showLegend: legend.show && (el.legend !== undefined || legend.position === "top"),
     showValue: el.labels !== false,
     dataLabelFormatCode,
     perCategoryColors,

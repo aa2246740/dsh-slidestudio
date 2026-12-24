@@ -43,6 +43,7 @@ export type SliceToolName = (typeof SLICE_TOOL_NAMES)[number];
 export type SliceSessionBinding = {
   readonly version: 1;
   readonly dshSessionId: string;
+  readonly attached?: true;
   readonly projectRoot: string;
   readonly design: DesignDirective;
   readonly provider: { readonly providerId: string; readonly modelId: string };
@@ -76,6 +77,7 @@ export type SlicePhase =
   | { readonly kind: "awaiting-project" }
   | { readonly kind: "generating"; readonly lastTool: string }
   | { readonly kind: "page-ready"; readonly cover: PageEvidence }
+  | { readonly kind: "complete"; readonly pageCount: 0; readonly cover?: never }
   | { readonly kind: "complete"; readonly cover: PageEvidence; readonly pageCount: number }
   | { readonly kind: "paused"; readonly detail: string }
   | { readonly kind: "failed"; readonly error: SliceError };

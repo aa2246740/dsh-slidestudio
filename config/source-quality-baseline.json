@@ -304,7 +304,7 @@
         "parseTextContent#1": 90,
         "normalizeCanvasElement#1": 56,
         "expandOfficialRecipeItem#1": 81,
-        "callback#20": 95,
+        "callback#17": 95,
         "parseElement#1": 49
       }
     },
@@ -395,12 +395,12 @@
       }
     },
     "packages/dsh-slides-host/src/routes.ts": {
-      "lines": 1129,
+      "lines": 1147,
       "functions": {
-        "reviewScopeEntryFrom#1": 25,
+        "callback#11": 177,
+        "callback#19": 29,
         "requestGuardFailure#1": 23,
-        "callback#9": 192,
-        "callback#17": 30
+        "reviewScopeEntryFrom#1": 25
       }
     },
     "packages/dsh-slides-host/src/slice-session.ts": {
@@ -602,7 +602,7 @@
         "normalizeCanvasElement#1": 59,
         "normalizeChartInput#1": 24,
         "expandOfficialRecipeItem#1": 81,
-        "callback#21": 92,
+        "callback#18": 92,
         "parseElement#1": 46
       }
     },

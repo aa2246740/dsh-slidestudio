@@ -127,6 +127,34 @@ describe("chart semantics", () => {
     );
   });
 
+  it("isolates primary scale from secondary series and preserves explicit formatCode", () => {
+    const chart = {
+      data: {
+        cols: ["区域", "总量", "同比"],
+        rows: [
+          ["华东", 1200, -0.06],
+          ["华南", 1850, 0.28],
+        ],
+      },
+      series: [
+        { type: "bar", name: "总量", encode: { x: "区域", y: "总量" }, formatCode: "#,##0" },
+        {
+          type: "line",
+          name: "同比",
+          encode: { x: "区域", y: "同比" },
+          axis: "secondary",
+          formatCode: "0%",
+        },
+      ],
+    } as Pick<ChartElement, "data" | "series">;
+
+    const model = categoricalChartModel(chart);
+    assert.equal(model.scale.min, 0, "副轴负同比不得把主轴拉到 0 以下");
+    assert.ok(1850 / model.scale.max <= 0.6 && model.scale.max < 4200);
+    assert.equal(model.series[0]?.formatCode, "#,##0");
+    assert.equal(model.series[1]?.formatCode, "0%");
+  });
+
   it("keeps a derived cash-flow subtotal on the opening-cash baseline", () => {
     const chart = {
       data: {

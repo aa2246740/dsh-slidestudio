@@ -23,6 +23,7 @@ import type {
 
 const BINDING_REL = path.join("_agent", "slice-session.v1.json");
 const SLICES_DIR = path.join("output", "dsh-slices");
+const PROJECT_DIRS = [SLICES_DIR, "projects", "output"];
 
 export function bindingPath(projectRoot: string): string {
   return path.join(projectRoot, BINDING_REL);
@@ -85,22 +86,40 @@ export class SliceSessionStore {
 
   rebuild(): Map<string, SliceSessionBinding> {
     const index = new Map<string, SliceSessionBinding>();
-    const root = this.slicesRoot();
-    if (!fs.existsSync(root)) return index;
-    for (const name of fs.readdirSync(root)) {
-      const projectRoot = path.join(root, name);
-      const file = bindingPath(projectRoot);
-      if (!fs.existsSync(file)) continue;
-      try {
-        const binding = JSON.parse(fs.readFileSync(file, "utf8")) as SliceSessionBinding;
-        if (typeof binding.dshSessionId === "string" && binding.dshSessionId) {
+    for (const directory of PROJECT_DIRS) {
+      const parent = path.resolve(this.workspaceRoot, directory);
+      if (!fs.lstatSync(parent, { throwIfNoEntry: false })?.isDirectory()) continue;
+      if (fs.realpathSync(parent) !== path.join(fs.realpathSync(this.workspaceRoot), directory)) continue;
+      for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const projectRoot = path.join(parent, entry.name);
+        const file = bindingPath(projectRoot);
+        try {
+          if (
+            !fs.lstatSync(path.dirname(file), { throwIfNoEntry: false })?.isDirectory() ||
+            !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()
+          )
+            continue;
+          const binding = JSON.parse(fs.readFileSync(file, "utf8")) as SliceSessionBinding;
+          if (directory !== SLICES_DIR && binding.attached !== true) continue;
+          if (
+            typeof binding.dshSessionId !== "string" ||
+            !binding.dshSessionId ||
+            this.resolveRoot(binding) !== projectRoot ||
+            index.has(binding.dshSessionId)
+          )
+            continue;
+          if (binding.attached) {
+            const run = path.join(projectRoot, "_agent", "presentation-run.v1.json");
+            if (!fs.lstatSync(run).isFile()) continue;
+            const persisted = JSON.parse(fs.readFileSync(run, "utf8"));
+            if (persisted.sessionId !== binding.dshSessionId || persisted.projectRoot !== projectRoot) continue;
+          }
           index.set(binding.dshSessionId, binding);
+        } catch {
+          // A corrupt sibling must not prevent the other projects from loading.
+          continue;
         }
-      } catch (error) {
-        console.warn(
-          `[dsh-slides-host] skipping corrupt session binding ${file}:`,
-          error instanceof Error ? error.message : error,
-        );
       }
     }
     return index;
@@ -117,6 +136,38 @@ export class SliceSessionStore {
 
   resolveRoot(binding: SliceSessionBinding): string {
     return path.resolve(this.workspaceRoot, binding.projectRoot);
+  }
+
+  /** Only direct children of the persistent project collections are restart-discoverable. */
+  existingRoot(raw: string): string | undefined {
+    if (!raw.trim() || raw.includes("\0") || raw.split(/[\\/]/).includes("..")) return;
+    try {
+      const base = path.resolve(this.workspaceRoot);
+      const candidate = path.resolve(base, raw);
+      const root = fs.existsSync(candidate) ? candidate : path.resolve(base, "output", raw);
+      if (!PROJECT_DIRS.includes(path.relative(base, path.dirname(root)))) return;
+      if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
+      const expected = path.join(fs.realpathSync(base), path.relative(base, root));
+      return fs.realpathSync(root) === expected ? root : undefined;
+    } catch {
+      return;
+    }
+  }
+
+  attachProject(root: string, dshSessionId: string, provider: SliceSessionBinding["provider"]): SliceSessionBinding {
+    const index = this.index();
+    const binding: SliceSessionBinding = {
+      version: 1,
+      dshSessionId,
+      attached: true,
+      projectRoot: path.relative(this.workspaceRoot, root),
+      provider,
+      design: { kind: "self-directed" },
+      createdAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(bindingPath(root), JSON.stringify(binding, null, 2) + "\n", { flag: "wx" });
+    index.set(dshSessionId, binding);
+    return binding;
   }
 
   openProject(input: {
@@ -200,23 +251,29 @@ export class SliceSessionStore {
     let title = "";
     let pageCount = 0;
     let deckSha256 = "";
-    if (fs.existsSync(path.join(root, "deck.pptd"))) {
-      const project = loadProject(root);
-      title = project.presentation.title ?? "";
+    if (binding.attached || fs.existsSync(path.join(root, "deck.pptd"))) {
       try {
-        const runtime = readSliceRuntimeFile(root);
-        const brief = typeof runtime.brief === "string" ? runtime.brief : "";
-        title = displayDeckTitle(title, brief);
+        const project = loadProject(root);
+        title = project.presentation.title ?? "";
+        try {
+          const runtime = readSliceRuntimeFile(root);
+          const brief = typeof runtime.brief === "string" ? runtime.brief : "";
+          title = displayDeckTitle(title, brief);
+        } catch {
+          title = displayDeckTitle(title, "");
+        }
+        pageCount = project.pages.length;
+        deckSha256 = stableSha256({
+          title,
+          pages: project.pages.map((page) => page.path),
+        });
       } catch {
-        title = displayDeckTitle(title, "");
+        // A damaged manifest must not take down session inspection for every deck.
       }
-      pageCount = project.pages.length;
-      deckSha256 = stableSha256({
-        title,
-        pages: project.pages.map((page) => page.path),
-      });
     }
-    const phase = this.derivePhase(binding, root, pageCount);
+    const phase = binding.attached
+      ? this.attachedPhase(binding, root, pageCount, Boolean(deckSha256))
+      : this.derivePhase(binding, root, pageCount);
     const error = readCurrentAgentError(root);
     const wait = readRateLimitWait(root);
     const classified = error ? classifyAgentError({ code: error.code, message: error.detail }) : undefined;
@@ -230,6 +287,50 @@ export class SliceSessionStore {
     };
   }
 
+  /** Cover evidence shared by generated and attached decks; identical fields, one builder. */
+  private pageEvidence(
+    binding: SliceSessionBinding,
+    root: string,
+    facts: NonNullable<ReturnType<typeof readRunLedger>>["facts"],
+    last: RevisionFact,
+  ): PageEvidence {
+    const rasterDir = path.join(root, "_agent", "rasters");
+    const rasterFiles = fs.existsSync(rasterDir)
+      ? fs.readdirSync(rasterDir).filter((name) => name.endsWith(".png"))
+      : [];
+    const rasterFile = pickRasterFile(rasterFiles, last.pageId);
+    const rasterBytes = rasterFile ? fs.readFileSync(path.join(rasterDir, rasterFile)) : Buffer.alloc(0);
+    const rasterSha256 = rasterBytes.length ? crypto.createHash("sha256").update(rasterBytes).digest("hex") : "";
+    const review = [...facts]
+      .reverse()
+      .find((fact) => fact.type === "page.visual-review-recorded" && fact.pageId === last.pageId);
+    return {
+      pageId: last.pageId,
+      revision: last.revision,
+      pageSha256: last.pageSha256,
+      rasterSha256,
+      rasterUrl: `/slides/raster/${binding.dshSessionId}/${last.pageId}`,
+      reviewVerdict: review?.type === "page.visual-review-recorded" ? review.verdict : "missing",
+      layoutStatus: "unavailable",
+    };
+  }
+
+  /**
+   * Imported decks are ready to edit once their pages load. This makes no
+   * claim about composition or visual review on the agent's behalf.
+   */
+  private attachedPhase(binding: SliceSessionBinding, root: string, pageCount: number, loaded: boolean): SlicePhase {
+    const error = readCurrentAgentError(root);
+    if (loaded && !pageCount) return error ? phaseFromError(error) : { kind: "complete", pageCount: 0 };
+    const ledger = readRunLedger(root);
+    const last = ledger ? pickCoverRevision(ledger.facts) : undefined;
+    if (!ledger || !last || pageCount < 1) {
+      if (error) return phaseFromError(error);
+      return { kind: "generating", lastTool: lastHandsTool(root) ?? "open_project" };
+    }
+    const cover = this.pageEvidence(binding, root, ledger.facts, last);
+    return error ? phaseFromError(error) : { kind: "complete", cover, pageCount };
+  }
   private derivePhase(binding: SliceSessionBinding, root: string, pageCount: number): SlicePhase {
     const ledger = readRunLedger(root);
     const lastTool = lastHandsTool(root) ?? "open_project";
@@ -243,25 +344,7 @@ export class SliceSessionStore {
       if (error) return phaseFromError(error);
       return { kind: "generating", lastTool };
     }
-    const rasterDir = path.join(root, "_agent", "rasters");
-    const rasterFiles = fs.existsSync(rasterDir)
-      ? fs.readdirSync(rasterDir).filter((name) => name.endsWith(".png"))
-      : [];
-    const rasterFile = pickRasterFile(rasterFiles, last.pageId);
-    const rasterBytes = rasterFile ? fs.readFileSync(path.join(rasterDir, rasterFile)) : Buffer.alloc(0);
-    const rasterSha256 = rasterBytes.length ? crypto.createHash("sha256").update(rasterBytes).digest("hex") : "";
-    const review = [...ledger.facts]
-      .reverse()
-      .find((fact) => fact.type === "page.visual-review-recorded" && fact.pageId === last.pageId);
-    const cover: PageEvidence = {
-      pageId: last.pageId,
-      revision: last.revision,
-      pageSha256: last.pageSha256,
-      rasterSha256,
-      rasterUrl: `/slides/raster/${binding.dshSessionId}/${last.pageId}`,
-      reviewVerdict: review?.type === "page.visual-review-recorded" ? review.verdict : "missing",
-      layoutStatus: "unavailable",
-    };
+    const cover = this.pageEvidence(binding, root, ledger.facts, last);
     const composed = inspectRunLedger(root).composed;
     const lastLoaded = fs.existsSync(path.join(root, "deck.pptd")) ? loadProject(root).pages.at(-1) : undefined;
     const closerOk = !lastLoaded || pageCount < 2 || pageHasReadableCopy({ elements: lastLoaded.page.elements });

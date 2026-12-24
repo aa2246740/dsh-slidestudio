@@ -115,7 +115,7 @@ function lineStroke(border) {
   return {
     color: escapeHtmlText(border?.color || "#111111"),
     width: typeof stroke === "number" && Number.isFinite(stroke) && stroke >= 0 ? stroke : 2,
-    dash: style === "dash" ? "12 8" : style === "dot" ? "2 6" : "",
+    dash: style === "dash" ? "12 8" : style === "dashed" ? "6 4" : style === "dot" || style === "dotted" ? "2 6" : "",
   };
 }
 

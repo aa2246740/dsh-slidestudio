@@ -46,6 +46,14 @@ export type TextContent = {
   backgroundColor?: Color;
   lineHeight?: number;
   letterSpacing?: number;
+  /** Optional text box padding `[top, right, bottom, left]` in PPTD px (0..48). */
+  padding?: [number, number, number, number];
+  /** Optional space after each paragraph in PPTD px (0..72). */
+  paragraphSpacing?: number;
+  /** Optional hanging indent in PPTD px (0..72). */
+  hangingIndent?: number;
+  /** Optional BCP-47 language tag (e.g. `"zh-CN"`). */
+  lang?: string;
   align?: [string, string];
   wrap?: boolean;
   list?: "bullet" | "number";
@@ -171,10 +179,72 @@ export type TableElement = ElementBase & {
   rows: TableCell[][];
 };
 
+/** Optional generic chart style overrides. Omitted fields keep defaults. */
+export type TemplateChartStyle = Readonly<{
+  scaleTextAndStrokes?: boolean;
+  barGapWidth?: number;
+  barOverlap?: number;
+  barFillMode?: "preserve" | "vertical-fade";
+  barFadeBottomAlpha?: number;
+  barNoBorder?: boolean;
+  lineWidthPt?: number;
+  lineCap?: "rnd" | "sq" | "flat";
+  lineSmooth?: boolean;
+  markerSymbol?: "circle" | "none" | "square" | "diamond" | "triangle";
+  markerSize?: number;
+  showMajorGridlines?: boolean;
+  roundedCorners?: boolean;
+  hideCategoryTicks?: boolean;
+  categoryAxisLabelPos?: "nextTo" | "low" | "high" | "none";
+  categoryAxisLineWidthPt?: number;
+  categoryAxisLineColor?: string;
+  hideValueAxisLine?: boolean;
+  hideValueAxisLabelsWhenDataLabeled?: boolean;
+  autoValueAxisBounds?: boolean;
+  axisFontPt?: number;
+  dataLabelFontPt?: number;
+  dataLabelBold?: boolean;
+  legendFontPt?: number;
+  axisTextColor?: string;
+  dataLabelTextColor?: string;
+  legendTextColor?: string;
+  legendPos?: "t" | "b" | "l" | "r" | "tr";
+  defaultLegendForMultiSeries?: boolean;
+  autoPlotLayout?: boolean;
+  autoLegendLayout?: boolean;
+  nativeChartTitle?: boolean;
+  titleFontPt?: number;
+  titleBold?: boolean;
+  titleTextColor?: string;
+  radarStyle?: "standard" | "marker" | "filled";
+  radarLineWidthPt?: number;
+  radarMarkerSize?: number;
+  areaFillMode?: "preserve" | "vertical-fade";
+  areaCrossBetween?: "between" | "midCat";
+  transparentChartFrame?: boolean;
+  chartBorderWidthPt?: number;
+  chartBorderColor?: string;
+  fontFamily?: Readonly<{ latin: string; ea: string }>;
+  allowedChartTypes?: readonly string[];
+}>;
+
+/** Optional generic table style overrides. Omitted fields keep defaults. */
+export type TemplateTableStyle = Readonly<{
+  scaleFont?: boolean;
+  fontPt?: number;
+  borderWidthPt?: number;
+  /** Optional vertical cell padding in pt for dense multi-row tables. */
+  cellPaddingYPt?: number;
+}>;
+
 export type ChartData = {
+  /** Optional [parents, leaves] or [groups, parents, leaves], one string per row. Leaves equal the encoded category. */
+  categoryLevels?: string[][];
   cols: string[];
   rows: (number | string | null)[][];
 };
+
+export type ChartSeriesLineStyle = "solid" | "dashed" | "dotted" | "none";
 
 export type ChartSeries = {
   type: string;
@@ -183,6 +253,14 @@ export type ChartSeries = {
   fill?: string | GradientFill;
   /** Combination charts: bind this series to the right-side value axis. */
   axis?: "primary" | "secondary";
+  /** Optional Excel number format code (e.g. `"0.00%"`, `"#,##0"`) for data labels and axis ticks. */
+  formatCode?: string;
+  /** Optional line stroke style: `"solid"`, `"dashed"`, `"dotted"`, or `"none"` (markers only). */
+  lineStyle?: ChartSeriesLineStyle;
+  /** Optional per-category fill colors overriding single-point `<c:dPt>` fills by category index. */
+  pointColors?: Color[];
+  /** Optional series-level data label text color. */
+  labelColor?: Color;
 };
 
 /**
@@ -197,6 +275,8 @@ export type ChartElement = ElementBase & {
   series: ChartSeries[];
   /** Bar grouping; omitted means clustered. Old files never carry it, so they keep their bytes. */
   grouping?: ChartGrouping;
+  /** Gap between bar groups as a percentage of bar width, from 0 to 500. */
+  gapWidth?: number;
   /**
    * Explicit chart swatches. Pie charts map one color to each category;
    * other charts map one color to each series. This keeps canvas and PPTX
@@ -205,10 +285,19 @@ export type ChartElement = ElementBase & {
   colors?: Color[];
   /** Optional opaque chart-area surface. Manual inserts set this so existing slide content does not show through. */
   background?: Fill;
-  title?: string | { text: string };
+  title?: string | { text: string; color?: Color };
   legend?: boolean | Record<string, unknown>;
   labels?: boolean;
-  axis?: { x?: string; y?: string; secondaryY?: string };
+  axis?: {
+    x?: string;
+    y?: string;
+    secondaryY?: string;
+    /** Optional explicit primary/secondary Y-axis bounds overriding automatic scale derivation. */
+    yMin?: number;
+    yMax?: number;
+    secondaryYMin?: number;
+    secondaryYMax?: number;
+  };
 };
 
 export type IconElement = ElementBase & {

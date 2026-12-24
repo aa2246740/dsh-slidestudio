@@ -1,3 +1,5 @@
+import { escapeXml } from "./export-ooxml-xml.js";
+
 /**
  * XML post-passes for slide and chart parts. Every slide part goes through
  * `patchSlideXml`, whether or not the slide has other patches, so a picture can
@@ -69,4 +71,33 @@ function stripDuplicateParagraphProps(xml: string): string {
 /** One slide part, patched or not: font markers split, picture descr dropped, illegal extra a:pPr removed. */
 export function patchSlideXml(xml: string): string {
   return stripDuplicateParagraphProps(dropPictureDescr(splitFontMarkers(xml)));
+}
+
+export type HangingIndentPatch = {
+  slideIndex: number;
+  objectName: string;
+  indentEmu: number;
+};
+
+/** Write `<a:pPr marL="..." indent="-...">` hanging indent onto every paragraph of matching text boxes. */
+export function applyHangingIndentPatches(xml: string, patches: readonly HangingIndentPatch[]): string {
+  if (!patches.length) return xml;
+  const byName = new Map(
+    patches.map((patch) => [escapeXml(patch.objectName), Math.max(0, Math.round(patch.indentEmu))]),
+  );
+  return xml.replace(/<p:sp>[\s\S]*?<\/p:sp>/g, (block) => {
+    const name = block.match(/<p:cNvPr\b[^>]*\bname="([^"]*)"/)?.[1];
+    const emu = name === undefined ? undefined : byName.get(name);
+    if (!emu) return block;
+    return block.replace(/<a:p>([\s\S]*?)<\/a:p>/g, (_full, body: string) => {
+      if (/^<a:pPr\b/.test(body)) {
+        const updated = body.replace(/^<a:pPr\b([^>]*?)(\/?)>/, (_m, attrs: string, selfClose: string) => {
+          const cleaned = attrs.replace(/\s+(?:marL|indent)="[^"]*"/g, "");
+          return `<a:pPr${cleaned} marL="${emu}" indent="-${emu}"${selfClose}>`;
+        });
+        return `<a:p>${updated}</a:p>`;
+      }
+      return `<a:p><a:pPr marL="${emu}" indent="-${emu}"/>${body}</a:p>`;
+    });
+  });
 }

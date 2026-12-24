@@ -13,6 +13,7 @@ import {
   type Page,
 } from "@open-slidestudio/pptd-v2";
 import { exportProjectToPptx, type Degradation } from "./export-pptd.js";
+import { findChild } from "./export-ooxml-style-xml.js";
 import { assertPlotAxes } from "./export-chart-xml.js";
 
 const cols = ["类别", "甲", "乙", "丙", "丁"];
@@ -111,7 +112,7 @@ function axisIds(xml: string): string[] {
 }
 
 function labelFormat(ser: string): string | undefined {
-  return ser.match(/<c:dLbls><c:numFmt formatCode="([^"]*)"/)?.[1];
+  return findChild(findChild(ser, "dLbls")?.xml ?? "<c:dLbls/>", "numFmt")?.xml.match(/formatCode="([^"]*)"/)?.[1];
 }
 
 function count(xml: string, tag: string): number {
@@ -204,6 +205,24 @@ describe("export-native: a clustered bar + line chart on the primary axis keeps 
     assert.deepEqual(seriesBlocks(group(exported.chart, "bar")).map(seriesName), ["甲"]);
     assert.deepEqual(seriesBlocks(group(exported.chart, "line")).map(seriesName), ["乙"]);
     assert.deepEqual(exported.degradations, []);
+  });
+
+  it("only implicit combo bars suppress real zero labels, never lines or authored formats", async () => {
+    const data = { cols, rows: [["A", 0, 0, 0, 1], ...rows] };
+    const combo = await exportChart(
+      chart(
+        "zeros",
+        [series("bar", "甲", { formatCode: "0.00_" }), series("line", "乙"), series("bar", "丙")],
+        {},
+        data,
+      ),
+    );
+    const codes = new Map(seriesBlocks(combo.chart).map((ser) => [seriesName(ser), labelFormat(ser)]));
+    assert.equal(codes.get("甲"), "0.00_");
+    assert.equal(codes.get("乙"), "#,##0.0");
+    assert.equal(codes.get("丙"), "#,##0;-#,##0;;");
+    const single = await exportChart(chart("single", [series("bar", "甲")], {}, data));
+    assert.equal(labelFormat(seriesBlocks(single.chart)[0]!), "#,##0");
   });
 
   it("paints bar labels outside the bar end and line labels above the point", async () => {
@@ -301,7 +320,12 @@ describe("export-native: a clustered bar + line chart on the primary axis keeps 
       ],
     };
     const exported = await exportChart(
-      chart("dual-axis", [series("bar", "甲"), series("line", "乙", { axis: "secondary" })], {}, data),
+      chart(
+        "dual-axis",
+        [series("bar", "甲"), series("line", "乙", { axis: "secondary" })],
+        { axis: { yMax: 12.5, secondaryYMin: 0, secondaryYMax: 2.5 } },
+        data,
+      ),
     );
     const bar = axisIds(group(exported.chart, "bar"));
     const line = axisIds(group(exported.chart, "line"));

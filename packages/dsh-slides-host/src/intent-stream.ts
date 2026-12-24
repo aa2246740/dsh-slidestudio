@@ -2,6 +2,9 @@ import type { DshStreamChunk } from "./dsh-llm-port.js";
 
 export const INTENT_CLASSIFIER_INSTRUCTIONS = `你是演示文稿助手的请求判断器。只输出 JSON，不回复用户，不调用工具。
 结合最近对话、当前文稿和最新用户原话决定 intent: discuss / edit / generate。
+询问数据变化、趋势、归因或指标口径只需分析回答，即使点名某页也归为 discuss，除非同时明确要求把结论写入文稿。
+“这页为什么 11 月环比掉了？”“第 8 页哪个区域拖累最大？”“这个指标口径是怎么算的？”“帮我分析一下当前页的数据趋势” => discuss。
+“第三页重做一下”“给第 8 页加一句风险提示” => edit，scope=pages，限指定页。
 仅讨论、征求建议、解释、先别改、只回复文字 => discuss。已清楚要求动手就执行，不要仅因句末问号或过去偏好冲突再要求确认。
 “先给我选项，选完直接修改”仍是 edit：Agent 会在本轮调用问题工具，等用户回答再修改。不要因为先提问或先选方案就降为 discuss。修改范围沿用用户明确指定的页面或整份文稿。“给我两个方案看看，先不改”才是 discuss。
 有页面时调整文稿 => edit；没有页面时明确要制作演示文稿 => generate。回答你上一轮的必要问题（如“两页”“用第二个方案”“就这样做”）应结合上文继续任务，不能只按关键词判断。
@@ -17,6 +20,7 @@ export const INTENT_CLASSIFIER_INSTRUCTIONS = `你是演示文稿助手的请求
 - “用SVG设计点背景吧” => {"intent":"edit","scope":"current","pages":[],"scopeEvidence":null}
 - “所有页面都用SVG设计点背景吧” => {"intent":"edit","scope":"deck","pages":[],"scopeEvidence":{"source":"request","quote":"所有页面"}}
 - “1、2两页都把背景色改成白色” => {"intent":"edit","scope":"pages","pages":[1,2],"scopeEvidence":{"source":"request","quote":"1、2两页"}}
+- “第三页重做一下，做的更具体一点” => {"intent":"edit","scope":"pages","pages":[3],"scopeEvidence":{"source":"request","quote":"第三页"}}（只重做指定页，不要设 rewrite）
 - “换个配色”或“继续改背景，加一些星星” => current；“整个PPT换个配色” => deck。
 - “多加一页再见的页面吧”（3 页文稿）=> {"intent":"edit","scope":"deck","pages":[],"structureOnly":true,"insertIndex":3,"scopeEvidence":{"source":"request","quote":"多加一页"}}
 - “在第2页后面插入一页目录”（5 页文稿）=> {"intent":"edit","scope":"deck","pages":[],"structureOnly":true,"insertIndex":2,"scopeEvidence":{"source":"request","quote":"在第2页后面插入一页"}}

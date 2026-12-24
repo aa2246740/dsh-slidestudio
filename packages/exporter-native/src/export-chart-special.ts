@@ -1,6 +1,6 @@
 /**
  * Waterfall and scatter chart export. Both kinds need native overlays (connector lines,
- * quadrant tints, label plates) on top of a pptxgenjs chart, so they stay out of the
+ * quadrant tints, labels) on top of a pptxgenjs chart, so they stay out of the
  * categorical path in export-pptd.ts. The editor paints the same model and shared layout
  * (`waterfallChartModel`, `scatterChartModel`, `chartLayout`).
  */
@@ -9,6 +9,7 @@ import {
   CHART_TEXT_PX,
   chartLayout,
   formatChartValue,
+  legendCode,
   placeScatterLabels,
   resolveChartLegend,
   scatterChartModel,
@@ -52,25 +53,9 @@ function compositeHex(foreground: string, background: string, transparency: numb
   return `#${component(0)}${component(2)}${component(4)}`.toUpperCase();
 }
 
-type ScatterLabelStyle = { foreground: string; backplate: string; transparency: number };
-
-/**
- * Labels sit above semi-transparent quadrant fills, so the page color alone
- * is not enough for legibility. Pick a direct readable ink when possible and
- * place it on a high-contrast plate to keep that result stable in PowerPoint.
- */
-function readableScatterLabelStyle(underlay: string): ScatterLabelStyle {
-  const dark = "0F172A";
-  const light = "F8FAFC";
-  const darkOnUnderlay = contrastRatio(`#${dark}`, underlay);
-  const lightOnUnderlay = contrastRatio(`#${light}`, underlay);
-  const foreground = darkOnUnderlay >= lightOnUnderlay ? dark : light;
-  const backplate = foreground === dark ? light : dark;
-  const transparency = 12;
-  const effectiveBackplate = compositeHex(`#${backplate}`, underlay, transparency);
-  return contrastRatio(`#${foreground}`, effectiveBackplate) >= 4.5
-    ? { foreground, backplate, transparency }
-    : { foreground, backplate, transparency: 0 };
+/** Compare ink against the composited quadrant without adding a label shape. */
+function readableScatterInk(underlay: string): string {
+  return contrastRatio("#0F172A", underlay) >= contrastRatio("#F8FAFC", underlay) ? "0F172A" : "F8FAFC";
 }
 
 export function mapWaterfallChart(
@@ -136,6 +121,7 @@ export function mapWaterfallChart(
     },
     barDir: "col",
     barGrouping: "stacked",
+    barGapWidthPct: el.gapWidth ?? 50,
     barOverlapPct: 100,
     showLegend: false,
     showValue: false,
@@ -320,6 +306,7 @@ export function mapScatterChart(
     },
     showTitle: false,
     showLegend: resolveChartLegend(el.legend).show,
+    legendPos: legendCode[resolveChartLegend(el.legend).position],
     legendColor: surface.ink,
     legendFontFace: fontFace,
     legendFontSize: Math.round(cssPxToPt(CHART_TEXT_PX.legend) * 100) / 100,
@@ -413,19 +400,6 @@ export function mapScatterChart(
     const underlay = quadrant
       ? compositeHex(`#${quadrant.color}`, surface.background, quadrant.transparency)
       : surface.background;
-    const labelStyle = readableScatterLabelStyle(underlay);
-    const plateLeft = placement.box.left - 3;
-    const plateTop = placement.box.top - 1;
-    const plateWidth = placement.box.right - placement.box.left + 6;
-    const plateHeight = placement.box.bottom - placement.box.top + 5;
-    slide.addShape("roundRect", {
-      x: pxToIn(plateLeft, size[0], layout.w),
-      y: pxToIn(plateTop, size[1], layout.h),
-      w: pxToIn(plateWidth, size[0], layout.w),
-      h: pxToIn(plateHeight, size[1], layout.h),
-      fill: { color: labelStyle.backplate, transparency: labelStyle.transparency },
-      line: { color: labelStyle.backplate, transparency: 100 },
-    });
     slide.addText(placement.label, {
       x: pxToIn(placement.box.left, size[0], layout.w),
       y: pxToIn(placement.box.top, size[1], layout.h),
@@ -434,7 +408,7 @@ export function mapScatterChart(
       fontFace: fontFace,
       fontSize: Math.round(cssPxToPt(CHART_TEXT_PX.scatterLabel) * 100) / 100,
       bold: true,
-      color: labelStyle.foreground,
+      color: readableScatterInk(underlay),
       margin: 0,
       wrap: false,
       fit: "none",

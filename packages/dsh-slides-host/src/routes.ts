@@ -3,6 +3,7 @@ import { assistantIntentHistory, type AssistantIntent, type AssistantIntentInput
 import type { IncomingMessage, ServerResponse } from "node:http";
 import fs from "node:fs";
 import {
+  discussionContext,
   discussionInstruction,
   discussionOnly,
   generationInstruction,
@@ -18,6 +19,7 @@ import {
   inspectProjectExecution,
   readVerifiedDelivery,
   type PresentationRun,
+  type RunInspection,
 } from "@open-slidestudio/presentation-run";
 import { attachmentsStoreDir, MaterialVerificationError, verifySessionMaterials } from "@open-slidestudio/slides-tools";
 import {
@@ -58,6 +60,9 @@ import { attachSessionLive } from "./session-live.js";
 import type { RenderRuntimeSnapshot } from "./runtime-provision.js";
 import { handleRuntimeRoutes } from "./runtime-routes.js";
 import { readJson, sendJson } from "./http-json.js";
+import type { SliceSessionBinding, SliceSessionSnapshot } from "./protocol.js";
+import { sessionForbidden } from "./project-access.js";
+import { handleSessionAttach, type CreateIdleAgent } from "./session-attach.js";
 import {
   materialAttachments,
   materializeTurnAttachments,
@@ -96,6 +101,7 @@ export type SlidesHostRuntime = {
    */
   listModelCatalog?: () => Promise<RuntimeModelCatalog>;
   managedModels?: boolean;
+  createIdleAgent?: CreateIdleAgent;
   createAgent(input: {
     brief: string;
     conversationMode?: "discuss";
@@ -455,6 +461,41 @@ export function handleProductRequest(runtime: SlidesHostRuntime, req: IncomingMe
   return false;
 }
 
+/** Session-scoped routes share one ACL decision before any handler runs. */
+function aclSessionId(pathname: string): string | undefined {
+  for (const pattern of [
+    "/slides/state/:sessionId",
+    "/slides/raster/:sessionId/:pageId",
+    "/slides/sessions/:sessionId/turn",
+    "/slides/sessions/:sessionId/model",
+    "/slides/sessions/:sessionId/events",
+    "/slides/sessions/:sessionId/stop",
+    "/slides/sessions/:sessionId/questions/:questionId",
+  ]) {
+    const hit = match(pathname, pattern);
+    if (hit?.sessionId) return hit.sessionId;
+  }
+  return undefined;
+}
+
+/** Run inspection only discovers deck.pptd. Attached imports can use presentation.pptd too. */
+async function attachedAwareInspection(
+  runtime: SlidesHostRuntime,
+  binding: SliceSessionBinding,
+  snap: SliceSessionSnapshot,
+  inspection: RunInspection,
+): Promise<RunInspection> {
+  if (!binding.attached || inspection.pageCount === snap.project.pageCount) return inspection;
+  const { pages } = loadProject(runtime.store.resolveRoot(binding));
+  const pageOrder = pages.map((page) => path.basename(page.path, ".page"));
+  return {
+    ...inspection,
+    title: snap.project.title,
+    pageCount: pageOrder.length,
+    pageOrder,
+    pages: inspection.pages.filter((page) => pageOrder.includes(page.pageId)),
+  };
+}
 export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMessage, res: ServerResponse): void {
   void (async () => {
     const guardFailure = requestGuardFailure(req);
@@ -464,6 +505,12 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
     }
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const pathname = url.pathname;
+    const principal = String(req.headers["x-slides-principal"] ?? "").trim();
+    const aclSession = aclSessionId(pathname);
+    if (aclSession && sessionForbidden(runtime, aclSession, principal)) {
+      sendJson(res, 403, { error: "forbidden" });
+      return;
+    }
     if (await handleRuntimeRoutes(runtime, req, res, url, { match })) return;
     if (req.method === "POST" && pathname === "/slides/providers") {
       try {
@@ -597,7 +644,12 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
       let inspection = undefined;
       if (binding) {
         runtime.presentation.hydrate(boundRoot!);
-        inspection = await runtime.presentation.inspect(sessionId);
+        inspection = await attachedAwareInspection(
+          runtime,
+          binding,
+          snap,
+          await runtime.presentation.inspect(sessionId),
+        );
       }
       const root = boundRoot;
       const wait = root ? readRateLimitWait(root) : undefined;
@@ -645,6 +697,10 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
       const body = await readJson(req);
       const text = String(body.text || "").trim();
       const sessionId = String(body.sessionId || "");
+      if (sessionId && sessionForbidden(runtime, sessionId, principal)) {
+        sendJson(res, 403, { error: "forbidden" });
+        return;
+      }
       const binding = runtime.store.bindingFor(sessionId);
       if (!text || text.length > 20_000) {
         sendJson(res, 400, { error: "需要有效文稿会话与消息内容" });
@@ -722,6 +778,10 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
         history: assistantIntentHistory(projectRoot),
       });
       sendJson(res, 200, { ok: true, ...plan });
+      return;
+    }
+    if (req.method === "POST" && pathname === "/slides/sessions/attach") {
+      await handleSessionAttach({ runtime, req, res, principal });
       return;
     }
     if (req.method === "POST" && pathname === "/slides/sessions") {
@@ -977,7 +1037,7 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
       }
       let userMessage: ConversationMessage | undefined;
       const instruction = discuss
-        ? discussionInstruction(text, String(body.context || "").slice(0, 3000))
+        ? discussionInstruction(text, discussionContext(binding ? runtime.store.resolveRoot(binding) : undefined, body))
         : body.conversationMode === "generate"
           ? generationInstruction(text)
           : text;

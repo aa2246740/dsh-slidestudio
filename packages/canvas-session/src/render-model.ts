@@ -28,6 +28,7 @@ import {
   type ShapeElement,
   type SmartArtMeta,
   type TableElement,
+  type TemplateTableStyle,
   type Theme,
   type TextContent,
   type TextElement,
@@ -59,7 +60,13 @@ export type RenderInherited = {
 /** The stored text of a page-number field, which the editor edits while `text`/`runs` show the number. */
 export type RenderEdit = { text: string; runs: RichTextRun[] };
 
-export type RenderElement = {
+/** Projection only. These styles never enter PPTD, selection or undo snapshots. */
+export type TemplateRenderStyles = Readonly<{
+  templateChartStyle?: ChartRenderFields["templateChartStyle"];
+  templateTableStyle?: TemplateTableStyle;
+}>;
+
+export type RenderElement = TemplateRenderStyles & {
   id: string;
   type: string;
   bounds: Bounds;
@@ -83,6 +90,10 @@ export type RenderElement = {
   /** East Asian face of the pair, for the font menu. */
   fontEastAsian?: string;
   letterSpacing?: number;
+  padding?: TextContent["padding"];
+  paragraphSpacing?: number;
+  hangingIndent?: number;
+  lang?: string;
   lineHeight?: number;
   align?: [string, string];
   list?: "bullet" | "number";
@@ -120,10 +131,12 @@ export type RenderElement = {
     align?: [string, string];
   }[][];
   columnWidths?: number[];
+  rowHeights?: number[];
   chart?: boolean;
   chartTitle?: string;
+  chartTitleColor?: string;
   chartType?: string;
-  chartData?: { cols: string[]; rows: (number | string | null)[][] };
+  chartData?: ChartElement["data"];
   chartSeries?: ChartSeries[];
   chartLegend?: boolean | Record<string, unknown>;
   chartBackgroundCss?: string;
@@ -146,7 +159,8 @@ export type RenderElement = {
   smartArt?: SmartArtMeta;
   shadow?: RenderShadow;
   chartLabels?: boolean;
-  chartAxis?: { x?: string; y?: string; secondaryY?: string };
+  chartAxis?: ChartElement["axis"];
+  gapWidth?: ChartRenderFields["gapWidth"];
   chartGrouping?: ChartRenderFields["chartGrouping"];
 };
 
@@ -187,8 +201,58 @@ function cssRuns(runs: RichTextRun[], theme: Theme | undefined): RichTextRun[] {
   }));
 }
 
+function renderTableElement(
+  base: RenderElement,
+  tb: TableElement,
+  theme: Theme | undefined,
+  styles: TemplateRenderStyles | undefined,
+  pageElements: Parameters<typeof resolveTableFontPair>[1],
+): RenderElement {
+  return {
+    ...base,
+    table: true,
+    ...(styles?.templateTableStyle ? { templateTableStyle: styles.templateTableStyle } : {}),
+    fontFamily: fontCss(resolveTableFontPair(theme, pageElements)),
+    columnWidths: tb.columnWidths,
+    rowHeights: tb.rowHeights,
+    tableRows: tb.rows.map((row) =>
+      row.map((c) => ({
+        text: c.text ?? "",
+        bold: c.bold,
+        // The export's text colour and solid fill, so the editor paints the same hex.
+        color: tableCellTextHex(c.color, theme),
+        fill: tableCellSolidHex(c.fill, theme),
+        rowSpan: c.rowSpan,
+        colSpan: c.colSpan,
+        align: c.align,
+      })),
+    ),
+  };
+}
+
+function renderChartElement(
+  base: RenderElement,
+  chart: ChartElement,
+  theme: Theme | undefined,
+  styles: TemplateRenderStyles | undefined,
+): RenderElement {
+  const fields = chartRenderFields(chart, theme, styles?.templateChartStyle);
+  const chartSeries = fields.chartSeries.map((series) => ({
+    ...series,
+    ...(series.labelColor ? { labelColor: toCssColor(series.labelColor, theme) } : {}),
+    ...(series.pointColors
+      ? {
+          pointColors: series.pointColors.map((color) => (color ? toCssColor(color, theme) : "")),
+        }
+      : {}),
+  }));
+  const chartTitleColor =
+    typeof chart.title === "object" && chart.title?.color ? toCssColor(chart.title.color, theme) : undefined;
+  return { ...base, ...fields, chartTitleColor, chartSeries };
+}
+
 /** Snapshot for thumbnails / play / native DOM canvas: pure data, no DOM. */
-export function renderModel(session: CanvasSession) {
+export function renderModel(session: CanvasSession, styles?: TemplateRenderStyles) {
   const { page, theme } = paintColors(paintedBody(session), session.project.presentation.theme);
   const size = session.project.presentation.size;
   const { backgroundCss, backgroundImage } = renderPageSurface(page, size, theme);
@@ -230,6 +294,10 @@ export function renderModel(session: CanvasSession) {
         fontLatin: st.fontFamily.latin,
         fontEastAsian: st.fontFamily.ea,
         letterSpacing: st.letterSpacing,
+        ...(st.padding ? { padding: st.padding } : {}),
+        ...(st.paragraphSpacing !== undefined ? { paragraphSpacing: st.paragraphSpacing } : {}),
+        ...(st.hangingIndent !== undefined ? { hangingIndent: st.hangingIndent } : {}),
+        ...(st.lang ? { lang: st.lang } : {}),
         lineHeight: st.lineHeight,
         align: st.align,
         underline: st.underline,
@@ -261,28 +329,10 @@ export function renderModel(session: CanvasSession) {
       };
     }
     if (e.elementType === "table") {
-      const tb = e as TableElement;
-      return {
-        ...base,
-        table: true,
-        fontFamily: fontCss(resolveTableFontPair(theme, page.elements)),
-        columnWidths: tb.columnWidths,
-        tableRows: tb.rows.map((row) =>
-          row.map((c) => ({
-            text: c.text ?? "",
-            bold: c.bold,
-            // The export's text colour and solid fill, so the editor paints the same hex.
-            color: tableCellTextHex(c.color, theme),
-            fill: tableCellSolidHex(c.fill, theme),
-            rowSpan: c.rowSpan,
-            colSpan: c.colSpan,
-            align: c.align,
-          })),
-        ),
-      };
+      return renderTableElement(base, e as TableElement, theme, styles, page.elements);
     }
     if (e.elementType === "chart") {
-      return { ...base, ...chartRenderFields(e as ChartElement, theme) };
+      return renderChartElement(base, e as ChartElement, theme, styles);
     }
     if (e.elementType === "line") {
       const ln = e as LineElement;
@@ -339,7 +389,7 @@ export function renderModel(session: CanvasSession) {
 }
 
 /** List all pages' render models for thumbnails (read-only projection). Thumbnails always show pages. */
-export function renderAllPages(session: CanvasSession) {
+export function renderAllPages(session: CanvasSession, styles?: TemplateRenderStyles) {
   const saved = session.pageIndex;
   const savedSurface = session.surface;
   const out = [];
@@ -347,7 +397,7 @@ export function renderAllPages(session: CanvasSession) {
   try {
     for (let i = 0; i < session.project.pages.length; i++) {
       session.pageIndex = i;
-      out.push(renderModel(session));
+      out.push(renderModel(session, styles));
     }
   } finally {
     session.pageIndex = saved;

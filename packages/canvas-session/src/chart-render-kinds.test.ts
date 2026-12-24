@@ -55,7 +55,12 @@ describe("canvas-session render model carries the chart kinds the editor paints"
         background: { type: "solid", color: "#FFFFFF" },
         elements: [
           chart("radar", [{ type: "radar", encode: { x: "类别" } }]),
-          chart("stacked", [{ type: "bar", encode: { x: "类别" } }], { grouping: "stacked" }),
+          chart("stacked", [{ type: "bar", encode: { x: "类别" } }], {
+            grouping: "stacked",
+            gapWidth: 275,
+            axis: { yMin: 1, yMax: 120 },
+            legend: { position: "topRight" },
+          }),
           chart("doughnut", [{ type: "doughnut", name: "甲", encode: { x: "类别", y: "甲" } }]),
           chart("gradient", [{ type: "bar", name: "甲", encode: { x: "类别", y: "甲" }, fill: gradient }]),
         ] as Page["elements"],
@@ -68,6 +73,9 @@ describe("canvas-session render model carries the chart kinds the editor paints"
       assert.equal(byId.get("radar")?.chartType, "radar");
       assert.equal(byId.get("radar")?.chartGrouping, "clustered");
       assert.equal(byId.get("stacked")?.chartType, "bar");
+      assert.equal(byId.get("stacked")?.gapWidth, 275);
+      assert.deepEqual(byId.get("stacked")?.chartAxis, { yMin: 1, yMax: 120 });
+      assert.deepEqual(byId.get("stacked")?.chartLegend, { position: "topRight" });
       assert.equal(byId.get("stacked")?.chartGrouping, "stacked");
       assert.equal(byId.get("doughnut")?.chartType, "doughnut");
       assert.deepEqual(byId.get("gradient")?.chartSeries?.[0]?.fill, gradient);

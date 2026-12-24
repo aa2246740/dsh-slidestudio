@@ -111,6 +111,26 @@ export class SessionCommands {
     return { design, snapshotDesign };
   }
 
+  /**
+   * Open a routed runtime without enqueueing a prompt. Session attach uses it
+   * to stand an imported deck up as idle; dispose tears it down on rollback.
+   */
+  async createIdleAgent(sessionId: string, selection: { provider?: string; model?: string; reasoningEffort?: string }) {
+    const { dshHome, models } = this.deps;
+    assertHubProduceGatesReady(this.deps.workspaceRoot);
+    this.deps.bindGrokProduce();
+    const { route, model, catalog } = await this.routeFor(selection.provider, selection.model);
+    const provider = models.capabilityProvider(route.provider, model, true, catalog);
+    const effort = reasoningEffortForModel(dshHome, route.provider, model, selection.reasoningEffort, catalog);
+    await this.deps.manager.open(sessionId, this.specFor(provider, effort));
+    return {
+      provider,
+      editorBaseUrl: this.deps.editorBaseUrl,
+      dispose: async () => {
+        await this.deps.manager.stop(sessionId, 0);
+      },
+    };
+  }
   async createAgent(input: CreateInput): Promise<{ sessionId: string; projectPath?: string }> {
     const { store, dataRoot, dshHome, models } = this.deps;
     await this.assertCreateReady(input.conversationMode);

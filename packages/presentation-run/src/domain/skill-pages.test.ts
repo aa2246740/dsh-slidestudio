@@ -106,3 +106,50 @@ describe("canonical write_page text style", () => {
     assert.equal(number?.content?.fontSize, 22);
   });
 });
+
+it("retains nested category levels and typography through loose page conversion", () => {
+  const categoryLevels = [
+    ["North", "South"],
+    ["Q1", "Q1"],
+  ];
+  const page = parseSkillPage({
+    id: "groups",
+    elements: [
+      {
+        elementType: "chart",
+        bounds: [40, 120, 600, 320],
+        chart: {
+          rows: [
+            ["Q1", 2],
+            ["Q1", 3],
+          ],
+          categoryLevels,
+          encode: { x: "Quarter", y: "Units" },
+          series: [{ type: "line", lineStyle: "dotted", formatCode: "#,##0" }],
+        },
+        axis: { yMin: 0, yMax: 5 },
+      },
+      {
+        elementType: "text",
+        bounds: [40, 20, 600, 80],
+        content: {
+          text: "A\nB",
+          padding: [1, 2, 3, 4],
+          paragraphSpacing: 6,
+          hangingIndent: 16,
+          lang: "zh-CN",
+        },
+      },
+    ],
+  });
+  const chart = page?.elements[0] as import("@open-slidestudio/pptd-v2").ChartElement;
+  const text = page?.elements[1] as import("@open-slidestudio/pptd-v2").TextElement;
+  assert.deepEqual(chart.data.categoryLevels, categoryLevels);
+  assert.deepEqual(chart.axis, { yMin: 0, yMax: 5 });
+  assert.equal(chart.series[0]?.lineStyle, "dotted");
+  assert.equal(chart.series[0]?.formatCode, "#,##0");
+  assert.deepEqual(text.content.padding, [1, 2, 3, 4]);
+  assert.equal(text.content.paragraphSpacing, 6);
+  assert.equal(text.content.hangingIndent, 16);
+  assert.equal(text.content.lang, "zh-CN");
+});

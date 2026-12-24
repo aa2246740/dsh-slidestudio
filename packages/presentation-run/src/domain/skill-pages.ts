@@ -8,9 +8,7 @@ import path from "node:path";
 import { writeFileAtomic } from "./atomic-file.js";
 import type {
   Bounds,
-  ChartData,
   ChartElement,
-  ChartSeries,
   ExhibitRole,
   Fill,
   LayoutRole,
@@ -23,7 +21,14 @@ import type {
   TextContent,
   TextElement,
 } from "@open-slidestudio/pptd-v2";
-import { isCanonicalWritePageArgs, unescapePlainText } from "@open-slidestudio/pptd-v2";
+import {
+  isCanonicalWritePageArgs,
+  skillChartAxis,
+  skillChartData,
+  skillChartSeries,
+  skillTypography,
+  unescapePlainText,
+} from "@open-slidestudio/pptd-v2";
 import { pageFileName, textOf } from "./skill-deck-view.js";
 export { skillToCompose } from "./skill-deck-view.js";
 import type { Palette } from "./playbook.js";
@@ -220,6 +225,7 @@ function parseTextContent(rec: Record<string, unknown>): TextContent | null {
     asTextString(rec.heading);
   if (!text) return null;
   const out: TextContent = {
+    ...skillTypography({ ...style, ...rec, ...content }),
     text: unescapePlainText(text),
     wrap:
       (typeof content?.wrap === "boolean" ? content.wrap : undefined) ??
@@ -430,24 +436,19 @@ function normalizeCanvasElement(rec: Record<string, unknown>): Record<string, un
 }
 
 /** OpenKimi PPTD is `data.cols` + `data.rows`. Models often send `{ chart: { rows, encode } }` without cols. */
+function firstArray(...candidates: unknown[]): unknown[] | undefined {
+  for (const candidate of candidates) {
+    if (Array.isArray(candidate)) return candidate;
+  }
+  return undefined;
+}
+
 export function normalizeChartInput(rec: Record<string, unknown>): Record<string, unknown> {
   const nested = asRecord(rec.chart);
   const dataRec = asRecord(rec.data) ?? asRecord(nested?.data);
   const encode = asRecord(rec.encode) ?? asRecord(nested?.encode) ?? asRecord(dataRec?.encode);
-  const rows = Array.isArray(rec.rows)
-    ? rec.rows
-    : Array.isArray(dataRec?.rows)
-      ? dataRec.rows
-      : Array.isArray(nested?.rows)
-        ? nested.rows
-        : undefined;
-  let cols = Array.isArray(rec.cols)
-    ? rec.cols
-    : Array.isArray(dataRec?.cols)
-      ? dataRec.cols
-      : Array.isArray(nested?.cols)
-        ? nested.cols
-        : undefined;
+  const rows = firstArray(rec.rows, dataRec?.rows, nested?.rows);
+  let cols = firstArray(rec.cols, dataRec?.cols, nested?.cols);
   if ((!cols || cols.length < 2) && Array.isArray(rows) && rows.length) {
     const x = asString(encode?.x);
     const y = asString(encode?.y);
@@ -458,55 +459,19 @@ export function normalizeChartInput(rec: Record<string, unknown>): Record<string
     }
   }
   const series = rec.series ?? nested?.series ?? dataRec?.series;
+  const categoryLevels = dataRec?.categoryLevels ?? rec.categoryLevels ?? nested?.categoryLevels;
   return {
     ...rec,
-    ...(cols && rows ? { data: { cols, rows } } : {}),
+    ...(cols && rows ? { data: { cols, rows, ...(categoryLevels !== undefined ? { categoryLevels } : {}) } } : {}),
     ...(series ? { series } : {}),
   };
 }
 
-function parseChartData(raw: unknown): ChartData | null {
-  const rec = asRecord(parseJsonMaybe(raw));
-  if (!rec) return null;
-  const normalized = normalizeChartInput(rec);
-  const data = asRecord(normalized.data) ?? normalized;
-  if (!Array.isArray(data.cols) || !Array.isArray(data.rows)) return null;
-  const cols = data.cols.filter((c): c is string => typeof c === "string").slice(0, 8);
-  if (cols.length < 2) return null;
-  const rows: (string | number | null)[][] = [];
-  for (const row of data.rows.slice(0, 12)) {
-    if (!Array.isArray(row)) continue;
-    rows.push(
-      row.slice(0, cols.length).map((cell) => {
-        if (typeof cell === "number" && Number.isFinite(cell)) return cell;
-        if (typeof cell === "string") return cell;
-        return null;
-      }),
-    );
-  }
-  return rows.length ? { cols, rows } : null;
-}
-
-function parseSeries(raw: unknown, data: ChartData): ChartSeries[] {
-  if (Array.isArray(raw) && raw.length) {
-    return raw.slice(0, 6).map((item, i) => {
-      const rec = asRecord(item) ?? {};
-      return {
-        type: asString(rec.type) ?? "bar",
-        name: asString(rec.name) ?? data.cols[i + 1] ?? `S${i + 1}`,
-        encode: asRecord(rec.encode) as ChartSeries["encode"],
-        fill: typeof rec.fill === "string" ? rec.fill : undefined,
-        axis: rec.axis === "secondary" ? "secondary" : rec.axis === "primary" ? "primary" : undefined,
-      };
-    });
-  }
-  return [
-    {
-      type: "bar",
-      name: data.cols[1] ?? "值",
-      encode: { x: data.cols[0] ?? "项", y: data.cols[1] ?? "值" },
-    },
-  ];
+function parseChartData(raw: unknown) {
+  const input = asRecord(parseJsonMaybe(raw));
+  if (!input) return null;
+  const normalized = normalizeChartInput(input);
+  return skillChartData(normalized.data ?? normalized);
 }
 
 function unwrapItemBag(value: unknown, depth = 0): unknown {
@@ -1164,7 +1129,7 @@ export function expandPlaybookElements(raw: unknown[], pageType = ""): unknown[]
     return type === "title";
   });
   const out: unknown[] = [];
-  raw.forEach((item, index) => {
+  raw.forEach((item) => {
     const rec = asRecord(item);
     if (!rec) return;
     const type = asString(rec.type) ?? asString(rec.elementType);
@@ -1424,24 +1389,22 @@ export function parseElement(raw: unknown, index: number): PptdElement | null {
       ...base,
       elementType: "chart",
       data,
-      series: parseSeries(chartRec.series ?? rec.series, data),
+      series: skillChartSeries(chartRec.series ?? rec.series, data),
     };
     if (Array.isArray(rec.colors)) {
       const colors = rec.colors.map((color) => asString(color)).filter((color): color is string => Boolean(color));
       if (colors.length) chart.colors = colors;
     }
     if (asString(rec.title)) chart.title = asString(rec.title);
+    const legend = asRecord(rec.legend);
     if (typeof rec.legend === "boolean") chart.legend = rec.legend;
-    if (typeof rec.labels === "boolean") chart.labels = rec.labels;
-    const axis = asRecord(rec.axis);
-    if (axis) {
-      const parsedAxis = {
-        x: asString(axis.x),
-        y: asString(axis.y),
-        secondaryY: asString(axis.secondaryY),
-      };
-      if (parsedAxis.x || parsedAxis.y || parsedAxis.secondaryY) chart.axis = parsedAxis;
+    else if (legend) chart.legend = legend;
+    if (rec.grouping === "stacked" || rec.grouping === "percentStacked") {
+      chart.grouping = rec.grouping;
     }
+    if (typeof rec.labels === "boolean") chart.labels = rec.labels;
+    const axis = skillChartAxis(rec.axis);
+    if (axis) chart.axis = axis;
     return chart;
   }
 

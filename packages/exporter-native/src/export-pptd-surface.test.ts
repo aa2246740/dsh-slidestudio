@@ -14,7 +14,7 @@ function projectWithCover(dir: string, title: string) {
 }
 
 describe("export-native surfaces and report validation", () => {
-  it("uses the exported first gradient stop and backplates scatter labels on a dark surface", async () => {
+  it("uses the exported first gradient stop and transparent scatter labels on a dark surface", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exp-dark-specialized-chart-"));
     const project = projectWithCover(dir, "深色图表配色");
     project.pages[0]!.page.background = {
@@ -87,15 +87,7 @@ describe("export-native surfaces and report validation", () => {
     assert.ok(slideXml);
     assert.match(slideXml, /<a:srgbClr val="CBD5E1"\/>/);
     assert.doesNotMatch(slideXml, /<a:srgbClr val="0B1F3A"\/>/);
-    assert.ok(
-      (slideXml.match(/prst="roundRect"/g) ?? []).length >= 2,
-      "each scatter label needs a readable export backplate",
-    );
-    assert.match(
-      slideXml,
-      /<a:srgbClr val="F8FAFC"/,
-      "labels receive a light backplate when dark ink is more readable",
-    );
+    assert.doesNotMatch(slideXml, /prst="roundRect"/);
     assert.match(
       slideXml,
       /<a:srgbClr val="0F172A"/,

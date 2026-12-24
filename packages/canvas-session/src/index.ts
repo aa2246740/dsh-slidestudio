@@ -8,6 +8,8 @@ import {
   loadProject,
   saveProject,
   canonicalFillIssues,
+  chartEditData,
+  chartKindIssues,
   canonicalTextStylePatchIssues,
   parseRichText,
   readableColor,
@@ -63,7 +65,7 @@ export {
   type LayoutPanel,
   type LayoutTarget,
 } from "./layout-surface.js";
-export { renderAllPages, renderModel, type RenderElement } from "./render-model.js";
+export { renderAllPages, renderModel, type RenderElement, type TemplateRenderStyles } from "./render-model.js";
 
 export type OpenSessionOpts = {
   allowedControlIds?: string[];
@@ -1870,8 +1872,12 @@ export function setChartData(session: CanvasSession, controlId: string, data: Ch
   assertControl(session, controlId);
   const el = mutableElement(session);
   if (el.elementType !== "chart") throw new Error("selected element is not chart");
+  const chart = el as ChartElement;
+  const next = chartEditData(data, chart);
+  const issues = chartKindIssues({ ...chart, data: next }, "chart");
+  if (issues.length) throw new Error(issues.join("\n"));
   pushUndo(session);
-  (el as ChartElement).data = data;
+  chart.data = next;
 }
 
 export function setChartType(session: CanvasSession, controlId: string, type: string): void {

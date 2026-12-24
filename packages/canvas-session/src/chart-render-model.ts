@@ -3,6 +3,7 @@ import {
   chartKind,
   type ChartElement,
   type ChartGrouping,
+  type TemplateChartStyle,
   type PptdProject,
 } from "@open-slidestudio/pptd-v2";
 import { fillCss } from "./fill-css.js";
@@ -10,6 +11,8 @@ import { fillCss } from "./fill-css.js";
 /** Chart fields the editor paints from, added to a render element of `elementType` chart. */
 export type ChartRenderFields = {
   chart: true;
+  gapWidth?: number;
+  templateChartStyle?: Omit<TemplateChartStyle, "fontFamily" | "allowedChartTypes">;
   chartTitle: string | undefined;
   /** Kind of the first series, such as `bar`, `radar` or `doughnut`. */
   chartType: string;
@@ -24,9 +27,15 @@ export type ChartRenderFields = {
   chartGrouping: ChartGrouping;
 };
 
-export function chartRenderFields(chart: ChartElement, theme: PptdProject["presentation"]["theme"]): ChartRenderFields {
+export function chartRenderFields(
+  chart: ChartElement,
+  theme: PptdProject["presentation"]["theme"],
+  templateChartStyle?: ChartRenderFields["templateChartStyle"],
+): ChartRenderFields {
   return {
     chart: true,
+    ...(chart.gapWidth !== undefined ? { gapWidth: chart.gapWidth } : {}),
+    ...(templateChartStyle ? { templateChartStyle } : {}),
     chartTitle: typeof chart.title === "string" ? chart.title : chart.title?.text,
     chartType: chart.series[0]?.type ?? "bar",
     chartData: chart.data,

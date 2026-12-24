@@ -5,6 +5,7 @@
  */
 
 export type * from "./types.js";
+export { skillChartAxis, skillChartData, skillChartSeries, skillTypography } from "./skill-chart.js";
 export { normalizeSourceFonts, type SourceFontMapping } from "./source-fonts.js";
 export {
   WRITE_PAGE_PARAMETER_SPEC,
@@ -48,6 +49,7 @@ export {
   chartSurfaceColor,
   isDarkChartSurface,
   placeScatterLabels,
+  presentPointRuns,
   scatterChartModel,
   waterfallChartModel,
   type ChartSurfaceBounds,
@@ -64,7 +66,11 @@ export {
   type WaterfallBar,
   type WaterfallChartModel,
 } from "./chart-semantics.js";
-export { chartKindIssues } from "./chart-kind-rules.js";
+export { chartDraftData, chartNumberCell, parseDelimitedTable, pasteChartTable } from "./chart-columns.js";
+export * from "./chart-plan.js";
+export * from "./chart-label-plan.js";
+export { chartAxisLocks } from "./chart-scale.js";
+export { chartEditData, chartKindIssues } from "./chart-kind-rules.js";
 export {
   CHART_GRID,
   CHART_GRID_NEUTRAL,
@@ -73,18 +79,40 @@ export {
   CHART_PALETTE,
   CHART_TEXT_PX,
   alignedSecondaryScale,
+  blendHexOverWhite,
+  boundScale,
+  categoricalAxes,
+  categoryGroups,
+  hexContrastRatio,
   chartChrome,
+  chartFrame,
   chartLayout,
+  chartMetrics,
   chartNumberFormatCode,
+  chartPointScale,
   chartSwatch,
   chartZeroHiddenFormatCode,
+  estimateInsideLabelWidth,
   formatChartValue,
+  formatChartValueWithCode,
+  horizontalBarPlot,
+  insideSegmentLabelInk,
+  isPercentFormatCode,
   measureChartText,
   niceScale,
   percentText,
+  planRadarLabelOffsets,
+  radarGeometry,
+  radarPoint,
+  resolveAxisFormatCode,
   resolveChartLegend,
+  segmentLabelInk,
+  explicitLegendPosition,
+  legendCode,
   seriesDecimals,
+  widestChartText,
   widestTickText,
+  wrapParentLines,
   type ChartChrome,
   type ChartLayout,
   type ChartLayoutOptions,

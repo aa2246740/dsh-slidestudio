@@ -412,3 +412,31 @@ test("VAL-EDIT-007: every gradient fill schema says that leaving out angle reset
     assert.match(String(angle.description), /leaving it out resets/i);
   }
 });
+
+test("accepts bounded text typography fields (padding, paragraphSpacing, hangingIndent, lang) and refuses out-of-range values", () => {
+  const withTypo = (extra: Record<string, unknown>) => ({
+    id: "typo-page",
+    elements: [
+      base("text", {
+        elementId: "body",
+        content: { text: "段落一\n段落二", fontSize: 12, ...extra },
+      }),
+    ],
+  });
+  assert.deepEqual(
+    canonicalWritePageIssues(
+      withTypo({
+        padding: [2, 6, 2, 6],
+        paragraphSpacing: 6,
+        hangingIndent: 16,
+        lang: "zh-CN",
+      }),
+    ),
+    [],
+  );
+  assert.ok(canonicalWritePageIssues(withTypo({ padding: [-1, 0, 0, 0] })).length > 0);
+  assert.ok(canonicalWritePageIssues(withTypo({ padding: [0, 0, 0, 99] })).length > 0);
+  assert.ok(canonicalWritePageIssues(withTypo({ paragraphSpacing: 99 })).length > 0);
+  assert.ok(canonicalWritePageIssues(withTypo({ hangingIndent: -2 })).length > 0);
+  assert.ok(canonicalWritePageIssues(withTypo({ lang: "zh_CN invalid" })).length > 0);
+});

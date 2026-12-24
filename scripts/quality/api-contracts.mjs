@@ -281,6 +281,23 @@ export const apiContracts = {
           sessionInput,
         ),
       },
+      "/slides/sessions/attach": {
+        post: operation(
+          "hostAttachSession",
+          "Attach an existing PPTD project to a persistent AI session",
+          object(
+            {
+              ok: boolean,
+              sessionId: string,
+              projectPath: string,
+              attached: { ...boolean, enum: [true] },
+              reused: boolean,
+            },
+            ["ok", "sessionId", "projectPath", "attached", "reused"],
+          ),
+          object({ projectPath: string, modelSelection: { type: "object" } }, ["projectPath"]),
+        ),
+      },
       "/slides/sessions/{sessionId}/turn": {
         parameters: sessionParameter,
         post: operation(

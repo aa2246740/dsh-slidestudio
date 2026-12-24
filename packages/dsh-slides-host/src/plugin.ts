@@ -13,7 +13,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import z from "@deepseek-ai/schemastery";
 import { createPresentationRun, machineRuntimeReuse } from "@open-slidestudio/presentation-run";
 import { AgentFaults, friendlyProviderCause } from "./agent-fault.js";
-import { inferAssistantIntent, type AssistantIntentInput } from "./assistant-intent.js";
+import { AssistantIntentValidationError, inferAssistantIntent, type AssistantIntentInput } from "./assistant-intent.js";
 import { AssistantQuestions } from "./assistant-questions.js";
 import { assertSlidesGenerateReady, bindMinimaxCnKey, minimaxCnKeyPresent, openrouterKeyPresent } from "./args.js";
 import { resolveUserDshHome } from "./dsh-home.js";
@@ -316,6 +316,12 @@ export function apply(ctx: Context, config: SlidesHostConfig = {}): void {
       return intent;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
+      // Intent/scope validation failures are not provider outages: keep providerHealth clean
+      // and surface the controlled Chinese message directly.
+      if (error instanceof AssistantIntentValidationError) {
+        console.warn("[slides] assistant intent rejected:", detail);
+        throw error;
+      }
       if (providerId) models.recordProviderFailure(providerId, detail);
       // The raw cause goes to the server log, never raw JS internals into the chat bubble.
       console.warn("[slides] assistant intent failed:", detail);
@@ -343,6 +349,7 @@ export function apply(ctx: Context, config: SlidesHostConfig = {}): void {
     operatorStop: (sessionId) => commands.operatorStop(sessionId),
     getAgent: (sessionId) => manager.handle(sessionId),
     resolveAssistantIntent,
+    createIdleAgent: (id, selection) => commands.createIdleAgent(id, selection),
     createAgent: (input) => commands.createAgent(input),
     resumeAgent: (sessionId) => commands.resumeAgent(sessionId),
     switchModel: (sessionId, model, provider, effort) => commands.switchModel(sessionId, model, provider, effort),
