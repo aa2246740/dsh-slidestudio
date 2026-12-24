@@ -370,7 +370,15 @@ function secondaryTickY(host, text) {
 
 test("a stacked combo stacks its two primary bars and plots the line on the secondary axis", () => {
   const host = mount(
-    paintChartSvg(chart({ chartGrouping: "stacked", chartData: comboData, chartSeries: comboSeries }), context),
+    paintChartSvg(
+      chart({
+        chartAxis: { yMax: 100, secondaryYMin: 0, secondaryYMax: 25 },
+        chartGrouping: "stacked",
+        chartData: comboData,
+        chartSeries: comboSeries,
+      }),
+      context,
+    ),
   );
   const zero = leftTickY(host, "0");
   const top = leftTickY(host, "100");
@@ -397,6 +405,7 @@ test("a percent-stacked combo shares its primary bars of the total and keeps the
   const host = mount(
     paintChartSvg(
       chart({
+        chartAxis: { yMax: 1, secondaryYMin: 0, secondaryYMax: 25 },
         chartGrouping: "percentStacked",
         chartLabels: true,
         chartData: comboData,

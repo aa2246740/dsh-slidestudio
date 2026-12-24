@@ -1,6 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
-import { loadProject } from "@open-slidestudio/pptd-v2";
+import { loadProject, projectManifestName } from "@open-slidestudio/pptd-v2";
 import { pageCountFits, pageCountPlanHint, pageCountRequirementFromBrief } from "./page-count-requirement.js";
 import { effectivePageCountRequirement } from "./conversation-requirements.js";
 import { persistPageKey } from "./page-identity.js";
@@ -21,7 +19,7 @@ function plannedIds(todo: Plan): string[] {
 }
 
 function diskIds(root: string): string[] {
-  if (!fs.existsSync(path.join(root, "deck.pptd"))) return [];
+  if (!projectManifestName(root)) return [];
   return loadProject(root).pages.map((page) => persistPageKey(page.path));
 }
 
@@ -107,7 +105,7 @@ export function reviewPlanCoverage(root: string | undefined, todo: readonly Plan
 export function currentDiskPageFacts(root: string, ledger: RunLedgerV1) {
   let current: Set<string> | undefined;
   try {
-    if (fs.existsSync(path.join(root, "deck.pptd"))) current = new Set(diskIds(root));
+    if (projectManifestName(root)) current = new Set(diskIds(root));
   } catch {
     // Preserve evidence for diagnostics; the YAML gate separately refuses unreadable projects.
   }

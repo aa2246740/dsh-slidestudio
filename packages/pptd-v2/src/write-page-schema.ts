@@ -4,7 +4,7 @@ import { CUSTOM_SHAPE_NAME, customGeometryIssues } from "./custom-geometry.js";
 import { record, typeIssue, unionIssues } from "./write-page-diagnostics.js";
 import { misplacedStyleIssue } from "./write-page-style-catalog.js";
 import { PROVENANCE_PROPERTY, canonicalProvenanceIssues, type ProvenanceDeclaration } from "./write-page-provenance.js";
-import { semanticIssues } from "./write-page-semantics.js";
+import { semanticIssues, textStyleIssues } from "./write-page-semantics.js";
 import { effectIssues, fillEffectIssues, shadowIssues } from "./effect-issues.js";
 
 export type Schema =
@@ -190,6 +190,10 @@ const textContent = object({
   backgroundColor: color,
   lineHeight: number(),
   letterSpacing: number(),
+  padding: tuple(number(), 4, "Optional box insets [top,right,bottom,left] in PPTD px (0..48)."),
+  paragraphSpacing: number("Optional space after each paragraph in PPTD px (0..72)."),
+  hangingIndent: number("Optional hanging indent in PPTD px (0..72)."),
+  lang: string("Optional BCP-47 language tag such as zh-CN."),
   align: alignment,
   wrap: boolean(),
   list: { type: "string", enum: ["bullet", "number"] },
@@ -215,6 +219,14 @@ const chartScalar = oneOf(number(), string(), { type: "null" });
 const chartData = object({
   cols: required(array(string())),
   rows: required(array(array(chartScalar))),
+  categoryLevels: {
+    ...array(
+      array(string()),
+      "Two or three levels from outermost group to leaf. Repeat parent names. Leaves must match the encoded category.",
+    ),
+    minItems: 2,
+    maxItems: 3,
+  },
 });
 const chartSeries = object({
   type: required(string()),
@@ -222,8 +234,20 @@ const chartSeries = object({
   encode: object({}, true),
   fill: oneOf(string(), gradientFill),
   axis: { type: "string", enum: ["primary", "secondary"] },
+  formatCode: string(),
+  lineStyle: { type: "string", enum: ["solid", "dashed", "dotted", "none"] },
+  pointColors: array(color),
+  labelColor: color,
 });
-const chartAxis = object({ x: string(), y: string(), secondaryY: string() });
+const chartAxis = object({
+  x: string(),
+  y: string(),
+  secondaryY: string(),
+  yMin: number(),
+  yMax: number(),
+  secondaryYMin: number(),
+  secondaryYMax: number(),
+});
 const lineArrow = oneOf(
   {
     type: "string",
@@ -280,10 +304,11 @@ export const PPTD_ELEMENT_PARAMETER_SPEC = oneOf(
     series: required(array(chartSeries)),
     colors: array(color),
     background: fill,
-    title: oneOf(string(), object({ text: required(string()) })),
+    title: oneOf(string(), object({ text: required(string()), color })),
     legend: oneOf(boolean(), object({}, true)),
     labels: boolean(),
     axis: chartAxis,
+    gapWidth: number("Bar gap width percentage from 0 to 500."),
     grouping: {
       type: "string",
       enum: ["clustered", "stacked", "percentStacked"],
@@ -503,7 +528,7 @@ export function canonicalTextStylePatchIssues(patch: unknown): string[] {
   const properties = textContent.properties ?? {};
   const issues: string[] = [];
   for (const [key, value] of Object.entries(rec)) {
-    const spec = properties[key];
+    const spec = Object.hasOwn(properties, key) ? properties[key] : undefined;
     if (!spec) {
       issues.push(`$.${key} is not allowed`);
       continue;
@@ -512,7 +537,8 @@ export function canonicalTextStylePatchIssues(patch: unknown): string[] {
     if (value === null || value === undefined) continue;
     issues.push(...schemaIssues(spec, value, `$.${key}`));
   }
-  return issues;
+  if (issues.length) return issues;
+  return textStyleIssues(Object.fromEntries(Object.entries(rec).filter(([, value]) => value != null)), "$");
 }
 
 export { coerceLineArrowHead, normalizeWritePageLineArrows, normalizeWritePageDialect } from "./write-page-dialect.js";

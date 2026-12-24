@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadProject } from "@open-slidestudio/pptd-v2";
+import { loadProject, projectManifestName } from "@open-slidestudio/pptd-v2";
 import {
   composedPageLeftoverIssues,
   persistPageKey,
@@ -13,7 +13,7 @@ import { packColorWriteContext } from "./theme-pack.js";
 import type { RunLedgerV1 } from "./run-ledger.js";
 
 export function leftoverComposeBlockers(root: string): string[] {
-  if (!fs.existsSync(path.join(root, "deck.pptd"))) return [];
+  if (!projectManifestName(root)) return [];
   try {
     const seen = new Set<string>();
     const blockers: string[] = [];
@@ -30,7 +30,7 @@ export function leftoverComposeBlockers(root: string): string[] {
 
 export function yamlStructureBlockers(root: string): string[] {
   const blockers: string[] = [];
-  if (!fs.existsSync(path.join(root, "deck.pptd"))) return blockers;
+  if (!projectManifestName(root)) return blockers;
   try {
     const project = loadProject(root);
     const last = project.pages.at(-1);

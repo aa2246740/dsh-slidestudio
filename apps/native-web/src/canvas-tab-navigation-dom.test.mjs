@@ -107,7 +107,7 @@ async function editorPage(t) {
           columnWidths: [0.5, 0.5],
           rows: [
             [{ text: "R0C0" }, { text: "R0C1" }],
-            [{ text: "R1C0" }, { text: "R1C1" }],
+            [{ text: "R1C0", colSpan: 2 }, { text: "" }],
           ],
         },
       ],
@@ -249,6 +249,24 @@ test("text editing keeps native Tab, restores focus on Escape, and releases Tab 
   await page.locator("#slide").focus();
   await page.keyboard.press("Shift+Tab");
   assert.equal(await page.evaluate(() => document.activeElement?.matches("#rail .thumb")), true);
+});
+
+test("Tab exits the canvas after a merged cell spanning the last column", async (t) => {
+  const { page, activeId } = await editorPage(t);
+  await page.locator('#rail .thumb[data-page-index="2"]').click();
+  const merged = page.locator('#slide .el[data-id="tbl1"] td[colspan="2"]');
+  await merged.dblclick();
+  await page.locator("td.is-editing-cell").waitFor();
+  await page.keyboard.insertText("Merged");
+  await page.keyboard.press("Tab");
+  await page.locator("td.is-editing-cell").waitFor({ state: "hidden" });
+  assert.equal(await merged.textContent(), "Merged");
+  assert.equal(await activeId(), "slide");
+  await page.keyboard.press("Tab");
+  assert.equal(await activeId(), "btn-notes-link");
+  await page.locator("#slide").focus();
+  await page.keyboard.press("Shift+Tab");
+  assert.notEqual(await activeId(), "slide");
 });
 
 test("Tab cycles slide elements inside #slide, exits at boundaries and empty slides, and preserves table cell editing", async (t) => {

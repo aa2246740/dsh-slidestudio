@@ -13,6 +13,7 @@ Source: `packages/dsh-slides-host/src/routes.ts`. This is a local API, not a pub
 | GET | `/slides/providers` | Read supplier-scoped provider status; never expose API keys |
 | POST | `/slides/assistant-intent` | Classify the next turn without granting write permission |
 | POST | `/slides/sessions` | Start a real provider-backed session; may incur provider usage |
+| POST | `/slides/sessions/attach` | Attach an existing PPTD project to a persistent AI session |
 | POST | `/slides/sessions/{sessionId}/turn` | Send a scoped continuous-conversation turn |
 | POST | `/slides/sessions/{sessionId}/stop` | Stop without authorizing or completing unfinished edits |
 | GET | `/slides/state/{sessionId}` | Read durable session state and verified page evidence |

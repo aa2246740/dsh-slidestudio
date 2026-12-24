@@ -9,7 +9,7 @@ const jsonResponse = (schema, description = "Successful response") => ({
   content: { "application/json": { schema } },
   headers: { "X-Request-ID": { description: "Validated opaque correlation ID, not authentication.", schema: string } },
 });
-function operation(id, summary, response, body) {
+function operation(id, summary, response, body, responses = {}) {
   return {
     operationId: id,
     summary,
@@ -19,6 +19,7 @@ function operation(id, summary, response, body) {
       400: jsonResponse(error, "Invalid request"),
       403: jsonResponse(error, "Cross-site request rejected"),
       500: jsonResponse(error, "Runtime failure; correlate by request ID"),
+      ...responses,
     },
   };
 }
@@ -113,6 +114,7 @@ const sessionInput = object(
   ["brief"],
 );
 const sessionResponse = object({ sessionId: string, projectRoot: string, attemptId: string }, ["sessionId"]);
+const nonBlank = { ...string, pattern: "\\S" };
 const sessionParameter = [{ name: "sessionId", in: "path", required: true, schema: string }];
 
 export const apiContracts = {
@@ -279,6 +281,38 @@ export const apiContracts = {
           "Start a real provider-backed session; may incur provider usage",
           sessionResponse,
           sessionInput,
+        ),
+      },
+      "/slides/sessions/attach": {
+        post: operation(
+          "hostAttachSession",
+          "Attach an existing PPTD project to a persistent AI session",
+          object(
+            {
+              ok: boolean,
+              sessionId: string,
+              projectPath: string,
+              attached: { ...boolean, enum: [true] },
+              reused: boolean,
+            },
+            ["ok", "sessionId", "projectPath", "attached", "reused"],
+          ),
+          object(
+            {
+              projectPath: nonBlank,
+              modelSelection: {
+                ...object({ provider: nonBlank, model: nonBlank, reasoningEffort: nonBlank }),
+                additionalProperties: false,
+              },
+            },
+            ["projectPath"],
+          ),
+          {
+            403: jsonResponse(error, "Access denied or cross-site request rejected"),
+            404: jsonResponse(error, "Project not found"),
+            409: jsonResponse(error, "Inconsistent binding or active project lease"),
+            503: jsonResponse(error, "Selected model unavailable"),
+          },
         ),
       },
       "/slides/sessions/{sessionId}/turn": {

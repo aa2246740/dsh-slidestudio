@@ -111,6 +111,23 @@ export class SessionCommands {
     return { design, snapshotDesign };
   }
 
+  /** Validate the route now. The first turn calls resumeAgent once the project binding exists. */
+  async createIdleAgent(sessionId: string, selection: { provider?: string; model?: string; reasoningEffort?: string }) {
+    const { dshHome, models } = this.deps;
+    assertHubProduceGatesReady(this.deps.workspaceRoot);
+    this.deps.bindGrokProduce();
+    const { route, model, catalog } = await this.routeFor(selection.provider, selection.model);
+    const provider = models.capabilityProvider(route.provider, model, true, catalog);
+    const effort = reasoningEffortForModel(dshHome, route.provider, model, selection.reasoningEffort, catalog);
+    if (effort) this.efforts.set(sessionId, effort);
+    return {
+      provider,
+      editorBaseUrl: this.deps.editorBaseUrl,
+      dispose: async () => {
+        this.efforts.delete(sessionId);
+      },
+    };
+  }
   async createAgent(input: CreateInput): Promise<{ sessionId: string; projectPath?: string }> {
     const { store, dataRoot, dshHome, models } = this.deps;
     await this.assertCreateReady(input.conversationMode);

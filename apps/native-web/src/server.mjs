@@ -1834,6 +1834,90 @@ function boundGenerationSessionId(root) {
   return sliceSessionId || runSessionId;
 }
 
+const GENERATION_PAUSE_CODES = new Set([
+  "provider-quota",
+  "provider-auth",
+  "provider-token-plan",
+  "provider-rate-limit",
+  "provider-unavailable",
+  "operator-stop",
+  "host-interrupted",
+  "turn-max-tokens",
+  "tool-invalid-args-loop",
+  "repeated-invalid-args",
+  "repeated-business-rejection",
+  "planning-no-progress-budget",
+  "production-no-progress-budget",
+]);
+const GENERATION_WAIT_RESUME_CODES = new Set(["provider-quota", "provider-token-plan", "provider-rate-limit"]);
+
+/** @param {Awaited<ReturnType<typeof loadNative>>} native @param {string} root */
+function readGenerationProjectMeta(native, root) {
+  try {
+    const project = native.pptd.loadProject(root);
+    return {
+      pageCount: project.pages.length,
+      title: project.presentation.title ?? "",
+      pagePaths: project.pages.map((/** @type {{ path: string }} */ page) => page.path),
+      loaded: true,
+    };
+  } catch {
+    return { pageCount: 0, title: "", pagePaths: [], loaded: false };
+  }
+}
+
+/** @param {string} agentDir @param {string} phase @param {string} faultCode */
+function readRateLimitWaitFields(agentDir, phase, faultCode) {
+  if (phase !== "paused" || faultCode !== "provider-rate-limit") return {};
+  const wait = /** @type {Record<string, unknown>} */ (
+    readProjectRecord(path.join(agentDir, "dsh-rate-limit-wait.json"))
+  );
+  const { attempt, waitMs, nextRetryAt, code } = wait;
+  if (
+    typeof attempt === "number" &&
+    Number.isFinite(attempt) &&
+    typeof waitMs === "number" &&
+    Number.isFinite(waitMs) &&
+    typeof nextRetryAt === "number" &&
+    Number.isFinite(nextRetryAt) &&
+    typeof code === "string"
+  ) {
+    return { rateLimitWait: { attempt, waitMs, nextRetryAt, code } };
+  }
+  return {};
+}
+
+/** @param {string} agentDir @param {string} activityPhase */
+function resolveGenerationFaultState(agentDir, activityPhase) {
+  const persistedFault = readProjectRecord(path.join(agentDir, "dsh-agent-error.json"));
+  const faultCode = persistedFault.recovering === true ? "" : nonEmptyString(persistedFault.code);
+  const faultDetail = nonEmptyString(persistedFault.detail);
+  const faultOverridesComplete = activityPhase !== "complete" || GENERATION_WAIT_RESUME_CODES.has(faultCode);
+  const phase = faultCode && faultDetail && faultOverridesComplete
+    ? GENERATION_PAUSE_CODES.has(faultCode) ? "paused" : "failed"
+    : activityPhase;
+  const error = phase === "paused" || phase === "failed"
+    ? { code: faultCode, detail: faultDetail }
+    : undefined;
+  return {
+    persistedFault,
+    phase,
+    error,
+    rateLimitWaitFields: () => readRateLimitWaitFields(agentDir, phase, faultCode),
+  };
+}
+
+/** @param {Array<{ status: string; detail?: string }>} stages @param {{ code: string; detail: string } | undefined} error @param {string} phase */
+function applyGenerationErrorStage(stages, error, phase) {
+  if (!error) return stages;
+  const activeStageIndex = stages.findIndex((stage) => stage.status === "active");
+  const attentionIndex = activeStageIndex >= 0 ? activeStageIndex : stages.length - 1;
+  const label = phase === "paused" ? "已暂停" : "生成失败";
+  return stages.map((stage, index) => index === attentionIndex
+    ? { ...stage, status: "needs-attention", detail: `${label}：${error.detail}` }
+    : stage);
+}
+
 async function readGenerationActivity(native, root) {
   const agentDir = path.join(root, "_agent");
   const slice = readProjectRecord(path.join(agentDir, "slice-session.v1.json"));
@@ -1865,93 +1949,34 @@ async function readGenerationActivity(native, root) {
       // between complete frames, or fails its workspace identity check.
     }
   }
-  let pageCount = 0;
-  let title = "";
-  let pagePaths = [];
-  try {
-    const project = native.pptd.loadProject(root);
-    pageCount = project.pages.length;
-    title = project.presentation.title ?? "";
-    pagePaths = project.pages.map((page) => page.path);
-  } catch {
-    // An untouched project may not have a deck yet; the persisted ledger still
-    // describes its planning activity.
-  }
+  const { pageCount, title, pagePaths, loaded } = readGenerationProjectMeta(native, root);
   const provider = slice.provider && typeof slice.provider === "object"
     ? slice.provider
     : run.provider && typeof run.provider === "object"
       ? run.provider
       : undefined;
-  const persistedFault = readProjectRecord(path.join(agentDir, "dsh-agent-error.json"));
-  const faultCode = persistedFault.recovering === true ? "" : nonEmptyString(persistedFault.code);
-  const faultDetail = nonEmptyString(persistedFault.detail);
-  const pauseCodes = new Set([
-    "provider-quota",
-    "provider-auth",
-    "provider-token-plan",
-    "provider-rate-limit",
-    "provider-unavailable",
-    "operator-stop",
-    "host-interrupted",
-    "turn-max-tokens",
-    "tool-invalid-args-loop",
-    "repeated-invalid-args",
-    "repeated-business-rejection",
-    "planning-no-progress-budget",
-    "production-no-progress-budget",
-  ]);
-  const waitResumeCodes = new Set(["provider-quota", "provider-token-plan", "provider-rate-limit"]);
-  const faultOverridesComplete = activity.phase !== "complete" || waitResumeCodes.has(faultCode);
-  const phase = faultCode && faultDetail && faultOverridesComplete
-    ? pauseCodes.has(faultCode) ? "paused" : "failed"
-    : activity.phase;
-  const error = phase === "paused" || phase === "failed"
-    ? { code: faultCode, detail: faultDetail }
-    : undefined;
-  const rateLimitWaitFields = () => {
-    if (phase !== "paused" || faultCode !== "provider-rate-limit") return {};
-    const wait = /** @type {Record<string, unknown>} */ (
-      readProjectRecord(path.join(agentDir, "dsh-rate-limit-wait.json"))
-    );
-    const { attempt, waitMs, nextRetryAt, code } = wait;
-    if (
-      typeof attempt === "number" &&
-      Number.isFinite(attempt) &&
-      typeof waitMs === "number" &&
-      Number.isFinite(waitMs) &&
-      typeof nextRetryAt === "number" &&
-      Number.isFinite(nextRetryAt) &&
-      typeof code === "string"
-    ) {
-      return { rateLimitWait: { attempt, waitMs, nextRetryAt, code } };
-    }
-    return {};
-  };
-  const activeStageIndex = activity.stages.findIndex((stage) => stage.status === "active");
-  const attentionIndex = error
-    ? activeStageIndex >= 0 ? activeStageIndex : activity.stages.length - 1
-    : -1;
-  const stages = error
-    ? activity.stages.map((stage, index) => index === attentionIndex
-      ? { ...stage, status: "needs-attention", detail: `${phase === "paused" ? "已暂停" : "生成失败"}：${error.detail}` }
-      : stage)
-    : activity.stages;
+  const { persistedFault, phase, error, rateLimitWaitFields } = resolveGenerationFaultState(
+    agentDir,
+    activity.phase,
+  );
+  // Imported revisions are edit baselines, not evidence that generation is in progress.
+  const conversation = readProjectRecord(path.join(agentDir, "assistant-conversation.v1.json"));
+  const attached = slice.attached === true && loaded && Boolean(boundSessionId) && !error && conversation.mode !== "generate";
+  const resolvedPhase = attached ? "complete" : phase;
+  const stages = applyGenerationErrorStage(activity.stages, error, phase);
   return {
     ok: true,
     project: { path: path.relative(DATA_ROOT, root), title, pageCount, pagePaths },
-    sessionId:
-      boundSessionId ||
-      nonEmptyString(inspection.contextEpochId) ||
-      undefined,
+    // A ledger epoch can predate DSH and cannot identify a resumable session.
+    sessionId: boundSessionId || undefined,
     brief: nonEmptyString(runtime.brief) || nonEmptyString(dshRuntime.brief) || nonEmptyString(run.brief),
     provider,
-    phase,
-    stages,
+    phase: resolvedPhase,
+    stages: attached ? [] : stages,
     events: activity.events,
     traceSource,
-    conversation: readProjectRecord(path.join(agentDir, "assistant-conversation.v1.json")),
-    assistantArtifacts: assistantVersionArtifacts(root, native.store.listVersions(root),
-      readProjectRecord(path.join(agentDir, "assistant-conversation.v1.json"))),
+    conversation,
+    assistantArtifacts: assistantVersionArtifacts(root, native.store.listVersions(root), conversation),
     reviewSubmissions: readCommentSubmissions(root),
     inspection,
     execution: snapshot.execution,
@@ -2328,8 +2353,10 @@ function proxyToKernel(req, res) {
       up.pipe(res);
     },
   );
-  upstream.setTimeout(KERNEL_PROXY_TIMEOUT_MS, () => {
-    upstream.destroy(new Error(`DSH kernel on ${kernelPort} timed out after ${KERNEL_PROXY_TIMEOUT_MS}ms`));
+  const timeout = req.url?.split("?")[0] === "/slides/assistant-intent"
+    ? Math.max(KERNEL_PROXY_TIMEOUT_MS, 305_000) : KERNEL_PROXY_TIMEOUT_MS;
+  upstream.setTimeout(timeout, () => {
+    upstream.destroy(new Error(`DSH kernel on ${kernelPort} timed out after ${timeout}ms`));
   });
   upstream.on("error", () => {
     if (!res.headersSent) json(res, 502, { error: `DSH kernel on ${kernelPort} is unreachable` });
@@ -4448,7 +4475,20 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
 
     if (req.method === "GET" && url.pathname.startsWith("/runtime/")) {
       const name = url.pathname.slice("/runtime/".length);
-      if (!new Set(["chart-semantics.js", "chart-layout.js", "chart-chrome.js", "chart-columns.js", "chart-waterfall.js"]).has(name)) {
+      if (!new Set([
+        "chart-categorical-labels.js",
+        "chart-chrome.js",
+        "chart-columns.js",
+        "chart-format.js",
+        "chart-frame.js",
+        "chart-label-plan.js",
+        "chart-layout.js",
+        "chart-plan.js",
+        "chart-scale.js",
+        "chart-scatter.js",
+        "chart-semantics.js",
+        "chart-waterfall.js",
+      ]).has(name)) {
         res.writeHead(404);
         return res.end("not found");
       }

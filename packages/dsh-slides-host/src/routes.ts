@@ -1,8 +1,14 @@
 import type { AssistantQuestions } from "./assistant-questions.js";
-import { assistantIntentHistory, type AssistantIntent, type AssistantIntentInput } from "./assistant-intent.js";
+import {
+  assistantIntentHistory,
+  explicitlyReadOnly,
+  type AssistantIntent,
+  type AssistantIntentInput,
+} from "./assistant-intent.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import fs from "node:fs";
 import {
+  discussionContext,
   discussionInstruction,
   discussionOnly,
   generationInstruction,
@@ -13,20 +19,13 @@ import {
 import path from "node:path";
 import { userTurnMessage, type SlidesSessionHandle } from "./session-handle.js";
 import {
-  authorizePageEdits,
   inspectProjectCapabilities,
   inspectProjectExecution,
   readVerifiedDelivery,
   type PresentationRun,
 } from "@open-slidestudio/presentation-run";
 import { attachmentsStoreDir, MaterialVerificationError, verifySessionMaterials } from "@open-slidestudio/slides-tools";
-import {
-  deckTitleFromBrief,
-  pickCoverRevision,
-  pickRasterFile,
-  pickRequestedRasterFile,
-  SliceSessionStore,
-} from "./slice-session.js";
+import { pickRequestedRasterFile, SliceSessionStore } from "./slice-session.js";
 import { connectionState, deleteHomeKey, saveHomeKey, slidesProviders } from "./providers.js";
 import { parseByokUpsert, readByokProviders, removeByokProvider, upsertByokProvider } from "./byok.js";
 import { loadProject } from "@open-slidestudio/pptd-v2";
@@ -38,6 +37,7 @@ import { recordAcceptedTurnAttachments, resolveEditorEditFollowupOptions } from 
 import { hasActiveLiveTurn, markInterruptedTurn } from "./interruption.js";
 import {
   assertExpectedAttempt,
+  authorizeEditorEdit,
   beginAttempt,
   parseExpectedAttemptId,
   parseModelSelection,
@@ -58,6 +58,8 @@ import { attachSessionLive } from "./session-live.js";
 import type { RenderRuntimeSnapshot } from "./runtime-provision.js";
 import { handleRuntimeRoutes } from "./runtime-routes.js";
 import { readJson, sendJson } from "./http-json.js";
+import { sessionForbidden } from "./project-access.js";
+import { handleSessionAttach, type CreateIdleAgent } from "./session-attach.js";
 import {
   materialAttachments,
   materializeTurnAttachments,
@@ -96,6 +98,7 @@ export type SlidesHostRuntime = {
    */
   listModelCatalog?: () => Promise<RuntimeModelCatalog>;
   managedModels?: boolean;
+  createIdleAgent?: CreateIdleAgent;
   createAgent(input: {
     brief: string;
     conversationMode?: "discuss";
@@ -455,6 +458,28 @@ export function handleProductRequest(runtime: SlidesHostRuntime, req: IncomingMe
   return false;
 }
 
+/** Session-scoped routes share one ACL decision before any handler runs. */
+function assertSessionAccess(runtime: SlidesHostRuntime, sessionId: string, principal: string): void {
+  if (sessionForbidden(runtime, sessionId, principal))
+    throw new SessionTransitionConflict("access_revoked", "项目权限已变更，请刷新");
+}
+
+function aclSessionId(pathname: string): string | undefined {
+  for (const pattern of [
+    "/slides/state/:sessionId",
+    "/slides/raster/:sessionId/:pageId",
+    "/slides/sessions/:sessionId/turn",
+    "/slides/sessions/:sessionId/model",
+    "/slides/sessions/:sessionId/events",
+    "/slides/sessions/:sessionId/stop",
+    "/slides/sessions/:sessionId/questions/:questionId",
+  ]) {
+    const hit = match(pathname, pattern);
+    if (hit?.sessionId) return hit.sessionId;
+  }
+  return undefined;
+}
+
 export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMessage, res: ServerResponse): void {
   void (async () => {
     const guardFailure = requestGuardFailure(req);
@@ -464,6 +489,12 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
     }
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const pathname = url.pathname;
+    const principal = String(req.headers["x-slides-principal"] ?? "").trim();
+    const aclSession = aclSessionId(pathname);
+    if (aclSession && sessionForbidden(runtime, aclSession, principal)) {
+      sendJson(res, 403, { error: "forbidden" });
+      return;
+    }
     if (await handleRuntimeRoutes(runtime, req, res, url, { match })) return;
     if (req.method === "POST" && pathname === "/slides/providers") {
       try {
@@ -645,6 +676,10 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
       const body = await readJson(req);
       const text = String(body.text || "").trim();
       const sessionId = String(body.sessionId || "");
+      if (sessionId && sessionForbidden(runtime, sessionId, principal)) {
+        sendJson(res, 403, { error: "forbidden" });
+        return;
+      }
       const binding = runtime.store.bindingFor(sessionId);
       if (!text || text.length > 20_000) {
         sendJson(res, 400, { error: "需要有效文稿会话与消息内容" });
@@ -722,6 +757,10 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
         history: assistantIntentHistory(projectRoot),
       });
       sendJson(res, 200, { ok: true, ...plan });
+      return;
+    }
+    if (req.method === "POST" && pathname === "/slides/sessions/attach") {
+      await handleSessionAttach({ runtime, req, res, principal });
       return;
     }
     if (req.method === "POST" && pathname === "/slides/sessions") {
@@ -918,7 +957,7 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
       }
       const binding = runtime.store.bindingFor(sessionId);
       const editorEdit = body.editorEdit;
-      const discuss = body.conversationMode === "discuss";
+      const discuss = body.conversationMode === "discuss" || explicitlyReadOnly(String(body.userText || text));
       if (discuss && (editorEdit !== undefined || body.resumeGeneration === true || body.steer === true)) {
         sendJson(res, 400, {
           error: "Discussion cannot authorize edits or steer generation",
@@ -951,33 +990,10 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
           });
           return;
         }
-        try {
-          const rawPages = Array.isArray(edit.pages) ? edit.pages : [edit];
-          authorizePageEdits(
-            runtime.store.resolveRoot(binding),
-            rawPages.map((rawPage) => {
-              const page =
-                rawPage && typeof rawPage === "object" && !Array.isArray(rawPage)
-                  ? (rawPage as Record<string, unknown>)
-                  : {};
-              return {
-                authorizationId: String(edit.authorizationId ?? page.authorizationId ?? ""),
-                pageId: String(page.pageId ?? ""),
-                revision: Number(page.revision),
-                pageSha256: String(page.pageSha256 ?? ""),
-              };
-            }),
-          );
-          editorEditAuthorized = true;
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : String(error);
-          sendJson(res, 409, { error: detail, code: "stale_editor_edit", kernel: "dsh" });
-          return;
-        }
       }
       let userMessage: ConversationMessage | undefined;
       const instruction = discuss
-        ? discussionInstruction(text, String(body.context || "").slice(0, 3000))
+        ? discussionInstruction(text, discussionContext(binding ? runtime.store.resolveRoot(binding) : undefined, body))
         : body.conversationMode === "generate"
           ? generationInstruction(text)
           : text;
@@ -991,6 +1007,7 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
       }
       try {
         await withSessionTransition(sessionId, async () => {
+          assertSessionAccess(runtime, sessionId, principal);
           const bound = runtime.store.bindingFor(sessionId);
           const root = bound ? runtime.store.resolveRoot(bound) : undefined;
           if (root) assertExpectedAttempt(root, expectedAttemptId);
@@ -1039,8 +1056,10 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
             agent = runtime.getAgent(sessionId);
           }
           if (!agent) throw new Error("unknown session");
+          assertSessionAccess(runtime, sessionId, principal);
           const delivered = materializeTurnAttachments(root, dataRoot, attachments);
           const message = userTurnMessage(turnText(root, delivered));
+          editorEditAuthorized = authorizeEditorEdit(root, editorEdit, runtime.store.bindingFor(sessionId), binding);
           if (root) {
             if (!discuss) beginAttempt(root, readAgentError(root));
             const authorizationId = editorEditAuthorized

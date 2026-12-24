@@ -6,6 +6,7 @@ import type {
   PptdElement,
   ShapeElement,
   TableElement,
+  TextContent,
   TextElement,
 } from "./types.js";
 import { chartKindIssues } from "./chart-kind-rules.js";
@@ -32,11 +33,26 @@ function identityIssues(element: PptdElement, path: string, ids: Set<string>): s
   return issues;
 }
 
-function textIssues(element: TextElement, path: string): string[] {
-  if (element.content.align && element.content.align.length !== 2) {
-    return [`${path}.content.align must contain exactly 2 strings`];
+export function textStyleIssues(content: Partial<TextContent>, path: string): string[] {
+  const issues: string[] = [];
+  const { align, padding, paragraphSpacing, hangingIndent, lang } = content;
+  if (align && align.length !== 2) issues.push(`${path}.align must contain exactly 2 strings`);
+  if (padding) {
+    if (padding.length !== 4) issues.push(`${path}.padding must contain exactly 4 numbers`);
+    else if (padding.some((n) => n < 0 || n > 48)) {
+      issues.push(`${path}.padding values must be between 0 and 48`);
+    }
   }
-  return [];
+  if (paragraphSpacing !== undefined && (paragraphSpacing < 0 || paragraphSpacing > 72)) {
+    issues.push(`${path}.paragraphSpacing must be between 0 and 72`);
+  }
+  if (hangingIndent !== undefined && (hangingIndent < 0 || hangingIndent > 72)) {
+    issues.push(`${path}.hangingIndent must be between 0 and 72`);
+  }
+  if (lang !== undefined && !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(lang)) {
+    issues.push(`${path}.lang must be a valid BCP-47 language tag`);
+  }
+  return issues;
 }
 
 function lineIssues(element: LineElement, path: string): string[] {
@@ -80,6 +96,8 @@ function tableIssues(element: TableElement, path: string): string[] {
     }
     for (const [cellIndex, cell] of row.entries()) {
       issues.push(...tableCellIssues(cell, `${path}.rows[${rowIndex}][${cellIndex}]`));
+      if ((cell.rowSpan ?? 1) > element.rows.length - rowIndex || (cell.colSpan ?? 1) > row.length - cellIndex)
+        issues.push(`${path}.rows[${rowIndex}][${cellIndex}] merge exceeds table bounds`);
     }
   }
   if (element.rowHeights && element.rowHeights.length !== element.rows.length) {
@@ -123,7 +141,8 @@ function chartIssues(element: ChartElement, path: string): string[] {
 
 function elementSemanticIssues(element: PptdElement, path: string, ids: Set<string>): string[] {
   const issues = identityIssues(element, path, ids);
-  if (element.elementType === "text") issues.push(...textIssues(element as TextElement, path));
+  if (element.elementType === "text")
+    issues.push(...textStyleIssues((element as TextElement).content, `${path}.content`));
   if (element.elementType === "line") issues.push(...lineIssues(element as LineElement, path));
   if (element.elementType === "table") issues.push(...tableIssues(element as TableElement, path));
   if (element.elementType === "chart") issues.push(...chartIssues(element as ChartElement, path));

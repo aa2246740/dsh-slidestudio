@@ -1,3 +1,16 @@
+import {
+  attachProjectSession,
+  pageIdFromPath,
+  pageQuestionContext,
+  postEditorTurn,
+} from "./project-ai-session.js";
+import {
+  buildCanvasTable,
+  findTableCell,
+  resolveTableCellCoord,
+  stepTableCell,
+  syncTableSelection,
+} from "./table-paint.js";
 import { SHAPE_GROUP_LABELS, ELEMENT_TYPE_LABELS } from "./element-labels.js";
 import { onLangChange, t } from "./i18n.js";
 import { createEditorLeaseClient, editorApiErrorMessage } from "./editor-lease.js";
@@ -92,6 +105,7 @@ import {
 import { mountEditorAttachments } from "./editor-attachments.js";
 import { isCanvasKeyboardTarget } from "./editor-dom.js";
 import * as chartSemanticsRuntime from "/runtime/chart-semantics.js";
+const { chartDraftData, chartGridData, chartNumberCell, pasteChartTable } = chartSemanticsRuntime;
 import * as chartLayoutRuntime from "/runtime/chart-layout.js";
 
 import { conversationEvents, settledAssistantActivity, commentIsDraft, acceptedReviewSubmissions } from "./assistant-conversation.js";
@@ -108,8 +122,19 @@ const { CHART_PALETTE, resolveChartLegend } = chartLayoutRuntime;
 
 installTooltips();
 
-// A deck only has an AI session when it was generated from the Hub (the binding lives in its `_agent/` folder).
-const NO_AI_SESSION_MESSAGE = t("这份文稿没有 AI 对话记录（可能是导入或复制来的），所以不能让 AI 继续修改。仍可手动编辑；需要 AI 请回首页新建文稿。");
+async function ensureProjectAiSession() {
+  const existing = generationActivity?.sessionId || liveGenerationSessionId();
+  if (existing) return existing;
+  const project = currentProjectPath();
+  const id = await attachProjectSession(project, assistantModelSelection());
+  const activity = await api(generationActivityUrl(id));
+  if (activity.sessionId !== id || currentProjectPath() !== project) {
+    throw new Error(t("文稿会话已变更，请确认文稿后重试"));
+  }
+  adoptActivityPreservingConnection(activity);
+  connectGenerationLive();
+  return id;
+}
 
 function nativeApi(path) {
   const rest = String(path || "").replace(/^\/api/, "");
@@ -428,10 +453,6 @@ function selectedEl() {
   return model?.elements.find((e) => e.id === id) || null;
 }
 
-function pageIdFromPath(pagePath) {
-  return String(pagePath || "").split("/").pop().replace(/\.page$/i, "");
-}
-
 /** @returns {WorkspaceEditTargetDecision} */
 function workAgentTargetFromPlan(plan) {
   return /** @type {WorkspaceEditTargetDecision} */ (targetFromAssistantIntent(plan, {
@@ -714,39 +735,30 @@ function tableSize(el) {
 }
 
 function tableTd(id, row, col) {
-  const table = document.querySelector(`#slide .el[data-id="${CSS.escape(id)}"] table`);
-  return table?.rows?.[row]?.cells?.[col] || null;
+  const table = /** @type {HTMLTableElement | null} */ (
+    document.querySelector(`#slide .el[data-id="${CSS.escape(id)}"] table`)
+  );
+  return findTableCell(table, row, col);
 }
 
 function clampCell(el, row, col) {
   const { rows, cols } = tableSize(el);
-  return {
-    row: Math.max(0, Math.min(row, Math.max(0, rows - 1))),
-    col: Math.max(0, Math.min(col, Math.max(0, cols - 1))),
-  };
+  return resolveTableCellCoord(el.tableRows || [],
+    Math.max(0, Math.min(row, rows - 1)), Math.max(0, Math.min(col, cols - 1)));
 }
 
 function paintCellSelection(id) {
-  const table = document.querySelector(`#slide .el[data-id="${CSS.escape(id)}"] table`);
-  if (!table) return;
-  const r1 = Math.min(tableAnchor.row, tableCell.row);
-  const r2 = Math.max(tableAnchor.row, tableCell.row);
-  const c1 = Math.min(tableAnchor.col, tableCell.col);
-  const c2 = Math.max(tableAnchor.col, tableCell.col);
-  for (const td of table.querySelectorAll("td")) {
-    td.classList.remove("is-cell", "is-cell-range");
-  }
-  for (let r = r1; r <= r2; r++) {
-    for (let c = c1; c <= c2; c++) {
-      const td = table.rows[r]?.cells[c];
-      if (!td) continue;
-      td.classList.add(r === tableCell.row && c === tableCell.col ? "is-cell" : "is-cell-range");
-    }
-  }
+  const table = /** @type {HTMLTableElement | null} */ (
+    document.querySelector(`#slide .el[data-id="${CSS.escape(id)}"] table`)
+  );
+  syncTableSelection(table, tableAnchor, tableCell);
 }
 
 function enterTableEdit(id, row, col) {
   const el = tableElById(id);
+  const resolved = el ? resolveTableCellCoord(el.tableRows || [], row, col) : { row, col };
+  row = resolved.row;
+  col = resolved.col;
   const td = tableTd(id, row, col);
   if (!el || !td) return;
   if (editingId) {
@@ -879,10 +891,14 @@ async function moveTableCell(dr, dc, extend = false) {
     // Repainting removes the focused cell. Don't steal focus from a control the user moved to during the save.
     if (document.activeElement === document.body) $("slide")?.focus();
   }
-  const next = clampCell(el, tableCell.row + dr, tableCell.col + dc);
+  selectTableCell(el.id, stepTableCell(el.tableRows || [], tableCell.row, tableCell.col, dr, dc), extend);
+}
+
+/** @param {string} id @param {typeof tableCell} next */
+function selectTableCell(id, next, extend = false) {
   tableCell = next;
   if (!extend) tableAnchor = { ...next };
-  paintCellSelection(el.id);
+  paintCellSelection(id);
   renderCtxBar();
 }
 
@@ -1115,12 +1131,17 @@ function liveShapeBorder(el, border) {
     }
     return;
   }
-  const sw = Number(border?.width) || 0;
+  const sw = border?.style === "none" ? 0 : Number(border?.width ?? globalThis.DEFAULT_BORDER_WIDTH_PX ?? 1) || 0;
   const color = sw > 0 ? (border?.color || "#111") : "none";
   for (const p of svg.querySelectorAll("path")) {
+    if (border?.style === "dashed" || border?.style === "dotted") {
+      p.setAttribute("stroke-dasharray", border.style === "dashed" ? "6 4" : "2 3");
+    } else {
+      p.removeAttribute("stroke-dasharray");
+    }
     if (p.getAttribute("fill") === "none") {
       p.setAttribute("stroke", border?.color || "#111");
-      p.setAttribute("stroke-width", String(sw || 1.5));
+      p.setAttribute("stroke-width", String(sw));
     } else {
       p.setAttribute("stroke", color);
       p.setAttribute("stroke-width", String(color === "none" ? 0 : sw));
@@ -1309,86 +1330,40 @@ function paintSlide(target, m, opts = {}) {
     } else if (el.type === "image" && el.src) {
       paintCanvasImage(node, el, { cropping: interactive && croppingId === el.id, mediaUrl, startCropDrag });
     } else if (el.type === "table" && el.tableRows) {
-      const table = document.createElement("table");
-      table.className = "el-table";
-      /** @param {unknown} hex */
-      const hexLum = (hex) => {
-        if (typeof hex !== "string") return null;
-        const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-        if (!m) return null;
-        const n = parseInt(m[1], 16);
-        const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => {
-          const v = c / 255;
-          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-        });
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      };
-      const cellLums = el.tableRows
-        .flat()
-        .map((c) => hexLum(c.fill))
-        .filter((v) => v !== null);
-      const isDarkTable = cellLums.length > 0 && cellLums.filter((v) => v < 0.25).length * 2 >= cellLums.length;
-      const tableBorderColor = el.border?.color || (isDarkTable ? "#27303A" : "");
-      if (isDarkTable) table.style.background = "transparent";
-      if (el.fontFamily) table.style.fontFamily = el.fontFamily;
-      el.tableRows.forEach((row, ri) => {
-        const tr = document.createElement("tr");
-        row.forEach((cell, ci) => {
-          const td = document.createElement("td");
-          td.textContent = cell.text || "";
-          if (cell.bold) td.style.fontWeight = "700";
-          if (cell.color) td.style.color = cell.color;
-          if (cell.fill) td.style.background = cell.fill;
-          const cellLum = hexLum(cell.fill);
-          const cellBorderColor = tableBorderColor || (cellLum !== null && cellLum < 0.25 ? "#27303A" : "");
-          if (cellBorderColor) td.style.borderColor = cellBorderColor;
-          if (cell.rowSpan) td.rowSpan = cell.rowSpan;
-          if (cell.colSpan) td.colSpan = cell.colSpan;
-          if (cell.align?.[0]) td.style.textAlign = cell.align[0];
-          if (ri === 0) td.classList.add("is-header");
-          if (interactive) {
-            const inRange = () => {
-              const r1 = Math.min(tableAnchor.row, tableCell.row);
-              const r2 = Math.max(tableAnchor.row, tableCell.row);
-              const c1 = Math.min(tableAnchor.col, tableCell.col);
-              const c2 = Math.max(tableAnchor.col, tableCell.col);
-              return ri >= r1 && ri <= r2 && ci >= c1 && ci <= c2;
-            };
-            if (ids.has(el.id) && tableCell.row === ri && tableCell.col === ci) td.classList.add("is-cell");
-            else if (ids.has(el.id) && inRange()) td.classList.add("is-cell-range");
-            td.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              if (editingCell) {
-                void commitTableEdit().catch((error) =>
-                  showToast(t(`保存表格失败：{p0}`, { p0: error instanceof Error ? error.message : String(error) })));
-              }
-              tableCell = { row: ri, col: ci };
-              if (!ev.shiftKey) tableAnchor = { row: ri, col: ci };
-              const mark = () => {
-                paintCellSelection(el.id);
-                renderCtxBar();
-              };
-              if (!selectedIds().includes(el.id)) {
-                command("select", { elementId: el.id }).then(mark);
-                return;
-              }
-              mark();
-            });
-            td.addEventListener("dblclick", (ev) => {
-              ev.stopPropagation();
-              tableCell = { row: ri, col: ci };
-              tableAnchor = { row: ri, col: ci };
-              const edit = () => enterTableEdit(el.id, ri, ci);
-              if (!selectedIds().includes(el.id)) {
-                command("select", { elementId: el.id }).then(edit);
-                return;
-              }
-              edit();
-            });
+      const table = buildCanvasTable(el, {
+        interactive,
+        selected: ids.has(el.id),
+        anchor: tableAnchor,
+        active: tableCell,
+        onSelectCell(ev, ri, ci) {
+          ev.stopPropagation();
+          if (editingCell) {
+            void commitTableEdit().catch((error) =>
+              showToast(t(`保存表格失败：{p0}`, { p0: error instanceof Error ? error.message : String(error) })));
           }
-          tr.append(td);
-        });
-        table.append(tr);
+          tableCell = { row: ri, col: ci };
+          if (!ev.shiftKey) tableAnchor = { row: ri, col: ci };
+          const mark = () => {
+            paintCellSelection(el.id);
+            renderCtxBar();
+          };
+          if (!selectedIds().includes(el.id)) {
+            command("select", { elementId: el.id }).then(mark);
+            return;
+          }
+          mark();
+        },
+        onEditCell(ev, ri, ci) {
+          ev.stopPropagation();
+          tableCell = { row: ri, col: ci };
+          tableAnchor = { row: ri, col: ci };
+          const edit = () => enterTableEdit(el.id, ri, ci);
+          if (!selectedIds().includes(el.id)) {
+            command("select", { elementId: el.id }).then(edit);
+            return;
+          }
+          edit();
+        },
       });
       node.append(table);
     } else if (el.type === "chart") {
@@ -6398,16 +6373,9 @@ async function setCommentMode(on, { preserveScope = false, focus = false } = {})
   if (!on && focus) button?.focus();
 }
 
-function persistChartRows(rows, cols = chartCols) {
-  return command("setChartData", {
-    data: {
-      cols: cols.slice(),
-      rows: rows.map((r) => [
-        String(r[0] ?? ""),
-        ...r.slice(1, cols.length).map((c) => Number(c)),
-      ]),
-    },
-  });
+function chartSnapshot(rows) {
+  const { parents, middle, categoryIndex } = chartDraft;
+  return chartDraftData(chartCols, rows, parents, categoryIndex, undefined, middle);
 }
 
 function markChartDraftDirty() {
@@ -6443,9 +6411,7 @@ async function flushPendingChartDraft() {
     throw error;
   }
   const revision = draft.revision;
-  const rows = draft.rows.map((row) => row.slice());
-  const cols = chartCols.slice();
-  const operation = persistChartRows(rows, cols).then(() => {
+  const operation = command("setChartData", { data: chartSnapshot(draft.rows) }).then(() => {
     if (chartDraft === draft && draft.revision === revision) {
       draft.dirty = false;
       setChartDraftStatus();
@@ -6498,32 +6464,23 @@ function dismissSavedChartOverlay() {
 function liveChartFromRows(el, rows, focus = chartFocusRow) {
   const cur = selectedEl() || el;
   if (!cur || cur.type !== "chart") return;
-  const nextRows = rows.map((r) => [r[0], ...r.slice(1, chartCols.length).map((c) => Number(c) || 0)]);
   repaintChartNode(cur, {
-    chartData: { cols: chartCols.slice(), rows: nextRows },
+    chartData: chartSnapshot(rows),
     chartFocusRow: focus,
   });
-}
-
-function parseTablePaste(text) {
-  return text
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => line.split(/\t|,/).map((c) => c.trim()))
-    .filter((row) => row.some((c) => c !== ""));
 }
 
 function openChartOverlay(el) {
   const box = $("chart-overlay");
   const table = $("chart-grid");
   if (!box || !table) return;
-  chartCols = el.chartData?.cols?.length ? el.chartData.cols.slice() : [t("类目"), t("数值")];
-  const rows = el.chartData?.rows?.length
-    ? el.chartData.rows.map((r) => Array.from({ length: chartCols.length }, (_, i) => r[i] ?? (i ? 0 : "")))
-    : [["2024", 1], ["2025", 2]];
+  const categoryIndex = el.chartData ? chartSemanticsRuntime.chartCategoryIndex({ data: el.chartData, series: el.chartSeries || [] }) : 0;
+  const { cols, rows, parents, middle } = chartGridData(el.chartData, categoryIndex);
+  chartCols = cols;
   const status = $("chart-data-status");
   chartDraft = {
     elementId: el.id,
+    categoryIndex, parents, middle,
     rows,
     table,
     status,
@@ -6644,7 +6601,10 @@ function openChartOverlay(el) {
       const idx = document.createElement("span");
       idx.textContent = String(i + 1);
       n.append(idx, delBtn(t("删除行"), () => {
+        if (rows.length === 1) return showStatus(t("图表至少需要一行数据。"));
         rows.splice(i, 1);
+        chartDraft.parents?.splice(i, 1);
+        chartDraft.middle?.splice(i, 1);
         if (chartFocusRow === i) chartFocusRow = -1;
         else if (chartFocusRow > i) chartFocusRow -= 1;
         flushPersist();
@@ -6678,13 +6638,13 @@ function openChartOverlay(el) {
           }
           const raw = input.value.trim();
           if (raw === "") {
-            rows[i][j] = 0;
+            rows[i][j] = null;
             setNumericValidity(input, true);
             liveChartFromRows(el, rows, i);
             schedulePersist();
             return;
           }
-          const n = Number(raw);
+          const n = chartNumberCell(raw);
           if (Number.isFinite(n)) {
             rows[i][j] = n;
             setNumericValidity(input, true);
@@ -6707,15 +6667,15 @@ function openChartOverlay(el) {
           }
           const raw = input.value.trim();
           if (raw === "") {
-            if (rows[i][j] !== 0) {
-              rows[i][j] = 0;
+            if (rows[i][j] !== null) {
+              rows[i][j] = null;
               markChartDraftDirty();
             }
             setNumericValidity(input, true);
             flushDirtyDraft();
             return;
           }
-          const n = Number(raw);
+          const n = chartNumberCell(raw);
           if (Number.isFinite(n)) {
             if (rows[i][j] !== n) {
               rows[i][j] = n;
@@ -6747,6 +6707,7 @@ function openChartOverlay(el) {
     addBtn.textContent = t("+ 行");
     addBtn.addEventListener("click", () => {
       rows.push(Array.from({ length: chartCols.length }, (_, i) => (i === 0 ? "" : 0)));
+      for (const level of [chartDraft.parents, chartDraft.middle]) level?.push(level.at(-1) ?? "");
       flushPersist();
       paint();
     });
@@ -6772,32 +6733,17 @@ function openChartOverlay(el) {
     const text = ev.clipboardData?.getData("text");
     if (!text || !text.includes("\n") && !text.includes("\t")) return;
     ev.preventDefault();
-    const parsed = parseTablePaste(text);
-    if (!parsed.length) return;
-    const first = parsed[0];
-    const looksHeader = /category|类目|s1|s2|数值/i.test(String(first?.[0] || ""));
-    let body = parsed;
-    if (looksHeader) {
-      const nextCols = [first[0] || t("类目"), ...first.slice(1).map((c, i) => c || `S${i + 1}`)];
-      if (nextCols.length >= 2) chartCols = nextCols;
-      body = parsed.slice(1);
-    }
-    if (!body.length) return;
-    const invalid = [];
-    for (let r = 0; r < body.length; r++) {
-      for (let c = 1; c < chartCols.length; c++) {
-        const raw = String(body[r]?.[c] ?? "").trim();
-        if (raw && !Number.isFinite(Number(raw))) invalid.push(`${r + 1}:${c + 1}`);
-      }
-    }
-    if (invalid.length) {
-      showStatus(t(`粘贴未应用：{p0} 个数值单元格不是数字。`, { p0: invalid.length }));
+    try {
+      const data = pasteChartTable(text, chartCols, rows, chartDraft.parents, chartDraft.middle);
+      if (!data) return;
+      const grid = chartGridData(data, 0);
+      chartCols = grid.cols;
+      rows.splice(0, rows.length, ...grid.rows);
+      chartDraft.parents = grid.parents;
+      chartDraft.middle = grid.middle;
+    } catch (error) {
+      showStatus(error instanceof Error ? error.message : String(error));
       return;
-    }
-    rows.length = 0;
-    for (const row of body) {
-      const padded = Array.from({ length: chartCols.length }, (_, i) => (i === 0 ? row[0] ?? "" : Number(row[i]) || 0));
-      rows.push(padded);
     }
     flushPersist();
     paint();
@@ -7456,10 +7402,18 @@ function handleTabKeydown(ev, typing) {
   if (typing && !editingCell) return false;
   const dir = ev.shiftKey ? -1 : 1;
   const cur = selectedEl();
-  if (editingCell || (cur?.type === "table" && cur.tableRows?.[tableCell.row]?.[tableCell.col + dir])) {
+  if (editingCell) {
     ev.preventDefault();
     moveTableCell(0, dir);
     return true;
+  }
+  if (cur?.type === "table") {
+    const next = stepTableCell(cur.tableRows || [], tableCell.row, tableCell.col, 0, dir);
+    if (next.col !== tableCell.col) {
+      ev.preventDefault();
+      selectTableCell(cur.id, next);
+      return true;
+    }
   }
   const pickable = (model?.elements || []).filter((el) => !el.hidden && !el.inherited);
   const idx = pickable.findIndex((el) => el.id === cur?.id);
@@ -10104,9 +10058,8 @@ async function startCommentBatchReview(comments, { brief = "", onAccepted } = {}
     const activity = generationActivity || await api(generationActivityUrl());
     adoptActivityPreservingConnection(activity);
     captureAiReviewEventBaseline(activity);
-    sessionId = activity?.sessionId || new URLSearchParams(location.search).get("session") || "";
+    sessionId = await ensureProjectAiSession();
     cancelControl.sessionId = sessionId;
-    if (!sessionId) throw new Error(NO_AI_SESSION_MESSAGE);
     const stateResponse = await fetch(`/slides/state/${encodeURIComponent(sessionId)}`);
     const before = await stateResponse.json();
     if (!stateResponse.ok) throw new Error(before.error || t("无法连接 AI 生成会话"));
@@ -10680,8 +10633,7 @@ async function executeWorkAgentEdit(
     activity = await api(generationActivityUrl());
     adoptActivityPreservingConnection(activity);
     captureAiReviewEventBaseline(activity);
-    sessionId = activity?.sessionId || new URLSearchParams(location.search).get("session") || "";
-    if (!sessionId) throw aiReviewError("AI_SESSION_MISSING", t("这份文稿没有可继续对话的 DSH Agent 会话"));
+    sessionId = await ensureProjectAiSession();
     if (control.cancelRequested) throw aiReviewError("AI_USER_CANCELLED", t("已取消这次 Agent 修改"));
     const stateResponse = await fetch(`/slides/state/${encodeURIComponent(sessionId)}`);
     before = await stateResponse.json();
@@ -11044,18 +10996,21 @@ async function submitAssistantConversation(text, intent, receipt) {
     await settlePendingEdits();
     const activity = await api(generationActivityUrl());
     adoptActivityPreservingConnection(activity);
-    const sessionId = activity.sessionId;
-    if (!sessionId) throw new Error(NO_AI_SESSION_MESSAGE);
-    const context = (model?.pagePaths || []).map((p, i) => t(`第{p0}页：{p1}`, { p0: i + 1, p1: pageIdFromPath(p) })).join("；");
+    const sessionId = await ensureProjectAiSession();
     const attachments = pendingAgentAttachments.filter((entry) => !entry.consumed);
     // Checked after every await above: going offline meanwhile leaves this message undispatched.
     assertConnectedForWrite();
     assistantTurnPending = true;
     paintEditorGeneration(generationActivity);
     dispatched = true;
-    const response = await fetch(`/slides/sessions/${encodeURIComponent(sessionId)}/turn`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, userText: text, clientRequestId: receipt.clientRequestId, conversationMode: intent === "discuss" ? "discuss" : "generate", context, modelSelection: assistantModelSelection(), attachments: attachments.map((entry) => entry.id) }),
+    const response = await postEditorTurn(sessionId, {
+      text,
+      userText: text,
+      clientRequestId: receipt.clientRequestId,
+      conversationMode: intent === "discuss" ? "discuss" : "generate",
+      ...pageQuestionContext(model, selectedIds()),
+      modelSelection: assistantModelSelection(),
+      attachments: attachments.map((entry) => entry.id),
     });
     const result = await response.json();
     if (!response.ok || !result.ok) { dispatched = false; throw new Error(result.error || t("助手没有接下这条消息")); }
@@ -11185,9 +11140,11 @@ async function resolveAssistantSessionId() {
   const existing = liveGenerationSessionId();
   if (existing) return existing;
   const activity = await api(generationActivityUrl());
-  if (!activity?.sessionId) return "";
-  if (!generationActivity) generationActivity = activity;
-  return String(activity.sessionId);
+  if (activity?.sessionId) {
+    if (!generationActivity) adoptActivityPreservingConnection(activity);
+    return String(activity.sessionId);
+  }
+  return ensureProjectAiSession();
 }
 
 async function dispatchAssistantRequest(text, existingReceipt) {
@@ -11205,7 +11162,6 @@ async function dispatchAssistantRequest(text, existingReceipt) {
     await settlePendingEdits();
     submittedContext = contextKey();
     const sessionId = await resolveAssistantSessionId();
-    if (!sessionId) throw new Error(NO_AI_SESSION_MESSAGE);
     assertConnectedForWrite();
     const response = await fetch("/slides/assistant-intent", {
       method: "POST", headers: { "Content-Type": "application/json" },

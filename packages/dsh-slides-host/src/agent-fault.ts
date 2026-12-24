@@ -415,13 +415,18 @@ export class AgentFaults {
 
 /** Infrastructure hints must not treat digits inside trace ids as HTTP status codes. */
 export function friendlyProviderCause(detail: string): string {
-  const d = detail.slice(0, 200);
+  const d = detail.slice(0, 260);
   if (/auth|unauthoriz|\b(?:401|403)\b|invalid.*(key|token)|凭据|认证/i.test(d)) return "（模型服务认证失效或未配置）";
   if (/timeout|timed out|abort|ECONNREFUSED|ECONNRESET|ENOTFOUND|network|fetch failed/i.test(d))
     return "（模型服务暂时不可达）";
   if (/rate.?limit|\b429\b|quota/i.test(d)) return "（模型服务限流，请稍后重试）";
   if (/not in the current provider roster|no credential|UNKNOWN_MODEL|NO_ADAPTER/i.test(d))
     return "（该模型未配置或不可用，请更换模型）";
+  if (/UNSUPPORTED_REASONING_EFFORT/i.test(d)) return "（当前模型不支持所请求的思考等级）";
+  if (/CONTEXT_WINDOW_EXCEEDED|context.?window|context.?length|\b485\b/i.test(d)) return "（对话上下文超过模型上限）";
   if (/invalid_argument|invalid request|Bad Request|\b400\b/i.test(d)) return "（模型服务拒绝了本次请求）";
+  if (/finish=max-tokens|max-tokens/i.test(d)) return "（模型输出达到长度上限，请重试）";
+  if (/EMPTY_RESPONSE|returned a completed response with no content/i.test(d)) return "（模型返回了空响应，请重试）";
+  if (/\b(?:SERVER|500|502|503|504)\b/i.test(d)) return "（模型服务内部异常，请稍后重试）";
   return "";
 }

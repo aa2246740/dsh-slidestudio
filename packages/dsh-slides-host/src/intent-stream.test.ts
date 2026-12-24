@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { inferAssistantIntent, type AssistantIntentInput } from "./assistant-intent.js";
+import { collectIntentStream } from "./intent-stream.js";
 
 const input: AssistantIntentInput = {
   text: "就按第二个方案来",
@@ -9,6 +10,25 @@ const input: AssistantIntentInput = {
   selectedCount: 0,
   history: [{ role: "assistant", at: "2026-09-20T10:00:00Z", text: "第二个方案：把第2页标题改短。" }],
 };
+
+test("a stalled adapter does not defer cancellation or publish a late decision", { timeout: 2000 }, async () => {
+  const controller = new AbortController();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  async function* stalled() {
+    await gate;
+    yield { type: "text-delta", index: 0, text: '{"intent":"edit"}' } as const;
+  }
+  const result = collectIntentStream(stalled(), controller.signal);
+  controller.abort(new Error("expired"));
+  try {
+    await assert.rejects(result, /expired/);
+  } finally {
+    release();
+  }
+});
 
 test("structural intent stream collector matches DSH BlockAssembler semantics across delta, close, and failure chunks", async () => {
   // 1) Delta-only stream without block-start / block-end / finish treats EOF as stop.

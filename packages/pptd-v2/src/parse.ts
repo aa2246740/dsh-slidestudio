@@ -3,10 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
+import { chartLayoutIssues } from "./chart-kind-rules.js";
 import { PptdError } from "./errors.js";
 import { materializeInheritance } from "./inheritance.js";
 import { assertLayoutSchema, assertPageOwnership } from "./layout-schema.js";
-import type { Page, PptdProject, Presentation } from "./types.js";
+import type { ChartElement, Page, PptdProject, Presentation } from "./types.js";
 
 export { PptdError };
 
@@ -25,10 +26,31 @@ const WRITE_LOCK_NAME = ".pptd-write.lock";
 const parseCache = new Map<string, { source: string; doc: unknown }>();
 const PARSE_CACHE_MAX = 256;
 
+/** Preserve original decimal places when a hand-written YAML omits quotes around formatCode like 0.00. */
+function parsePptdYaml(source: string): unknown {
+  if (!source.includes("formatCode")) return YAML.parse(source);
+  const doc = YAML.parseDocument(source);
+  if (doc.errors.length) throw doc.errors[0];
+  YAML.visit(doc, {
+    Pair(_, pair) {
+      if (
+        YAML.isScalar(pair.key) &&
+        pair.key.value === "formatCode" &&
+        YAML.isScalar(pair.value) &&
+        typeof pair.value.value === "number" &&
+        pair.value.source
+      ) {
+        pair.value.value = pair.value.source;
+      }
+    },
+  });
+  return doc.toJS();
+}
+
 function readYamlFileCached(file: string): unknown {
   const source = fs.readFileSync(file, "utf8");
   const cached = parseCache.get(file);
-  const entry = cached?.source === source ? cached : { source, doc: YAML.parse(source) };
+  const entry = cached?.source === source ? cached : { source, doc: parsePptdYaml(source) };
   parseCache.delete(file);
   parseCache.set(file, entry);
   if (parseCache.size > PARSE_CACHE_MAX) {
@@ -212,6 +234,14 @@ function isFiniteNumberArray(value: unknown, length: number): value is number[] 
   );
 }
 
+function assertChartLayout(page: Page, file: string): void {
+  for (const [index, element] of page.elements.entries()) {
+    if (element.elementType !== "chart") continue;
+    const issues = chartLayoutIssues(element as ChartElement, `${file}: elements[${index}]`);
+    if (issues.length) throw new PptdError(issues.join("\n"));
+  }
+}
+
 function assertPage(raw: unknown, file: string): Page {
   if (!raw || typeof raw !== "object") {
     throw new PptdError(`${file}: expected YAML mapping`);
@@ -241,7 +271,9 @@ function assertPage(raw: unknown, file: string): Page {
       throw new PptdError(`${file}: elements[${index}].bounds must be [x, y, w, h] numbers`);
     }
   }
-  return o as unknown as Page;
+  const page = o as unknown as Page;
+  assertChartLayout(page, file);
+  return page;
 }
 
 function safeJoin(root: string, rel: string): string {
@@ -352,6 +384,7 @@ export function saveProject(project: PptdProject): void {
         throw new PptdError(`duplicate page path: ${rel}`);
       }
       seen.add(key);
+      assertChartLayout(page, rel);
       return { out, page, rel };
     });
     // Masters, layouts and page ownership are checked with the destinations, so a deck that
@@ -439,7 +472,11 @@ export function createEmptyProject(
   return project;
 }
 
-/** Calculate the material fingerprint covering deck.pptd, pages, and media. */
+export function projectManifestName(root: string) {
+  return ["deck.pptd", "presentation.pptd"].find((name) => fs.existsSync(path.join(root, name)));
+}
+
+/** Calculate the material fingerprint covering the project manifest, pages, and media. */
 export function calculateMaterialFingerprint(rootDir: string): string {
   const root = path.resolve(rootDir);
   const files: Array<{ rel: string; bytes: Buffer }> = [];
@@ -455,7 +492,12 @@ export function calculateMaterialFingerprint(rootDir: string): string {
       if (st.isDirectory()) {
         visit(abs, nextRel);
       } else if (st.isFile()) {
-        if (nextRel === "deck.pptd" || nextRel.startsWith("pages/") || nextRel.startsWith("media/")) {
+        if (
+          nextRel === "deck.pptd" ||
+          nextRel === "presentation.pptd" ||
+          nextRel.startsWith("pages/") ||
+          nextRel.startsWith("media/")
+        ) {
           files.push({ rel: nextRel, bytes: fs.readFileSync(abs) });
         }
       }

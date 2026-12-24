@@ -1,8 +1,4 @@
-/**
- *  Gradient series fills for chart SVG. A series whose `fill` is a PPTD gradient object paints as `url(#id)`, with the gradient definition injected into the chart's own SVG, so every
- *  painter return path carries its defs. Pure: no runtime imports.
- * @typedef {{type: "gradient", gradientType?: "linear" | "radial", angle?: number, stops: {position: number, color: string, alpha?: number}[]}} GradientFill
- */
+/** @import { GradientFill } from "../types/app/chart-paint.js" */
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
@@ -16,7 +12,7 @@ function clamp01(value) {
   return Math.min(1, Math.max(0, value));
 }
 
-/** Drop stops that cannot be written safely and order the rest by position. @param {GradientFill} fill */
+/** @param {GradientFill} fill */
 function gradientStops(fill) {
   const stops = Array.isArray(fill.stops) ? fill.stops : [];
   return stops
@@ -29,7 +25,7 @@ function gradientStops(fill) {
     .sort((a, b) => a.offset - b.offset);
 }
 
-/** FNV-1a, enough to make ids stable and distinct per chart, series and gradient. @param {string} text */
+/** @param {string} text */
 function shortHash(text) {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) {
@@ -39,10 +35,7 @@ function shortHash(text) {
   return (hash >>> 0).toString(36);
 }
 
-/**
- * @param {string} id @param {GradientFill} fill
- * @param {{offset: number, color: string, alpha: number}[]} stops
- */
+/** @param {string} id @param {GradientFill} fill @param {{offset: number, color: string, alpha: number}[]} stops */
 function gradientDefinition(id, fill, stops) {
   const stopMarkup = stops
     .map(
@@ -53,7 +46,6 @@ function gradientDefinition(id, fill, stops) {
   if (fill.gradientType === "radial") {
     return `<radialGradient id="${id}" cx="50%" cy="50%" r="50%">${stopMarkup}</radialGradient>`;
   }
-  // Angle is clockwise in degrees, 0 running left to right, matching PPTX `a:lin ang`.
   const radians = ((Number(fill.angle) || 0) * Math.PI) / 180;
   const dx = Math.cos(radians) * 50;
   const dy = Math.sin(radians) * 50;
@@ -64,13 +56,8 @@ function gradientDefinition(id, fill, stops) {
   return `<linearGradient id="${id}" x1="${x1}%" y1="${y1}%" x2="${x2}%" y2="${y2}%">${stopMarkup}</linearGradient>`;
 }
 
-/**
- *  The gradient plan for one chart: the defs to inject and the paint each series index uses. A single gradient series paints every category, because its bars and slices share one fill.
- * @param {string | undefined} elementId
- * @param {unknown[] | undefined} series
- * @returns {{defs: string, paintFor: (index: number) => string | undefined}}
- */
-export function chartFillPlan(elementId, series) {
+/** @param {string | undefined} elementId @param {unknown[] | undefined} series @param {import("@open-slidestudio/canvas-session").RenderElement["templateChartStyle"]} [style] */
+export function chartFillPlan(elementId, series, style) {
   const list = Array.isArray(series) ? series : [];
   /** @type {string[]} */
   const defs = [];
@@ -86,25 +73,47 @@ export function chartFillPlan(elementId, series) {
     urls[index] = `url(#${id})`;
   });
   const solo = list.length === 1 ? urls[0] : undefined;
+  /** @type {Map<string, string>} */
+  const fades = new Map();
+  /** @param {string} color */
+  function fade(color) {
+    if (!HEX_COLOR.test(color)) return color;
+    const alpha = clamp01((style?.barFadeBottomAlpha ?? 20000) / 100000);
+    const id = `chart-fade-${shortHash(`${elementId}|${color}|${alpha}`)}`;
+    if (!fades.has(id)) {
+      fades.set(
+        id,
+        gradientDefinition(id, { type: "gradient", angle: 90, stops: [] }, [
+          { offset: 0, color, alpha: 1 },
+          { offset: 1, color, alpha },
+        ]),
+      );
+    }
+    return `url(#${id})`;
+  }
   return {
-    defs: defs.join(""),
+    get defs() {
+      return defs.join("") + Array.from(fades.values()).join("");
+    },
+    /** @param {number} index */
     paintFor: (index) => urls[index] ?? solo,
+    /** @param {string} color */
+    bar: (color) => (style?.barFillMode === "vertical-fade" ? fade(color) : color),
+    /** @param {string} color @param {string} alphaHex */
+    area: (color, alphaHex) =>
+      style?.areaFillMode === "vertical-fade" && HEX_COLOR.test(color)
+        ? `fill="${fade(color)}"`
+        : areaFillAttributes(color, alphaHex),
   };
 }
 
-/**
- *  Insert gradient defs right after the chart's opening `<svg ...>` tag. A function replacement keeps `$` characters in the defs from being read as replacement patterns.
- * @param {string} svg @param {string} defs
- */
+/** @param {string} svg @param {string} defs */
 export function injectChartDefs(svg, defs) {
   if (!defs) return svg;
   return svg.replace(/^<svg\b[^>]*>/, (open) => `${open}<defs>${defs}</defs>`);
 }
 
-/**
- *  Fill attributes for an area polygon. Solid colours keep their hex alpha suffix; a gradient url cannot take one, so it uses `fill-opacity` with the same visual weight.
- * @param {string} paint @param {string} alphaHex two hex digits, e.g. "55"
- */
+/** @param {string} paint @param {string} alphaHex */
 export function areaFillAttributes(paint, alphaHex) {
   if (paint.startsWith("url(")) {
     const opacity = Math.round((parseInt(alphaHex, 16) / 255) * 100) / 100;

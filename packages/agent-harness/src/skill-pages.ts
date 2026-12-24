@@ -7,9 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type {
   Bounds,
-  ChartData,
   ChartElement,
-  ChartSeries,
   ExhibitRole,
   Fill,
   LayoutRole,
@@ -22,7 +20,14 @@ import type {
   TextContent,
   TextElement,
 } from "@open-slidestudio/pptd-v2";
-import { unescapePlainText } from "@open-slidestudio/pptd-v2";
+import {
+  skillChartAxis,
+  skillChartData,
+  skillChartPresentation,
+  skillChartSeries,
+  skillTypography,
+  unescapePlainText,
+} from "@open-slidestudio/pptd-v2";
 import type { ComposeDeck, ComposePage, ComposeRole } from "./compose-ir.js";
 import type { Palette } from "./playbook.js";
 
@@ -235,6 +240,7 @@ function parseTextContent(rec: Record<string, unknown>): TextContent | null {
     asTextString(rec.heading);
   if (!text) return null;
   const out: TextContent = {
+    ...skillTypography({ ...style, ...rec, ...content }),
     text: unescapePlainText(text),
     wrap:
       (typeof content?.wrap === "boolean" ? content.wrap : undefined) ??
@@ -435,47 +441,6 @@ function normalizeCanvasElement(rec: Record<string, unknown>): Record<string, un
   }
   if (elementType === "text" && !next.text && type === "title") next.text = rec.title;
   return next;
-}
-
-function parseChartData(raw: unknown): ChartData | null {
-  const rec = asRecord(parseJsonMaybe(raw));
-  if (!rec || !Array.isArray(rec.cols) || !Array.isArray(rec.rows)) return null;
-  const cols = rec.cols.filter((c): c is string => typeof c === "string").slice(0, 8);
-  if (cols.length < 2) return null;
-  const rows: (string | number | null)[][] = [];
-  for (const row of rec.rows.slice(0, 12)) {
-    if (!Array.isArray(row)) continue;
-    rows.push(
-      row.slice(0, cols.length).map((cell) => {
-        if (typeof cell === "number" && Number.isFinite(cell)) return cell;
-        if (typeof cell === "string") return cell;
-        return null;
-      }),
-    );
-  }
-  return rows.length ? { cols, rows } : null;
-}
-
-function parseSeries(raw: unknown, data: ChartData): ChartSeries[] {
-  if (Array.isArray(raw) && raw.length) {
-    return raw.slice(0, 6).map((item, i) => {
-      const rec = asRecord(item) ?? {};
-      return {
-        type: asString(rec.type) ?? "bar",
-        name: asString(rec.name) ?? data.cols[i + 1] ?? `S${i + 1}`,
-        encode: asRecord(rec.encode) as ChartSeries["encode"],
-        fill: typeof rec.fill === "string" ? rec.fill : undefined,
-        axis: rec.axis === "secondary" ? "secondary" : rec.axis === "primary" ? "primary" : undefined,
-      };
-    });
-  }
-  return [
-    {
-      type: "bar",
-      name: data.cols[1] ?? "值",
-      encode: { x: data.cols[0] ?? "项", y: data.cols[1] ?? "值" },
-    },
-  ];
 }
 
 function parseTableRows(raw: unknown): TableCell[][] | null {
@@ -1369,30 +1334,28 @@ export function parseElement(raw: unknown, index: number): PptdElement | null {
   }
 
   if (elementType === "chart") {
-    const data = parseChartData(rec.data) ?? parseChartData(rec.chart);
+    const data = skillChartData(parseJsonMaybe(rec.data)) ?? skillChartData(parseJsonMaybe(rec.chart));
     if (!data) return null;
     const chart: ChartElement = {
       ...base,
       elementType: "chart",
       data,
-      series: parseSeries(rec.series, data),
+      series: skillChartSeries(rec.series, data),
+      ...skillChartPresentation(rec),
     };
     if (Array.isArray(rec.colors)) {
       const colors = rec.colors.map((color) => asString(color)).filter((color): color is string => Boolean(color));
       if (colors.length) chart.colors = colors;
     }
-    if (asString(rec.title)) chart.title = asString(rec.title);
+    const legend = asRecord(rec.legend);
     if (typeof rec.legend === "boolean") chart.legend = rec.legend;
-    if (typeof rec.labels === "boolean") chart.labels = rec.labels;
-    const axis = asRecord(rec.axis);
-    if (axis) {
-      const parsedAxis = {
-        x: asString(axis.x),
-        y: asString(axis.y),
-        secondaryY: asString(axis.secondaryY),
-      };
-      if (parsedAxis.x || parsedAxis.y || parsedAxis.secondaryY) chart.axis = parsedAxis;
+    else if (legend) chart.legend = legend;
+    if (rec.grouping === "stacked" || rec.grouping === "percentStacked") {
+      chart.grouping = rec.grouping;
     }
+    if (typeof rec.labels === "boolean") chart.labels = rec.labels;
+    const axis = skillChartAxis(rec.axis);
+    if (axis) chart.axis = axis;
     return chart;
   }
 

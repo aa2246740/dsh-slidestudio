@@ -42,7 +42,7 @@ export function readableColor(value: string): string {
  * Keys whose string is one colour: the leaves the write guard checks (`visitWritePageColors` in
  * presentation-run layout-qa.ts). A `colors` array holds a chart's swatches.
  */
-const COLOUR_KEYS = new Set(["color", "backgroundColor", "fill", "colors"]);
+const COLOUR_KEYS = new Set(["color", "backgroundColor", "fill", "colors", "pointColors", "labelColor"]);
 
 /**
  * `value` with every colour string spelled as `#RRGGBB`. Objects and arrays are copied only when
@@ -224,6 +224,12 @@ function cleanTable(draft: Draft, theme: Theme | undefined): boolean {
  */
 function cleanChart(draft: Draft, theme: Theme | undefined): boolean {
   let changed = false;
+  if (isObject(draft.title) && unresolvable(draft.title.color, theme)) {
+    const title = { ...draft.title };
+    delete title.color;
+    draft.title = title;
+    changed = true;
+  }
   if (Array.isArray(draft.colors)) {
     const original = draft.colors as unknown[];
     const colors = original.map((color) => (unresolvable(color, theme) ? "" : color));
@@ -239,6 +245,18 @@ function cleanChart(draft: Draft, theme: Theme | undefined): boolean {
       if (!isObject(item)) return item;
       const next: Draft = { ...item };
       let itemChanged = false;
+      if (unresolvable(item.labelColor, theme)) {
+        delete next.labelColor;
+        itemChanged = true;
+      }
+      if (Array.isArray(item.pointColors)) {
+        const originalColors: unknown[] = item.pointColors;
+        const cleaned = originalColors.map((color) => (unresolvable(color, theme) ? "" : color));
+        if (cleaned.some((color, index) => color !== originalColors[index])) {
+          next.pointColors = cleaned;
+          itemChanged = true;
+        }
+      }
       if (typeof item.fill === "string") {
         if (unresolvable(item.fill, theme)) {
           delete next.fill;

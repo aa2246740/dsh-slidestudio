@@ -175,9 +175,9 @@ export function sessionHasAttachments(projectRoot: string): boolean {
 }
 
 export function sessionProduceToolAllowlist(deps: SessionPolicyDeps, sessionId?: string): ReadonlySet<string> {
-  const caps = sessionProduceCapabilities(deps, sessionId);
   const projectRoot = resolveBindingRoot(deps, sessionId);
   if (projectRoot && discussionOnly(projectRoot)) return DISCUSSION_TOOLS;
+  const caps = sessionProduceCapabilities(deps, sessionId);
   const allowed = new Set(produceToolAllowlist(caps));
   if (!projectRoot) return allowed;
   return applyProjectEditScopes(allowed, projectRoot, {

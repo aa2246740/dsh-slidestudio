@@ -446,7 +446,7 @@ describe("export-native", () => {
       legend: false,
     } as ChartElement;
     const model = mapChartElement(el);
-    assert.equal(model.valueMax, 5);
+    assert.equal(model.valueMax, 6);
     assert.deepEqual(model.series[0]!.values, [3, 4, 5]);
     // A single series fill is that series' color on every category. The default
     // palette is only for charts that never named a fill.
@@ -612,7 +612,7 @@ describe("export-native", () => {
     } as ChartElement;
     const model = mapChartElement(el);
     assert.equal(model.series.length, 2);
-    assert.equal(model.valueMax, 25);
+    assert.equal(model.valueMax, 30);
     assert.deepEqual(model.series[1]!.values, [9, 16, 25]);
     assert.deepEqual(model.colors, ["#111111", "#222222"]);
   });
@@ -654,13 +654,11 @@ describe("export-native", () => {
     assert.match(xml, /<a:ea typeface="微软雅黑"\/>/);
     assert.doesNotMatch(xml, /\*\*\*/);
     assert.match(xml, /<c:legendPos val="b"\/>/);
-    // Per-series numFmt: 2025增量 carries 0.091's decimals, 2026增量 keeps 0.
-    assert.match(xml, /formatCode="#,##0\.000"/);
-    assert.match(xml, /formatCode="#,##0"/);
-    // Value axis carries the shared nice scale, not the raw max.
+    // The series retain their own precision. The axis also reserves top label space.
+    assert.match(xml, /formatCode="#,##0\.0"/);
     assert.match(xml, /<c:min val="0"\/>/);
-    assert.match(xml, /<c:max val="10"\/>/);
-    assert.match(xml, /<c:majorUnit val="2"\/>/);
+    assert.match(xml, /<c:max val="12\.5"\/>/);
+    assert.match(xml, /<c:majorUnit val="2\.5"\/>/);
   });
 
   it("negative bars stay below the zero baseline and keep the full axis", async () => {
@@ -914,7 +912,7 @@ describe("export-native", () => {
     // The named series fill is the only bar color. Default amber/green swatches
     // must not appear beside it.
     assert.doesNotMatch(xml, /F59E0B|10B981/i);
-    assert.match(xml, /<c:max val="5"\/>/);
+    assert.match(xml, /<c:max val="6"\/>/);
     assert.match(xml, /<c:barDir val="col"\/>/);
     assert.match(xml, /<c:dLblPos val="outEnd"\/>/);
     assert.doesNotMatch(xml, /<c:dLblPos val="inEnd"\/>/);
@@ -1058,7 +1056,7 @@ describe("export-native", () => {
       assert.doesNotMatch(xml, /sz="675"/);
     }
     assert.match(slideXml, /<a:bodyPr[^>]*wrap="none"/);
-    assert.match(slideXml, /prst="roundRect"/);
+    assert.match(slideXml, /<a:custGeom>/, "the mug icon exports as editable custom geometry");
     assert.doesNotMatch(slideXml, /prst="star5"/);
   });
 });

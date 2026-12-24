@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  canonicalTextStylePatchIssues,
   canonicalWritePageIssues,
   isCanonicalWritePageArgs,
   normalizeWritePageLineArrows,
@@ -411,4 +412,48 @@ test("VAL-EDIT-007: every gradient fill schema says that leaving out angle reset
     assert.equal(angle.type, "number");
     assert.match(String(angle.description), /leaving it out resets/i);
   }
+});
+
+test("scoped text edits enforce the same bounds as full-page writes, except for deletion markers", () => {
+  for (const patch of [
+    { padding: [1] },
+    { padding: [0, 49, 0, 0] },
+    { lang: "bad tag" },
+    { paragraphSpacing: -1 },
+    { hangingIndent: 73 },
+  ]) {
+    assert.ok(canonicalTextStylePatchIssues(patch).length, JSON.stringify(patch));
+  }
+  assert.deepEqual(
+    canonicalTextStylePatchIssues({ padding: null, paragraphSpacing: 0, hangingIndent: undefined, lang: "en-US" }),
+    [],
+  );
+});
+
+test("accepts bounded text typography fields (padding, paragraphSpacing, hangingIndent, lang) and refuses out-of-range values", () => {
+  const withTypo = (extra: Record<string, unknown>) => ({
+    id: "typo-page",
+    elements: [
+      base("text", {
+        elementId: "body",
+        content: { text: "段落一\n段落二", fontSize: 12, ...extra },
+      }),
+    ],
+  });
+  assert.deepEqual(
+    canonicalWritePageIssues(
+      withTypo({
+        padding: [2, 6, 2, 6],
+        paragraphSpacing: 6,
+        hangingIndent: 16,
+        lang: "zh-CN",
+      }),
+    ),
+    [],
+  );
+  assert.ok(canonicalWritePageIssues(withTypo({ padding: [-1, 0, 0, 0] })).length > 0);
+  assert.ok(canonicalWritePageIssues(withTypo({ padding: [0, 0, 0, 99] })).length > 0);
+  assert.ok(canonicalWritePageIssues(withTypo({ paragraphSpacing: 99 })).length > 0);
+  assert.ok(canonicalWritePageIssues(withTypo({ hangingIndent: -2 })).length > 0);
+  assert.ok(canonicalWritePageIssues(withTypo({ lang: "zh_CN invalid" })).length > 0);
 });

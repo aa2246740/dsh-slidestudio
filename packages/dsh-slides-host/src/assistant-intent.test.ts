@@ -127,6 +127,13 @@ test("history contains public dialogue only and merges streamed assistant chunks
   const history = assistantIntentHistory(root);
   assert.equal(history.length, 2);
   assert.equal(history.find((x) => x.role === "assistant")?.text, "建议两页");
+  const trace = path.join(root, "_agent/agent-trace.jsonl");
+  fs.unlinkSync(trace);
+  fs.mkdirSync(trace);
+  assert.deepEqual(
+    assistantIntentHistory(root).map((row) => row.text),
+    ["先聊结构"],
+  );
 });
 
 test("answered native questions remain available to the next intent decision", (t) => {

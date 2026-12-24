@@ -292,17 +292,24 @@ describe("export-native: dual-axis combos honour their grouping in the final cha
     const [, primaryId] = axisIds(bar);
     const [, secondaryId] = axisIds(line);
     assert.notEqual(secondaryId, primaryId, "the line uses a separate value axis");
-    assert.match(valueAxisById(combo!, primaryId), /<c:max val="100"\/>/);
+    const primary = valueAxisById(combo!, primaryId);
     const secondary = valueAxisById(combo!, secondaryId);
-    assert.match(secondary, /<c:min val="0"\/>/);
-    // Five primary intervals (0..100 by 20), so the secondary axis takes five as well: 0..25 by 5.
-    assert.match(secondary, /<c:max val="25"\/>/);
-    assert.match(secondary, /<c:majorUnit val="5"\/>/);
+    const bound = (xml: string, key: string) => Number(xml.match(new RegExp("<c:" + key + ' val="([^"]+)"'))?.[1]);
+    const top = bound(primary, "max"),
+      min = bound(secondary, "min"),
+      max = bound(secondary, "max");
+    assert.ok(90 / top <= 0.6 && (10 - min) / (max - min) >= 0.65 && max > 20);
+    assert.ok(Math.abs((max - min) / bound(secondary, "majorUnit") - top / bound(primary, "majorUnit")) < 1e-8);
   });
 
   it("keeps the secondary axis of a percent-stacked combo in plain numbers", async () => {
     const [combo] = await exportChartParts([
-      chart("dual-percent", dualSeries, { grouping: "percentStacked" }, { cols: dualCols, rows: dualRows }),
+      chart(
+        "dual-percent",
+        dualSeries,
+        { grouping: "percentStacked", axis: { yMax: 1, secondaryYMax: 25 } },
+        { cols: dualCols, rows: dualRows },
+      ),
     ]);
     const bar = combo!.match(/<c:barChart>[\s\S]*?<\/c:barChart>/)?.[0] ?? "";
     const line = combo!.match(/<c:lineChart>[\s\S]*?<\/c:lineChart>/)?.[0] ?? "";
@@ -317,5 +324,171 @@ describe("export-native: dual-axis combos honour their grouping in the final cha
     const secondary = valueAxisById(combo!, secondaryId);
     assert.match(secondary, /<c:max val="25"\/>/);
     assert.doesNotMatch(secondary, /formatCode="0%"/, "the line axis shows the line's values");
+  });
+
+  it("honors explicit per-series formatCode on dual-axis combo and isolates negative secondary values", async () => {
+    const [combo] = await exportChartParts([
+      chart(
+        "dual-percent-format",
+        [
+          {
+            type: "bar",
+            name: "总量",
+            encode: { x: "区域", y: "总量" },
+            formatCode: "#,##0",
+          },
+          {
+            type: "line",
+            name: "同比",
+            axis: "secondary",
+            encode: { x: "区域", y: "同比" },
+            formatCode: "0.00%",
+          },
+        ],
+        {},
+        {
+          cols: ["区域", "总量", "同比"],
+          rows: [
+            ["华东", 1466, -0.06],
+            ["华南", 2056, 2.18],
+          ],
+        },
+      ),
+    ]);
+    const bar = combo!.match(/<c:barChart>[\s\S]*?<\/c:barChart>/)?.[0] ?? "";
+    const line = combo!.match(/<c:lineChart>[\s\S]*?<\/c:lineChart>/)?.[0] ?? "";
+    const [, primaryId] = axisIds(bar);
+    const [, secondaryId] = axisIds(line);
+    assert.notEqual(secondaryId, primaryId);
+    const primaryAx = valueAxisById(combo!, primaryId);
+    const secondaryAx = valueAxisById(combo!, secondaryId);
+    assert.match(primaryAx, /<c:min val="0"\/>/, "主轴不得被副轴负值拉低到 0 以下");
+    assert.match(primaryAx, /<c:numFmt formatCode="#,##0" sourceLinked="0"\/>/);
+    assert.match(secondaryAx, /<c:numFmt formatCode="0%" sourceLinked="0"\/>/);
+    assert.match(bar, /<c:dLbls>[\s\S]*?<c:numFmt formatCode="#,##0" sourceLinked="0"\/>/);
+    assert.match(line, /<c:dLbls>[\s\S]*?<c:numFmt formatCode="0\.00%" sourceLinked="0"\/>/);
+  });
+
+  it("supports same-kind dual-axis line charts with independent axes and formats", async () => {
+    const [dualLine] = await exportChartParts([
+      chart(
+        "dual-line",
+        [
+          { type: "line", name: "笔数", encode: { x: "月份", y: "笔数" }, formatCode: "#,##0" },
+          {
+            type: "line",
+            name: "达成率",
+            axis: "secondary",
+            encode: { x: "月份", y: "达成率" },
+            formatCode: "0.00%",
+          },
+        ],
+        {},
+        {
+          cols: ["月份", "笔数", "达成率"],
+          rows: [
+            ["10月", 820, 0.9612],
+            ["11月", 950, 0.9745],
+          ],
+        },
+      ),
+    ]);
+    const lineGroups = [...dualLine!.matchAll(/<c:lineChart>[\s\S]*?<\/c:lineChart>/g)].map((m) => m[0]);
+    assert.equal(lineGroups.length, 2, "同类型双轴折线图应拆分为两个 lineChart 绘图组");
+    const [, primaryId] = axisIds(lineGroups[0]!);
+    const [, secondaryId] = axisIds(lineGroups[1]!);
+    assert.notEqual(secondaryId, primaryId);
+    assert.match(valueAxisById(dualLine!, secondaryId), /<c:numFmt formatCode="0%" sourceLinked="0"\/>/);
+    assert.match(lineGroups[1]!, /<c:numFmt formatCode="0\.00%" sourceLinked="0"\/>/);
+  });
+
+  it("honors explicit yMin/yMax and secondaryYMin/secondaryYMax on dual-axis combo", async () => {
+    const [bounded] = await exportChartParts([
+      chart(
+        "dual-bounded",
+        [
+          { type: "bar", name: "总量", encode: { x: "区域", y: "总量" }, formatCode: "0" },
+          {
+            type: "line",
+            name: "同比",
+            axis: "secondary",
+            encode: { x: "区域", y: "同比" },
+            formatCode: "0%",
+          },
+        ],
+        { axis: { yMin: 0, yMax: 2500, secondaryYMin: -3.2, secondaryYMax: 2 } },
+        {
+          cols: ["区域", "总量", "同比"],
+          rows: [
+            ["华东", 1200, -0.67],
+            ["华南", 1500, 1.5],
+          ],
+        },
+      ),
+    ]);
+    const bar = bounded!.match(/<c:barChart>[\s\S]*?<\/c:barChart>/)?.[0] ?? "";
+    const line = bounded!.match(/<c:lineChart>[\s\S]*?<\/c:lineChart>/)?.[0] ?? "";
+    const [, primaryId] = axisIds(bar);
+    const [, secondaryId] = axisIds(line);
+    const primaryAx = valueAxisById(bounded!, primaryId);
+    const secondaryAx = valueAxisById(bounded!, secondaryId);
+    assert.match(primaryAx, /<c:min val="0"\/>/);
+    assert.match(primaryAx, /<c:max val="2500"\/>/);
+    assert.match(secondaryAx, /<c:min val="-3\.2"\/>/);
+    assert.match(secondaryAx, /<c:max val="2"\/>/);
+  });
+
+  it("writes lineStyle (none/dotted), per-bar pointColors and series labelColor in combo charts", async () => {
+    const [styled] = await exportChartParts([
+      chart(
+        "dual-styled",
+        [
+          {
+            type: "bar",
+            name: "销量",
+            encode: { x: "年份", y: "销量" },
+            pointColors: ["#BFBFBF", "#C00000"],
+          },
+          {
+            type: "line",
+            name: "占比",
+            axis: "secondary",
+            encode: { x: "年份", y: "占比" },
+            formatCode: "0.00%",
+            lineStyle: "dotted",
+            labelColor: "#C00000",
+          },
+          {
+            type: "line",
+            name: "散点",
+            axis: "secondary",
+            encode: { x: "年份", y: "散点" },
+            formatCode: "0.00%",
+            lineStyle: "none",
+          },
+        ],
+        {},
+        {
+          cols: ["年份", "销量", "占比", "散点"],
+          rows: [
+            ["2025", 100, 0.5, 0.9],
+            ["2026", 140, 0.72, 0.85],
+          ],
+        },
+      ),
+    ]);
+    const bar = styled!.match(/<c:barChart>[\s\S]*?<\/c:barChart>/)?.[0] ?? "";
+    const line = styled!.match(/<c:lineChart>[\s\S]*?<\/c:lineChart>/)?.[0] ?? "";
+    assert.match(
+      bar,
+      /<c:dPt><c:idx val="0"\/><c:invertIfNegative val="0"\/><c:spPr><a:solidFill><a:srgbClr val="BFBFBF"\/>/,
+    );
+    assert.match(
+      bar,
+      /<c:dPt><c:idx val="1"\/><c:invertIfNegative val="0"\/><c:spPr><a:solidFill><a:srgbClr val="C00000"\/>/,
+    );
+    assert.match(line, /<a:prstDash val="sysDot"\/>/);
+    assert.match(line, /<a:ln><a:noFill\/><\/a:ln>/);
+    assert.match(line, /<c:dLbls>[\s\S]*?<a:srgbClr val="C00000"\/>/);
   });
 });

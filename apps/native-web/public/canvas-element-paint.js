@@ -1,4 +1,4 @@
-import { appendTextRuns, escapeHtmlText } from "./rich-text-editor.js";
+import { fillNodeFromRuns, escapeHtmlText } from "./rich-text-editor.js";
 import { record } from "./generation-data.js";
 import { t } from "./i18n.js";
 /** @typedef {import("@open-slidestudio/canvas-session").RenderElement} RenderElement */
@@ -19,6 +19,8 @@ export function applyTextStyleToNode(node, el, liveRich) {
   node.style.lineHeight = el.lineHeight != null ? String(el.lineHeight) : "1.2";
   node.style.letterSpacing = el.letterSpacing != null ? `${el.letterSpacing}px` : "";
   node.style.textAlign = ha;
+  if (el.padding) node.style.padding = el.padding.map((n) => `${n}px`).join(" ");
+  if (el.lang) node.lang = el.lang;
   if (el.backgroundColor) node.style.backgroundColor = el.backgroundColor;
 }
 
@@ -59,10 +61,7 @@ export function paintIconSvg(el) {
   return `<svg viewBox="0 0 24 24" width="100%" height="100%"><path fill="${fill}" d="${path}"/></svg>`;
 }
 
-/**
- *  An icon drawn with the bundled Font Awesome glyph when the catalogue knows its code point, else the built-in SVG outline.
- * @param {RenderElement} el @param {Readonly<Record<string, string>>} faUnicode icon name to hex code point
- */
+/** @param {RenderElement} el @param {Readonly<Record<string, string>>} faUnicode */
 export function paintFaIcon(el, faUnicode) {
   const fill = escapeHtmlText(el.fillCss || "#000000");
   const raw = String(el.iconName || "fas:star");
@@ -75,11 +74,7 @@ export function paintFaIcon(el, faUnicode) {
   return `<span class="fa-icon" style="font-family:'${family}';font-weight:${weight};color:${fill};font-size:80%">&#x${escapeHtmlText(uni)};</span>`;
 }
 
-/**
- *  The shape's SVG markup from the shared painter (`shape-paint.js`, a classic script), or null when it cannot draw the shape. A picture fill's project file becomes a loadable URL first;
- *  a plain rectangle drops its shadow here because its box casts it (`paintCanvasShape`).
- * @param {RenderElement} el @param {(src: string | undefined) => string} mediaUrl
- */
+/** @param {RenderElement} el @param {(src: string | undefined) => string} mediaUrl */
 export function shapeSvgMarkup(el, mediaUrl) {
   if (typeof globalThis.shapePaintMarkup !== "function") return null;
   const picture = el.imageFill;
@@ -91,10 +86,7 @@ export function shapeSvgMarkup(el, mediaUrl) {
   });
 }
 
-/**
- *  Paint a shape into its `.el` box: the SVG outline when the painter can draw it, else a CSS box with the preset's corner rounding and border.
- * @param {HTMLElement} node @param {RenderElement} el @param {{mediaUrl: (src: string | undefined) => string}} context
- */
+/** @param {HTMLElement} node @param {RenderElement} el @param {{mediaUrl: (src: string | undefined) => string}} context */
 export function paintCanvasShape(node, el, { mediaUrl }) {
   const svg = shapeSvgMarkup(el, mediaUrl);
   if (svg) {
@@ -111,19 +103,12 @@ export function paintCanvasShape(node, el, { mediaUrl }) {
   if (el.shadow && (!svg || el.shapeName === "rect")) node.style.boxShadow = boxShadowCss(el.shadow);
 }
 
-/**
- *  The picture's clip is the render model's single clip-path, built from the same geometry the exporter writes for a preset or a custom path. An unclipped picture clears it.
- * @param {HTMLElement} node @param {RenderElement} el
- */
+/** @param {HTMLElement} node @param {RenderElement} el */
 function applyPictureClip(node, el) {
   node.style.clipPath = el.clipPath || "";
 }
 
-/**
- * A layer that fills its element box and takes no pointer input, so the box keeps the pointer.
- * @param {string} className
- * @returns {HTMLElement}
- */
+/** @param {string} className @returns {HTMLElement} */
 function fillLayer(className) {
   const layer = document.createElement("div");
   layer.className = className;
@@ -136,10 +121,7 @@ function fillLayer(className) {
   return layer;
 }
 
-/**
- *  The layer that draws a picture inside its element box. The clip belongs to this layer, so the selection handles on the box edge and the rotate handle outside the outline stay usable.
- * @param {HTMLElement} node @returns {HTMLElement}
- */
+/** @param {HTMLElement} node @returns {HTMLElement} */
 export function pictureSurface(node) {
   const existing = /** @type {HTMLElement | null} */ (node.querySelector(":scope > .el-picture"));
   if (existing) return existing;
@@ -148,19 +130,12 @@ export function pictureSurface(node) {
   return surface;
 }
 
-/**
- *  A clipped picture casts its shadow from the layer that holds its clip; a box shadow would follow the rectangle. Only a picture with media gets that layer.
- * @param {RenderElement} el
- */
+/** @param {RenderElement} el */
 export function shadowFollowsClip(el) {
   return Boolean(el.type === "image" && el.src && el.shadow && el.clipPath);
 }
 
-/**
- *  The layer that casts a clipped picture's shadow. It wraps the picture layer, so the drop shadow follows the clip instead of being cut off by it. The frame stops clipping so the
- *  shadow can leave the box; selection handles are siblings and take no shadow.
- * @param {HTMLElement} node @param {RenderElement} el @returns {HTMLElement}
- */
+/** @param {HTMLElement} node @param {RenderElement} el @returns {HTMLElement} */
 export function clipShadowLayer(node, el) {
   const existing = /** @type {HTMLElement | null} */ (node.querySelector(":scope > .el-shadow"));
   if (existing) return existing;
@@ -171,12 +146,12 @@ export function clipShadowLayer(node, el) {
   return layer;
 }
 
-/** @param {RenderElement["shadow"]} shadow the render model's shadow, with every default filled in */
+/** @param {RenderElement["shadow"]} shadow */
 function dropShadowCss(shadow) {
   return shadow ? `drop-shadow(${shadow.offsetX}px ${shadow.offsetY}px ${shadow.blur}px ${shadow.color})` : "none";
 }
 
-/** @param {RenderElement["shadow"]} shadow the render model's shadow, with every default filled in */
+/** @param {RenderElement["shadow"]} shadow */
 export function boxShadowCss(shadow) {
   return shadow ? `${shadow.offsetX}px ${shadow.offsetY}px ${shadow.blur}px ${shadow.color}` : "";
 }
@@ -240,7 +215,11 @@ export function paintCanvasText(node, el, liveRich) {
     node.title = el.href;
     node.classList.add("is-link");
   }
-  if (el.wrap === false) node.style.whiteSpace = "nowrap";
+  if (el.wrap === false) {
+    node.style.whiteSpace = "nowrap";
+    // Match Office/WPS wrap="none" semantics so single-line display numerals are never clipped mid-glyph.
+    node.style.overflow = "visible";
+  }
   if (va === "middle" || va === "bottom") {
     node.style.display = "flex";
     node.style.flexDirection = "column";
@@ -258,9 +237,33 @@ export function paintCanvasText(node, el, liveRich) {
       list.append(li);
     }
     node.append(list);
-  } else if (runs) {
-    appendTextRuns(node, runs);
-  } else node.textContent = String(el.text || "");
+  } else {
+    // Only the wrapper participates in flex layout. Paragraph spans stay inline.
+    const text = node.ownerDocument.createElement("div");
+    text.style.width = "100%";
+    text.style.flex = "none";
+    text.style.whiteSpace = el.wrap === false ? "nowrap" : "pre-wrap";
+    fillNodeFromRuns(text, runs ?? [{ text: String(el.text ?? "") }]);
+    node.append(text);
+  }
+  applyParagraphSpacing(node, el);
+}
+
+/** @param {HTMLElement} node @param {RenderElement} el */
+function applyParagraphSpacing(node, el) {
+  if (el.hangingIndent || el.paragraphSpacing !== undefined) {
+    for (const paragraph of node.querySelectorAll(":scope > * > div, :scope > * > li")) {
+      const style = /** @type {HTMLElement} */ (paragraph).style;
+      if (el.paragraphSpacing !== undefined) {
+        style.marginBlock = "0";
+        if (paragraph.previousElementSibling) style.marginBlockStart = `${el.paragraphSpacing}px`;
+      }
+      if (el.hangingIndent) {
+        style.paddingInlineStart = `${el.hangingIndent}px`;
+        style.textIndent = `-${el.hangingIndent}px`;
+      }
+    }
+  }
 }
 
 /** @param {string | undefined} effect */
@@ -273,10 +276,7 @@ function animClass(effect) {
   return "anim-play-fade";
 }
 
-/**
- *  Rotate leads because a CSS transform list applies its last function first: flip in the box, then turn, as DrawingML does.
- * @param {RenderElement} el @param {number} [angle] a rotate drag's live angle
- */
+/** @param {RenderElement} el @param {number} [angle] */
 export function elementTransform(el, angle = el.rotation) {
   const parts = angle ? [`rotate(${angle}deg)`] : [];
   if (el.flipH) parts.push("scaleX(-1)");
@@ -319,21 +319,14 @@ export function createCanvasElement(el, { ids, groups, step, opts }) {
   return node;
 }
 
-/**
- *  The hint a click on a master or layout copy shows: where the copy came from. Double-click entry into that master or layout is wired by the layout editor.
- * @param {{scope: "master" | "layout", name: string}} inherited
- */
+/** @param {{scope: "master" | "layout", name: string}} inherited */
 export function inheritedHint(inherited) {
   return inherited.scope === "master"
     ? t("来自母版『{name}』· 双击编辑", { name: inherited.name })
     : t("来自版式『{name}』· 双击编辑", { name: inherited.name });
 }
 
-/**
- *  A copy takes no selection, drag or text-edit handlers. Its click shows the hint, then reaches the page, where a copy counts as empty space (see isBlankPageTarget).
- * @param {HTMLElement} node @param {{scope: "master" | "layout", name: string}} inherited
- * @param {(message: string) => void} show
- */
+/** @param {HTMLElement} node @param {{scope: "master" | "layout", name: string}} inherited @param {(message: string) => void} show */
 export function attachInheritedHint(node, inherited, show) {
   node.addEventListener("click", () => show(inheritedHint(inherited)));
 }

@@ -471,3 +471,4 @@ export { rebuildNodesFromImage, imageToDataUrl } from "./domain/image-rebuild.js
 export type { ImageRebuildConfig, RebuildNode } from "./domain/image-rebuild.js";
 export { listMedia, mediaExists, mediaId, saveMediaFile } from "./domain/media-store.js";
 export * from "./reference-budget.js";
+export { readPageDataIndex, formatPageDataContext, type PageDataIndex } from "./domain/page-data-index.js";

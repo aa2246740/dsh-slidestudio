@@ -606,8 +606,6 @@ export function orderComposedPagesByPlan(root: string, todos: readonly AgentTodo
 
 function lastDiskBasename(state: AgentToolState): string | undefined {
   if (!state.projectRoot) return undefined;
-  const manifest = path.join(state.projectRoot, "deck.pptd");
-  if (!fs.existsSync(manifest)) return undefined;
   try {
     const last = loadProject(state.projectRoot).pages.at(-1);
     return last ? path.basename(last.path, ".page") : undefined;
@@ -630,7 +628,7 @@ function siblingImageSrcsForWrite(
     rows.push({ pageId: id, src });
   };
   let diskPages: ReturnType<typeof loadProject>["pages"] = [];
-  if (state.projectRoot && fs.existsSync(path.join(state.projectRoot, "deck.pptd"))) {
+  if (state.projectRoot) {
     try {
       diskPages = loadProject(state.projectRoot).pages;
     } catch {
@@ -656,8 +654,6 @@ function siblingImageSrcsForWrite(
 
 function leftoverComposeIssue(state: AgentToolState) {
   if (!state.projectRoot) return undefined;
-  const manifest = path.join(state.projectRoot, "deck.pptd");
-  if (!fs.existsSync(manifest)) return undefined;
   try {
     return composedPageLeftoverIssues(loadProject(state.projectRoot).pages)[0];
   } catch {

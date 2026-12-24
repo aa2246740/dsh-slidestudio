@@ -31,7 +31,7 @@ describe("export-native: data labels follow labels:false in the final chart XML"
     const pointLabels = doughnut!.match(/<c:dLbl>[\s\S]*?<\/c:dLbl>/g) ?? [];
     assert.ok(pointLabels.length > 0, "exported native point labels");
     for (const label of pointLabels) {
-      assert.match(label, /<c:spPr><a:solidFill><a:srgbClr val="FFFFFF"\/><\/a:solidFill><\/c:spPr>/);
+      assert.doesNotMatch(label, /<c:spPr><a:solidFill>/);
       assert.match(label, /<c:txPr>[\s\S]*?<a:srgbClr val="1F2937"\/>/);
     }
     assert.ok(flags.includes("showCatName"), `category label on: ${flags}`);
@@ -39,16 +39,17 @@ describe("export-native: data labels follow labels:false in the final chart XML"
     assert.ok(!flags.includes("showVal"), `value label stays off: ${flags}`);
   });
 
-  it("backs doughnut labels on a dark chart with the chart surface and light ink", async () => {
+  it("keeps doughnut labels transparent on a dark chart with light ink", async () => {
     const [doughnut] = await exportChartParts([
       chart("doughnut-dark", [{ type: "doughnut", name: "甲", encode: { x: "类别", y: "甲" } }], {
         background: { type: "solid", color: "#0B2A3A" },
       }),
     ]);
+    assert.doesNotMatch(doughnut!, /<c:dLblPos\b/);
     const pointLabels = doughnut!.match(/<c:dLbl>[\s\S]*?<\/c:dLbl>/g) ?? [];
     assert.ok(pointLabels.length > 0, "exported native point labels");
     for (const label of pointLabels) {
-      assert.match(label, /<c:spPr><a:solidFill><a:srgbClr val="0B2A3A"\/><\/a:solidFill><\/c:spPr>/);
+      assert.doesNotMatch(label, /<c:spPr><a:solidFill>/);
       assert.match(label, /<c:txPr>[\s\S]*?<a:srgbClr val="F8FAFC"\/>/);
       assert.doesNotMatch(label, /val="FFFFFF"/);
     }

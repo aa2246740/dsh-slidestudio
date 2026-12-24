@@ -3,7 +3,7 @@
  * 持久化账本事实（审查、封版、导出），若文本宣称已完成而账本未达成，追加客观校正注记。
  */
 import fs from "node:fs";
-import path from "node:path";
+import { projectManifestName } from "@open-slidestudio/pptd-v2";
 import { inspectRunLedger, readRunLedger, readVerifiedDelivery } from "@open-slidestudio/presentation-run";
 /** The trace-row fields the guard reads; host trace rows are structurally compatible. */
 export type TruthGuardTraceRow = {
@@ -45,7 +45,7 @@ export function readLedgerTruth(projectRoot: string): LedgerTruthSnapshot | unde
   if (!projectRoot || !fs.existsSync(projectRoot)) return undefined;
   const ledger = readRunLedger(projectRoot);
   if (!ledger) {
-    if (!fs.existsSync(path.join(projectRoot, "deck.pptd"))) return undefined;
+    if (!projectManifestName(projectRoot)) return undefined;
     return {
       initialized: false,
       structuralReviewPassed: false,

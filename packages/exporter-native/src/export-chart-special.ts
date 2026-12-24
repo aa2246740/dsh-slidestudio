@@ -1,6 +1,6 @@
 /**
  * Waterfall and scatter chart export. Both kinds need native overlays (connector lines,
- * quadrant tints, label plates) on top of a pptxgenjs chart, so they stay out of the
+ * quadrant tints, labels) on top of a pptxgenjs chart, so they stay out of the
  * categorical path in export-pptd.ts. The editor paints the same model and shared layout
  * (`waterfallChartModel`, `scatterChartModel`, `chartLayout`).
  */
@@ -8,7 +8,10 @@ import type PptxGenJS from "pptxgenjs";
 import {
   CHART_TEXT_PX,
   chartLayout,
+  chartScaleFraction,
+  chartNumberFormatCode,
   formatChartValue,
+  legendCode,
   placeScatterLabels,
   resolveChartLegend,
   scatterChartModel,
@@ -21,6 +24,7 @@ import { cssPxToPt, HAIRLINE_PT, MARKER_RING_PT } from "./stroke-units.js";
 
 type ChartSurfaceStyle = {
   ink: string;
+  titleInk: string;
   grid: string;
   background: string;
 };
@@ -52,25 +56,48 @@ function compositeHex(foreground: string, background: string, transparency: numb
   return `#${component(0)}${component(2)}${component(4)}`.toUpperCase();
 }
 
-type ScatterLabelStyle = { foreground: string; backplate: string; transparency: number };
+/** Compare ink against the composited quadrant without adding a label shape. */
+function readableScatterInk(underlay: string): string {
+  return contrastRatio("#0F172A", underlay) >= contrastRatio("#F8FAFC", underlay) ? "0F172A" : "F8FAFC";
+}
 
-/**
- * Labels sit above semi-transparent quadrant fills, so the page color alone
- * is not enough for legibility. Pick a direct readable ink when possible and
- * place it on a high-contrast plate to keep that result stable in PowerPoint.
- */
-function readableScatterLabelStyle(underlay: string): ScatterLabelStyle {
-  const dark = "0F172A";
-  const light = "F8FAFC";
-  const darkOnUnderlay = contrastRatio(`#${dark}`, underlay);
-  const lightOnUnderlay = contrastRatio(`#${light}`, underlay);
-  const foreground = darkOnUnderlay >= lightOnUnderlay ? dark : light;
-  const backplate = foreground === dark ? light : dark;
-  const transparency = 12;
-  const effectiveBackplate = compositeHex(`#${backplate}`, underlay, transparency);
-  return contrastRatio(`#${foreground}`, effectiveBackplate) >= 4.5
-    ? { foreground, backplate, transparency }
-    : { foreground, backplate, transparency: 0 };
+function waterfallSeries(model: ReturnType<typeof waterfallChartModel>, palette: string[]) {
+  const labels = model.bars.map((bar) => bar.label);
+  // Office stacks above and below zero independently. Split a crossing bar at zero.
+  const spans = model.bars.map((bar) => {
+    const low = Math.min(bar.start, bar.end);
+    const high = Math.max(bar.start, bar.end);
+    const base = Math.max(0, low) + Math.min(0, high);
+    return {
+      kind: bar.kind,
+      base,
+      positive: Math.max(0, high) - Math.max(0, low),
+      negative: Math.min(0, low) - Math.min(0, high),
+    };
+  });
+  const data = [{ name: "基线", labels, values: spans.map((s) => s.base) }];
+  const chartColors = ["transparent"];
+  const kinds = [
+    ["increase", "增加", palette[0], "10B981"],
+    ["decrease", "减少", palette[1], "EF4444"],
+    ["subtotal", "小计", palette[2], "F59E0B"],
+    ["total", "合计", palette[3] || palette[2], "2563EB"],
+  ] as const;
+  for (const [kind, name, raw, fallback] of kinds) {
+    if (kind === "subtotal" && !spans.some((s) => s.kind === kind)) continue;
+    const color = raw && /^#?[0-9a-fA-F]{6}$/.test(raw.trim()) ? raw.trim().replace(/^#/, "").toUpperCase() : fallback;
+    data.push({ name, labels, values: spans.map((s) => (s.kind === kind ? s.positive || s.negative : 0)) });
+    chartColors.push(color);
+    if (spans.some((s) => s.kind === kind && s.positive && s.negative)) {
+      data.push({
+        name: `${name}（负区间）`,
+        labels,
+        values: spans.map((s) => (s.kind === kind && s.positive ? s.negative : 0)),
+      });
+      chartColors.push(color);
+    }
+  }
+  return { data, chartColors };
 }
 
 export function mapWaterfallChart(
@@ -84,44 +111,10 @@ export function mapWaterfallChart(
   labelPt: number,
   axisTitlePt: number,
   fontFace: string,
-): void {
+): string[] {
   const [x, y, w, h] = el.bounds;
   const model = waterfallChartModel(el);
-  const labels = model.bars.map((bar) => bar.label);
-  const data: PptxGenJS.OptsChartData[] = [
-    {
-      name: "基线",
-      labels,
-      values: model.bars.map((bar) => (bar.kind === "total" ? 0 : Math.min(bar.start, bar.end))),
-    },
-    {
-      name: "增加",
-      labels,
-      values: model.bars.map((bar) => (bar.kind === "increase" ? Math.abs(bar.value) : 0)),
-    },
-    {
-      name: "减少",
-      labels,
-      values: model.bars.map((bar) => (bar.kind === "decrease" ? Math.abs(bar.value) : 0)),
-    },
-    {
-      name: "合计",
-      labels,
-      values: model.bars.map((bar) =>
-        bar.kind === "total" ? Math.abs(bar.end) : bar.kind === "subtotal" ? Math.abs(bar.value) : 0,
-      ),
-    },
-  ];
-  const valueRange = Math.max(1e-9, model.valueMax - model.valueMin);
-  const palette = Array.isArray(el.colors) ? el.colors : [];
-  const wfHex = (value: string | undefined, fallback: string) =>
-    value && /^#?[0-9a-fA-F]{6}$/.test(value.trim()) ? value.trim().replace(/^#/, "").toUpperCase() : fallback;
-  const chartColors = [
-    "transparent",
-    wfHex(palette[0], "10B981"),
-    wfHex(palette[1], "EF4444"),
-    wfHex(palette[2], "F59E0B"),
-  ];
+  const { data, chartColors } = waterfallSeries(model, el.colors ?? []);
   const wfLayout = waterfallLayoutFor(el, model, w, h);
   slide.addChart("bar", data, {
     x: pxToIn(x, size[0], layout.w),
@@ -136,6 +129,7 @@ export function mapWaterfallChart(
     },
     barDir: "col",
     barGrouping: "stacked",
+    barGapWidthPct: el.gapWidth ?? 50,
     barOverlapPct: 100,
     showLegend: false,
     showValue: false,
@@ -164,7 +158,7 @@ export function mapWaterfallChart(
     valAxisLabelFontSize: tickPt,
     valAxisLineColor: surface.grid,
     valAxisLineSize: HAIRLINE_PT,
-    valAxisLabelFormatCode: "#,##0" + (model.scale.tickDecimals > 0 ? `.${"0".repeat(model.scale.tickDecimals)}` : ""),
+    valAxisLabelFormatCode: chartNumberFormatCode(model.scale.tickDecimals),
     valAxisMinVal: model.valueMin,
     valAxisMaxVal: model.valueMax,
     valAxisMajorUnit: model.scale.step,
@@ -180,11 +174,12 @@ export function mapWaterfallChart(
       h: pxToIn(t.h, size[1], layout.h),
       fontFace: fontFace,
       fontSize: Math.round(cssPxToPt(CHART_TEXT_PX.title) * 100) / 100,
-      color: surface.ink,
-      align: "left",
+      color: surface.titleInk,
+      align: "center",
       valign: "middle",
       margin: 0,
-      wrap: false,
+      wrap: true,
+      fit: "shrink",
     });
   }
 
@@ -198,7 +193,8 @@ export function mapWaterfallChart(
     h: wfLayout.plot.h,
   };
   const group = plot.w / Math.max(1, model.bars.length);
-  const yFor = (value: number) => plot.y + ((model.valueMax - value) / valueRange) * plot.h;
+  const barWidth = group / (1 + (el.gapWidth ?? 50) / 100);
+  const yFor = (value: number) => plot.y + chartScaleFraction(-value, -model.valueMax, -model.valueMin) * plot.h;
   model.bars.forEach((bar, index) => {
     const centerX = plot.x + group * (index + 0.5);
     const topValue = Math.max(bar.start, bar.end);
@@ -219,18 +215,19 @@ export function mapWaterfallChart(
         fit: "shrink",
       },
     );
-    if (index >= model.bars.length - 1) return;
+    if (index >= model.bars.length - 1 || barWidth >= group) return;
     const next = model.bars[index + 1]!;
     const connectorValue = next.kind === "total" ? bar.end : next.start;
     const connectorY = yFor(connectorValue);
     slide.addShape("line", {
-      x: pxToIn(centerX + group * 0.32, size[0], layout.w),
+      x: pxToIn(centerX + barWidth / 2, size[0], layout.w),
       y: pxToIn(connectorY, size[1], layout.h),
-      w: pxToIn(group * 0.36, size[0], layout.w),
+      w: pxToIn(group - barWidth, size[0], layout.w),
       h: 0,
       line: { color: "9CA3AF", width: HAIRLINE_PT, dashType: "dash" },
     });
   });
+  return data.map((series) => series.name);
 }
 
 export function mapScatterChart(
@@ -320,6 +317,7 @@ export function mapScatterChart(
     },
     showTitle: false,
     showLegend: resolveChartLegend(el.legend).show,
+    legendPos: legendCode[resolveChartLegend(el.legend).position],
     legendColor: surface.ink,
     legendFontFace: fontFace,
     legendFontSize: Math.round(cssPxToPt(CHART_TEXT_PX.legend) * 100) / 100,
@@ -360,9 +358,8 @@ export function mapScatterChart(
     valAxisLabelFontSize: tickPt,
     valAxisLineColor: surface.grid,
     valAxisLineSize: HAIRLINE_PT,
-    valAxisLabelFormatCode:
-      "#,##0" + (model.yScale.tickDecimals > 0 ? `.${"0".repeat(model.yScale.tickDecimals)}` : ""),
-    catLabelFormatCode: "#,##0" + (model.xScale.tickDecimals > 0 ? `.${"0".repeat(model.xScale.tickDecimals)}` : ""),
+    valAxisLabelFormatCode: chartNumberFormatCode(model.yScale.tickDecimals),
+    catLabelFormatCode: chartNumberFormatCode(model.xScale.tickDecimals),
     valGridLine: { color: surface.grid, size: HAIRLINE_PT },
     catGridLine: { color: surface.grid, size: HAIRLINE_PT },
     // No chart-area or plot-area frame: the editor paints neither (ruling 113). pptxgenjs
@@ -384,20 +381,19 @@ export function mapScatterChart(
       h: pxToIn(t.h, size[1], layout.h),
       fontFace: fontFace,
       fontSize: Math.round(cssPxToPt(CHART_TEXT_PX.title) * 100) / 100,
-      color: surface.ink,
-      align: "left",
+      color: surface.titleInk,
+      align: "center",
       valign: "middle",
       margin: 0,
-      wrap: false,
+      wrap: true,
+      fit: "shrink",
     });
   }
-  const xRange = Math.max(1e-9, model.xMax - model.xMin);
-  const yRange = Math.max(1e-9, model.yMax - model.yMin);
   const placements = placeScatterLabels(
     model.points.map((point) => ({
       label: point.label,
-      x: plot.x + ((point.x - model.xMin) / xRange) * plot.w,
-      y: plot.y + ((model.yMax - point.y) / yRange) * plot.h,
+      x: plot.x + chartScaleFraction(point.x, model.xMin, model.xMax) * plot.w,
+      y: plot.y + chartScaleFraction(-point.y, -model.yMax, -model.yMin) * plot.h,
     })),
     { left: x + 2, top: y + 4, right: x + w - 2, bottom: y + h - 3 },
     CHART_TEXT_PX.scatterLabel,
@@ -413,19 +409,6 @@ export function mapScatterChart(
     const underlay = quadrant
       ? compositeHex(`#${quadrant.color}`, surface.background, quadrant.transparency)
       : surface.background;
-    const labelStyle = readableScatterLabelStyle(underlay);
-    const plateLeft = placement.box.left - 3;
-    const plateTop = placement.box.top - 1;
-    const plateWidth = placement.box.right - placement.box.left + 6;
-    const plateHeight = placement.box.bottom - placement.box.top + 5;
-    slide.addShape("roundRect", {
-      x: pxToIn(plateLeft, size[0], layout.w),
-      y: pxToIn(plateTop, size[1], layout.h),
-      w: pxToIn(plateWidth, size[0], layout.w),
-      h: pxToIn(plateHeight, size[1], layout.h),
-      fill: { color: labelStyle.backplate, transparency: labelStyle.transparency },
-      line: { color: labelStyle.backplate, transparency: 100 },
-    });
     slide.addText(placement.label, {
       x: pxToIn(placement.box.left, size[0], layout.w),
       y: pxToIn(placement.box.top, size[1], layout.h),
@@ -434,7 +417,7 @@ export function mapScatterChart(
       fontFace: fontFace,
       fontSize: Math.round(cssPxToPt(CHART_TEXT_PX.scatterLabel) * 100) / 100,
       bold: true,
-      color: labelStyle.foreground,
+      color: readableScatterInk(underlay),
       margin: 0,
       wrap: false,
       fit: "none",

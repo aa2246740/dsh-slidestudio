@@ -1,6 +1,4 @@
-/**
- *  Shared native shape SVG markup. Loaded by the editor (script tag) and driven by unit tests — keep this the only place that emits the <svg>.
- */
+/** Shape SVG painter. */
 /** @import { ShapePaintInput, ShapePaintImageFill } from "./shape-paint.types.js" */
 /** @import { RenderElement } from "@open-slidestudio/canvas-session" */
 (function (root) {
@@ -12,11 +10,7 @@
     return value !== null && typeof value === "object" && !Array.isArray(value);
   }
 
-  /**
-   * A custom path's viewBox: two finite positive sides. Undefined for a preset.
-   * @param {unknown} value
-   * @returns {[number, number] | undefined | null} null when present but invalid
-   */
+  /** @param {unknown} value @returns {[number, number] | undefined | null} */
   function viewBoxInput(value) {
     if (value === undefined) return undefined;
     if (!Array.isArray(value) || value.length !== 2) return null;
@@ -25,17 +19,13 @@
     return side(width) && side(height) ? [Number(width), Number(height)] : null;
   }
 
-  /** @param {unknown} value @returns {number | undefined} undefined when present but outside 0 to 1 */
+  /** @param {unknown} value @returns {number | undefined} */
   function cropSideInput(value) {
     if (value === undefined) return 0;
     return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
   }
 
-  /**
-   * A picture-fill crop, kept only when every side is in range and some picture stays visible.
-   * @param {unknown} value
-   * @returns {{left: number, top: number, right: number, bottom: number} | undefined}
-   */
+  /** @param {unknown} value @returns {{left: number, top: number, right: number, bottom: number} | undefined} */
   function cropInput(value) {
     if (!isRecord(value)) return undefined;
     const left = cropSideInput(value.left);
@@ -57,11 +47,7 @@
     return side(width) && side(height) ? [Number(width), Number(height)] : undefined;
   }
 
-  /**
-   *  The render model's shadow for an outline drawn as SVG (a custom path or a non-rectangular preset). Undefined when absent or when a length is not a finite number.
-   * @param {unknown} value
-   * @returns {RenderElement["shadow"]}
-   */
+  /** @param {unknown} value @returns {RenderElement["shadow"]} */
   function shadowInput(value) {
     if (!isRecord(value)) return undefined;
     const finite = (/** @type {unknown} */ n) => typeof n === "number" && Number.isFinite(n);
@@ -72,7 +58,7 @@
     return { blur: Number(blur), offsetX: Number(offsetX), offsetY: Number(offsetY), color };
   }
 
-  /** @param {unknown} value @returns {ShapePaintImageFill | undefined | null} null when present but not an object */
+  /** @param {unknown} value @returns {ShapePaintImageFill | undefined | null} */
   function imageFillInput(value) {
     if (value === undefined) return undefined;
     if (!isRecord(value)) return null;
@@ -115,20 +101,18 @@
     );
   }
 
-  /**
-   * The outline style: colour and width, each optional. Null when present but malformed.
-   * @param {unknown} border
-   * @returns {{color: string | undefined, width: number | undefined} | null}
-   */
+  /** @param {unknown} border @returns {{color: string | undefined, width: number | undefined, style: string | undefined} | null} */
   function borderInput(border) {
-    if (border === undefined) return { color: undefined, width: undefined };
+    if (border === undefined) return { color: undefined, width: undefined, style: undefined };
     if (!isRecord(border)) return null;
-    const { color, width } = border;
+    const { color, width, style } = border;
     if (color !== undefined && typeof color !== "string") return null;
     if (width !== undefined && !finiteNonNegative(width)) return null;
+    if (style !== undefined && typeof style !== "string") return null;
     return {
       color: typeof color === "string" ? color : undefined,
       width: typeof width === "number" ? width : undefined,
+      style: typeof style === "string" ? style : undefined,
     };
   }
 
@@ -154,7 +138,6 @@
     };
   }
 
-  /** Escape a model string before it lands inside an SVG attribute. */
   /** @param {string} value */
   function escAttr(value) {
     return value
@@ -192,11 +175,7 @@
     };
   }
 
-  /**
-   * Gradient across the drawing box: presets use the 100 x 100 box, a custom path its viewBox.
-   * @param {string} css
-   * @param {[number, number]} box
-   */
+  /** @param {string} css @param {[number, number]} box */
   function gradientPaint(css, box) {
     const match = /^linear-gradient\(\s*(-?[\d.]+)deg\s*,(.*)\)$/i.exec(css);
     if (!match) return null;
@@ -235,12 +214,7 @@
     return String(Math.round(value * 1000) / 1000);
   }
 
-  /**
-   *  A picture fill, drawn through an SVG pattern. Stretch draws the whole picture across the box; tile repeats it at natural size. A crop scales the picture so the visible part fills that area. Null when no loadable URL is available.
-   * @param {ShapePaintImageFill | undefined} imageFill
-   * @param {[number, number]} box
-   * @returns {{fill: string, defs: string} | null}
-   */
+  /** @param {ShapePaintImageFill | undefined} imageFill @param {[number, number]} box @returns {{fill: string, defs: string} | null} */
   function imageFillPaint(imageFill, box) {
     if (!imageFill?.href) return null;
     const crop = imageFill.crop ?? { left: 0, top: 0, right: 0, bottom: 0 };
@@ -260,18 +234,13 @@
     };
   }
 
-  /** Keep in sync with svgFillFromFillCss in packages/pptd-v2. Omitted fill is no paint. */
   /** @param {string | undefined} fillCss */
   function svgFillFromFillCss(fillCss) {
     if (!fillCss || fillCss === "none" || fillCss === "transparent") return "none";
     return fillCss;
   }
 
-  /**
-   *  The body fill: a picture, else a gradient, else the CSS colour. Null when the fill is a gradient this painter cannot draw, so the caller keeps its CSS fallback.
-   * @param {ShapePaintInput} el @param {[number, number]} box
-   * @returns {{fill: string, defs: string} | null}
-   */
+  /** @param {ShapePaintInput} el @param {[number, number]} box @returns {{fill: string, defs: string} | null} */
   function bodyFill(el, box) {
     const rawFill = svgFillFromFillCss(el.fillCss);
     const picture = imageFillPaint(el.imageFill, box);
@@ -282,23 +251,29 @@
     return { fill: escAttr(rawFill), defs: "" };
   }
 
-  /**
-   * The body outline and the open leader path (a callout's pointer), both non-scaling.
-   * @param {ShapePaintInput} el @param {string} fill
-   */
+  /** @param {string | undefined} pattern */
+  function strokeDashAttr(pattern) {
+    if (pattern === "dashed") return ' stroke-dasharray="6 4"';
+    if (pattern === "dotted") return ' stroke-dasharray="2 3"';
+    return "";
+  }
+
+  /** @param {ShapePaintInput} el @param {string} fill */
   function shapePaths(el, fill) {
     const stroke = el.border?.color || "none";
-    const sw = el.border?.width ?? 0;
+    const pattern = el.border?.style;
+    const dash = strokeDashAttr(pattern);
+    const sw = pattern === "none" ? 0 : (el.border?.width ?? 0);
     const hasStroke = Boolean(stroke) && stroke !== "none";
     const bodyStroke = sw > 0 && hasStroke ? escAttr(stroke) : "none";
     const bodySw = bodyStroke === "none" ? 0 : sw;
     const leaderStroke = hasStroke ? escAttr(stroke) : "#111";
-    const leaderSw = el.border?.width === undefined ? 1.5 : sw;
+    const leaderSw = pattern === "none" ? 0 : (el.border?.width ?? 1.5);
     const body = el.pathD
-      ? `<path d="${escAttr(el.pathD)}" fill="${fill}" stroke="${bodyStroke}" stroke-width="${bodySw}" fill-rule="evenodd" vector-effect="non-scaling-stroke"/>`
+      ? `<path d="${escAttr(el.pathD)}" fill="${fill}" stroke="${bodyStroke}" stroke-width="${bodySw}"${dash} fill-rule="evenodd" vector-effect="non-scaling-stroke"/>`
       : "";
     const extra = el.pathStroke
-      ? `<path d="${escAttr(el.pathStroke)}" fill="none" stroke="${leaderStroke}" stroke-width="${leaderSw}" vector-effect="non-scaling-stroke"/>`
+      ? `<path d="${escAttr(el.pathStroke)}" fill="none" stroke="${leaderStroke}" stroke-width="${leaderSw}"${dash} vector-effect="non-scaling-stroke"/>`
       : "";
     return body + extra;
   }
@@ -311,18 +286,12 @@
     const paint = bodyFill(el, box);
     if (!paint) return null;
     if (!el.pathD && !el.pathStroke) return null;
-    // The filter follows the drawn silhouette, the same outline the export's outer shadow follows.
     const shadow = el.shadow
       ? ` style="filter: drop-shadow(${roundUnit(el.shadow.offsetX)}px ${roundUnit(el.shadow.offsetY)}px ${roundUnit(el.shadow.blur)}px ${escAttr(el.shadow.color)})"`
       : "";
     return `<svg class="shape-paint"${shadow} viewBox="0 0 ${box[0]} ${box[1]}" width="100%" height="100%" overflow="visible" preserveAspectRatio="none">${paint.defs}${shapePaths(el, paint.fill)}</svg>`;
   }
-  /**
-   * Horizontal scale from an adjust handle's DrawingML percent to its percent of the shape width. A
-   * roundRect corner guide (0..50000) is relative to the short side, so on a wide box the handle sits
-   * at `adj / 1000 * min(w, h) / w` percent of the width, right on the corner tangent. Other presets: 1.
-   * @param {string | undefined} shapeName @param {number} w @param {number} h
-   */
+  /** @param {string | undefined} shapeName @param {number} w @param {number} h */
   function adjustHandleScaleX(shapeName, w, h) {
     if (shapeName !== "roundRect" || !(w > 0) || !(h > 0)) return 1;
     return Math.min(w, h) / Math.max(1, w);

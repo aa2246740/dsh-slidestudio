@@ -67,6 +67,7 @@ test("a combo puts every secondary tick on a primary gridline and halos its labe
   const host = mount(
     paintChartSvg(
       chart({
+        chartAxis: { yMin: 0, yMax: 12.5, secondaryYMin: 0, secondaryYMax: 2.5 },
         chartLabels: true,
         chartData: {
           cols: ["Quarter", "A", "B", "Trend"],
@@ -206,4 +207,32 @@ test("a combo whose secondary axis spans ±1e308 or ±Number.MAX_VALUE paints fi
     const line = host.querySelector("polyline, path[d]");
     assert.ok(line, "the secondary line is painted");
   }
+});
+
+test("an unlocked dual-axis combo separates bars into the lower corridor and the secondary line above", () => {
+  const host = mount(
+    paintChartSvg(
+      chart({
+        chartLabels: true,
+        chartData: {
+          cols: ["Quarter", "A", "B", "Trend"],
+          rows: [
+            ["Q1", 12, 8, 2],
+            ["Q2", 10, 7, 1.3],
+          ],
+        },
+        chartSeries: comboSeries,
+      }),
+      context,
+    ),
+  );
+  const bars = [...host.querySelectorAll("rect")].filter((rect) => Number(rect.getAttribute("width")) > 12);
+  assert.equal(bars.length, 4);
+  const minBarTop = Math.min(...bars.map((rect) => Number(rect.getAttribute("y"))));
+  const linePoints = String(host.querySelector("polyline")?.getAttribute("points") || "")
+    .trim()
+    .split(/\s+/)
+    .map((pair) => Number(pair.split(",")[1]));
+  assert.equal(linePoints.length, 2);
+  assert.ok(Math.max(...linePoints) < minBarTop, "unlocked secondary line stays above primary bars");
 });

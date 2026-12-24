@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { chromeSha256, loadProject, type PptdProject } from "@open-slidestudio/pptd-v2";
 import { persistPageKey } from "./page-identity.js";
 
@@ -8,7 +6,6 @@ import { persistPageKey } from "./page-identity.js";
  * reported by the YAML gate; chrome checks then simply have nothing to compare against.
  */
 export function diskProject(root: string): PptdProject | undefined {
-  if (!fs.existsSync(path.join(root, "deck.pptd"))) return undefined;
   try {
     return loadProject(root);
   } catch {

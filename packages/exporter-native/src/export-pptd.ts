@@ -7,6 +7,7 @@ import { iconOutline } from "./icon-outline.js";
 import {
   loadProject,
   chartKind,
+  legendCode,
   canonicalShapeName,
   CUSTOM_SHAPE_NAME,
   DEFAULT_BORDER_WIDTH_PX,
@@ -48,6 +49,7 @@ import { colorFallbackDegradations } from "./export-color-fallback.js";
 import { barLabelPosition, chartKindOptions, chartSeriesFills, SLICE_LABEL_FORMAT_CODE } from "./export-chart-kinds.js";
 import { exportedChartSurface } from "./export-chart-surface.js";
 import { fractionOfChart, mapScatterChart, mapWaterfallChart } from "./export-chart-special.js";
+import { categoryWorksheet } from "./export-chart-categories.js";
 import { patchChartXml, type ChartPatch } from "./export-chart-xml.js";
 import { customPathForExport, patchCustomGeometry, type CustomGeometryPatch } from "./export-custom-geometry.js";
 import {
@@ -91,7 +93,7 @@ import {
   type PageNumberPatch,
 } from "./export-page-number.js";
 import { presetPrst } from "./export-preset-names.js";
-import { patchSlideXml } from "./export-slide-xml.js";
+import { applyHangingIndentPatches, patchSlideXml, type HangingIndentPatch } from "./export-slide-xml.js";
 import { applyNoStrokePatches, type NoStrokePatch } from "./export-stroke.js";
 import { pinPackageTimestamps } from "./export-timestamps.js";
 import {
@@ -320,6 +322,8 @@ type PostProcessPatches = {
   backgrounds?: BackgroundPatch[];
   /** A page's own number text, filled after the shape patches and before the slide-level patch. */
   pageNumbers?: PageNumberPatch[];
+  /** Paragraph hanging indents written after duplicate `<a:pPr>` removal. */
+  hangingIndents?: HangingIndentPatch[];
   /** Masters and layouts: their carrier slides are moved into the layout parts after every patch. */
   layouts?: LayoutExport;
   /** docProps and zip entry timestamps pinned for reproducible output (export-timestamps.ts). */
@@ -348,6 +352,7 @@ async function postProcessPptx(buffer: Buffer, patches: PostProcessPatches): Pro
         shadows: [],
         backgrounds: [],
         pageNumbers: [],
+        hangingIndents: [],
       };
       bySlide.set(slideIndex, entry);
     }
@@ -379,6 +384,7 @@ async function postProcessPptx(buffer: Buffer, patches: PostProcessPatches): Pro
     }
     xml = applyPageNumberPatches(xml, slidePatches.pageNumbers);
     xml = patchSlideXml(xml);
+    xml = applyHangingIndentPatches(xml, slidePatches.hangingIndents);
     zip.file(rel, xml);
   }
   await patchUntouchedSlides(zip, bySlide);
@@ -408,18 +414,28 @@ type SlidePatchBucket = {
   shadows: ShadowPatch[];
   backgrounds: BackgroundPatch[];
   pageNumbers: PageNumberPatch[];
+  hangingIndents: HangingIndentPatch[];
 };
 
+function groupPatchList<T extends { slideIndex: number }>(
+  bucket: (slideIndex: number) => SlidePatchBucket,
+  key: keyof SlidePatchBucket,
+  patches: readonly T[] | undefined,
+): void {
+  for (const patch of patches ?? []) (bucket(patch.slideIndex)[key] as unknown as T[]).push(patch);
+}
+
 function groupSlidePatches(bucket: (slideIndex: number) => SlidePatchBucket, patches: PostProcessPatches): void {
-  for (const patch of patches.customGeometries ?? []) bucket(patch.slideIndex).customGeometries.push(patch);
-  for (const patch of patches.roundedRects ?? []) bucket(patch.slideIndex).roundedRects.push(patch);
-  for (const patch of patches.gradients ?? []) bucket(patch.slideIndex).gradients.push(patch);
-  for (const patch of patches.srcRects ?? []) bucket(patch.slideIndex).srcRects.push(patch);
-  for (const patch of patches.imageClips ?? []) bucket(patch.slideIndex).imageClips.push(patch);
-  for (const patch of patches.noStrokes ?? []) bucket(patch.slideIndex).noStrokes.push(patch);
-  for (const patch of patches.shadows ?? []) bucket(patch.slideIndex).shadows.push(patch);
-  for (const patch of patches.backgrounds ?? []) bucket(patch.slideIndex).backgrounds.push(patch);
-  for (const patch of patches.pageNumbers ?? []) bucket(patch.slideIndex).pageNumbers.push(patch);
+  groupPatchList(bucket, "customGeometries", patches.customGeometries);
+  groupPatchList(bucket, "roundedRects", patches.roundedRects);
+  groupPatchList(bucket, "gradients", patches.gradients);
+  groupPatchList(bucket, "srcRects", patches.srcRects);
+  groupPatchList(bucket, "imageClips", patches.imageClips);
+  groupPatchList(bucket, "noStrokes", patches.noStrokes);
+  groupPatchList(bucket, "shadows", patches.shadows);
+  groupPatchList(bucket, "backgrounds", patches.backgrounds);
+  groupPatchList(bucket, "pageNumbers", patches.pageNumbers);
+  groupPatchList(bucket, "hangingIndents", patches.hangingIndents);
 }
 
 /**
@@ -485,61 +501,46 @@ function textFitMode(fontSize: number): "none" | "shrink" {
   return fontSize > 36 ? "none" : "shrink";
 }
 
-function mapText(
-  slide: PptxGenJS.Slide,
-  el: TextElement,
-  theme: PptdProject["presentation"]["theme"],
-  size: [number, number],
-  layout: { w: number; h: number },
-): void {
-  const [x, y, w, h] = el.bounds;
-  const st = resolveTextStyle(el.content ?? { text: "" }, theme);
-  const lineFontSizePx = Math.max(st.fontSize, ...st.runs.map((run) => run.fontSize ?? st.fontSize));
-  const opts: PptxGenJS.TextPropsOptions = {
-    x: pxToIn(x, size[0], layout.w),
-    y: pxToIn(y, size[1], layout.h),
-    w: pxToIn(w, size[0], layout.w),
-    h: pxToIn(h, size[1], layout.h),
-    fontSize: cssPxToPt(st.fontSize),
-    color: hex(st.colorHex, theme),
-    bold: st.bold,
-    italic: st.italic,
-    align: (st.align[0] as PptxGenJS.HAlign) ?? "left",
-    valign: (st.align[1] as PptxGenJS.VAlign) ?? "top",
-    wrap: st.wrap,
-    // PPTD bounds match the native canvas content box. PowerPoint otherwise
-    // applies its own insets and wraps short labels/numbers that fit in CSS.
-    margin: 0,
-    fit: textFitMode(st.fontSize),
-    // OOXML percentage spacing multiplies Office's own font leading, so a
-    // CSS 1.2 line-height becomes visibly taller than 1.2. Use the authored
-    // CSS line box as an absolute point value instead, clamped to >= 1.0×
-    // font size so PowerPoint/WPS/Keynote never clip glyph ascenders.
-    lineSpacing: cssPxToPt(lineFontSizePx * Math.max(1, st.lineHeight)),
-    underline: st.underline ? { style: "sng" } : undefined,
-    // A page-number box is named by its element ID, so its own number can be written into it.
-    ...(isPageNumberText(el) ? { objectName: el.elementId } : {}),
-  };
-  const face = singleFontFace(st.fontFamily);
-  if (face) opts.fontFace = face;
-  if (st.letterSpacing) opts.charSpacing = cssPxToPt(st.letterSpacing);
-  const bullet = textBullet(st.list);
-  if (bullet !== undefined) opts.bullet = bullet;
-  if (st.href) opts.hyperlink = { url: st.href };
-  const runs = parseRichText(el.content?.text ?? "");
+function buildParagraphRuns(
+  runs: ReturnType<typeof parseRichText>,
+  makeRunOptions: (run?: ReturnType<typeof parseRichText>[number]) => PptxGenJS.TextPropsOptions,
+  spaceAfterPt: number | undefined,
+): PptxGenJS.TextProps[] {
+  const paragraphs: PptxGenJS.TextProps[][] = [[]];
+  for (const run of runs) {
+    const runOptions = makeRunOptions(run);
+    run.text.split("\n").forEach((text, index) => {
+      if (index > 0) paragraphs.push([]);
+      if (text.length > 0) paragraphs[paragraphs.length - 1]!.push({ text, options: runOptions });
+    });
+  }
+  const emptyRunOptions = makeRunOptions();
+  const styledRuns: PptxGenJS.TextProps[] = [];
+  paragraphs.forEach((para, pIdx) => {
+    const items = para.length ? para : [{ text: "", options: emptyRunOptions }];
+    const isLastPara = pIdx === paragraphs.length - 1;
+    items.forEach((item, rIdx) => {
+      styledRuns.push({
+        text: item.text,
+        options: {
+          ...item.options,
+          ...(rIdx === 0 && !isLastPara && spaceAfterPt !== undefined ? { paraSpaceAfter: spaceAfterPt } : {}),
+          ...(rIdx === items.length - 1 && !isLastPara ? { breakLine: true } : {}),
+        },
+      });
+    });
+  });
+  return styledRuns;
+}
+
+function buildSoftBreakRuns(
+  runs: ReturnType<typeof parseRichText>,
+  makeRunOptions: (run?: ReturnType<typeof parseRichText>[number]) => PptxGenJS.TextPropsOptions,
+): PptxGenJS.TextProps[] {
   const styledRuns: PptxGenJS.TextProps[] = [];
   for (const run of runs) {
-    const runOptions: PptxGenJS.TextPropsOptions = {
-      fontSize: cssPxToPt(run.fontSize ?? st.fontSize),
-      color: hex(run.color ?? st.colorHex, theme),
-      bold: run.bold ?? st.bold,
-      italic: run.italic ?? st.italic,
-      fontFace: face,
-      charSpacing: st.letterSpacing ? cssPxToPt(st.letterSpacing) : undefined,
-      underline: (run.underline ?? st.underline) ? { style: "sng" } : undefined,
-    };
-    const parts = run.text.split("\n");
-    parts.forEach((text, index) => {
+    const runOptions = makeRunOptions(run);
+    run.text.split("\n").forEach((text, index) => {
       if (index > 0 && styledRuns.length === 0) {
         styledRuns.push({ text: "", options: runOptions });
       }
@@ -555,9 +556,95 @@ function mapText(
       });
     });
   }
+  return styledRuns;
+}
+
+function resolveExportTextObjectName(
+  el: TextElement,
+  st: ReturnType<typeof resolveTextStyle>,
+  hasHangingIndent: boolean,
+  slideIndex: number,
+  hangingIndentPatches: HangingIndentPatch[],
+): string | undefined {
+  const elementId = el.elementId;
+  const name = isPageNumberText(el)
+    ? elementId
+    : hasHangingIndent
+      ? elementId || `__oss_hi_${slideIndex}_${hangingIndentPatches.length}`
+      : undefined;
+  if (hasHangingIndent && name) {
+    hangingIndentPatches.push({
+      slideIndex,
+      objectName: name,
+      indentEmu: Math.round(cssPxToPt(st.hangingIndent!) * 12700),
+    });
+  }
+  return name;
+}
+
+function mapText(
+  slide: PptxGenJS.Slide,
+  el: TextElement,
+  theme: PptdProject["presentation"]["theme"],
+  size: [number, number],
+  layout: { w: number; h: number },
+  slideIndex: number,
+  hangingIndentPatches: HangingIndentPatch[],
+): void {
+  const [x, y, w, h] = el.bounds;
+  const st = resolveTextStyle(el.content ?? { text: "" }, theme);
+  const lineFontSizePx = Math.max(st.fontSize, ...st.runs.map((run) => run.fontSize ?? st.fontSize));
+  const hasParagraphSpacing = (st.paragraphSpacing ?? 0) > 0;
+  const hasHangingIndent = (st.hangingIndent ?? 0) > 0;
+  const useRealParagraphs = hasParagraphSpacing || hasHangingIndent;
+  // PPTD padding is CSS [top, right, bottom, left]; pptxgenjs margin is [left, right, bottom, top].
+  const margin: number | [number, number, number, number] = st.padding
+    ? [cssPxToPt(st.padding[3]), cssPxToPt(st.padding[1]), cssPxToPt(st.padding[2]), cssPxToPt(st.padding[0])]
+    : 0;
+  const textObjectName = resolveExportTextObjectName(el, st, hasHangingIndent, slideIndex, hangingIndentPatches);
+  const opts: PptxGenJS.TextPropsOptions = {
+    x: pxToIn(x, size[0], layout.w),
+    y: pxToIn(y, size[1], layout.h),
+    w: pxToIn(w, size[0], layout.w),
+    h: pxToIn(h, size[1], layout.h),
+    fontSize: cssPxToPt(st.fontSize),
+    color: hex(st.colorHex, theme),
+    bold: st.bold,
+    italic: st.italic,
+    align: (st.align[0] as PptxGenJS.HAlign) ?? "left",
+    valign: (st.align[1] as PptxGenJS.VAlign) ?? "top",
+    wrap: st.wrap,
+    margin,
+    fit: textFitMode(st.fontSize),
+    lineSpacing: cssPxToPt(lineFontSizePx * Math.max(1, st.lineHeight)),
+    underline: st.underline ? { style: "sng" } : undefined,
+    ...(st.lang && /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(st.lang) ? { lang: st.lang } : {}),
+    ...(textObjectName ? { objectName: textObjectName } : {}),
+  };
+  const face = singleFontFace(st.fontFamily);
+  if (face) opts.fontFace = face;
+  if (st.letterSpacing) opts.charSpacing = cssPxToPt(st.letterSpacing);
+  const bullet = textBullet(st.list);
+  if (bullet !== undefined) opts.bullet = bullet;
+  if (st.href) opts.hyperlink = { url: st.href };
+  const runs = st.runs;
+  const makeRunOptions = (run?: (typeof runs)[number]): PptxGenJS.TextPropsOptions => ({
+    fontSize: cssPxToPt(run?.fontSize ?? st.fontSize),
+    color: hex(run?.color ?? st.colorHex, theme),
+    bold: run?.bold ?? st.bold,
+    italic: run?.italic ?? st.italic,
+    fontFace: face,
+    charSpacing: st.letterSpacing ? cssPxToPt(st.letterSpacing) : undefined,
+    underline: (run?.underline ?? st.underline) ? { style: "sng" } : undefined,
+    ...(opts.lang ? { lang: opts.lang } : {}),
+    ...(bullet ? { bullet } : {}),
+  });
   const needsRuns =
     runs.length > 1 || st.text.includes("\n") || Boolean(runs[0] && (runs[0].fontSize || runs[0].color));
-  if (needsRuns && !st.list) {
+  if (needsRuns && (!st.list || hasParagraphSpacing)) {
+    const styledRuns = useRealParagraphs
+      ? buildParagraphRuns(runs, makeRunOptions, hasParagraphSpacing ? cssPxToPt(st.paragraphSpacing!) : undefined)
+      : buildSoftBreakRuns(runs, makeRunOptions);
     slide.addText(styledRuns, opts);
     return;
   }
@@ -578,18 +665,6 @@ function patchRoundRectAdjustments(xml: string, patches: readonly RoundRectPatch
       `$1<a:avLst><a:gd name="adj" fmla="val ${adjustment}"/></a:avLst>`,
     );
   });
-}
-
-/**
- * Doughnut point labels carry a backing in OOXML (Office forbids `dLblPos` on a doughnut, so a label
- * may land over a slice). The backing is the chart surface and the ink contrasts with it, so a dark
- * slide keeps a dark, quiet label plate instead of a white sticker.
- */
-export function doughnutLabelColors(pptxType: string, surface: string): { fill: string; ink: string } | undefined {
-  if (pptxType !== "doughnut") return undefined;
-  const dark = isDarkChartSurface(surface);
-  const hex = /#([0-9a-f]{6})\b/i.exec(surface)?.[1]?.toUpperCase();
-  return { fill: hex ?? (dark ? "0F172A" : "FFFFFF"), ink: dark ? "F8FAFC" : "1F2937" };
 }
 
 /** Adds the shape to the slide. Returns false when nothing visible is drawn, so no shape exists. */
@@ -725,8 +800,9 @@ function mapTable(
   const covered = new Set<string>();
   el.rows.forEach((row, r) =>
     row.forEach((cell, c) => {
-      const rs = Math.max(1, Math.floor(Number(cell.rowSpan) || 1));
-      const cs = Math.max(1, Math.floor(Number(cell.colSpan) || 1));
+      if (covered.has(`${r}:${c}`)) return;
+      const rs = Math.min(el.rows.length - r, Math.max(1, Math.floor(Number(cell.rowSpan) || 1)));
+      const cs = Math.min(row.length - c, Math.max(1, Math.floor(Number(cell.colSpan) || 1)));
       for (let dr = 0; dr < rs; dr += 1) {
         for (let dc = 0; dc < cs; dc += 1) {
           if (dr || dc) covered.add(`${r + dr}:${c + dc}`);
@@ -746,7 +822,7 @@ function mapTable(
           bold: cell.bold ?? isHeader,
           color: tableCellTextHex(cell.color, theme).replace("#", ""),
           fill: { color: fillHex.replace("#", "") },
-          valign: "middle",
+          valign: (cell.align?.[1] as PptxGenJS.VAlign) ?? "middle",
           align: (cell.align?.[0] as PptxGenJS.HAlign) ?? "left",
           // CSS .el-table td pads 4px vertical / 6px horizontal at 96 CSS px
           // per inch. pptxgenjs TableCellProps.margin is in inches here.
@@ -767,10 +843,10 @@ function mapTable(
         // Merged regions: the origin cell carries the span; covered cells are
         // placeholders in the PPTD grid and must be omitted from the row.
         if (typeof cell.colSpan === "number" && cell.colSpan > 1) {
-          options.colspan = Math.floor(cell.colSpan);
+          options.colspan = Math.min(row.length - c, Math.floor(cell.colSpan));
         }
         if (typeof cell.rowSpan === "number" && cell.rowSpan > 1) {
-          options.rowspan = Math.floor(cell.rowSpan);
+          options.rowspan = Math.min(el.rows.length - r, Math.floor(cell.rowSpan));
         }
         return { text: cell.text ?? "", options, covered: covered.has(`${r}:${c}`) };
       })
@@ -800,21 +876,23 @@ function mapTable(
 }
 
 function comboChartPlan(mapped: {
+  pptxType: string;
   series: { axis?: string; pptxType: string }[];
   grouping?: string;
   barDir?: string;
-}): { combo: boolean; hasSecondary: boolean; seriesKinds: Set<string> } {
+}): { combo: boolean; hasSecondary: boolean } {
   const hasSecondary = mapped.series.some((series) => series.axis === "secondary");
   const seriesKinds = new Set(mapped.series.map((series) => series.pptxType));
-  const clusteredBarLine =
+  const primaryCombo =
     !hasSecondary &&
     mapped.grouping === "clustered" &&
     mapped.barDir !== "bar" &&
-    seriesKinds.size === 2 &&
-    seriesKinds.has("bar") &&
-    seriesKinds.has("line");
-  const combo = (seriesKinds.size >= 2 && (hasSecondary || mapped.grouping !== "clustered")) || clusteredBarLine;
-  return { combo, hasSecondary, seriesKinds };
+    seriesKinds.size >= 2 &&
+    [...seriesKinds].every((kind) => ["bar", "line", "area"].includes(kind));
+  const canDualAxis =
+    hasSecondary && mapped.barDir !== "bar" && !["pie", "doughnut", "radar"].includes(mapped.pptxType);
+  const combo = canDualAxis || (seriesKinds.size >= 2 && mapped.grouping !== "clustered") || primaryCombo;
+  return { combo, hasSecondary };
 }
 
 function applyChartAxisTitles(opts: PptxGenJS.IChartOpts, axis: ChartElement["axis"], isHorizontalBar: boolean): void {
@@ -858,6 +936,155 @@ function chartAxisChrome(chrome: ReturnType<typeof chartChrome>, grid: string) {
   };
 }
 
+function chartSeriesVisual(
+  series: ReturnType<typeof mapChartElement>["series"][number],
+  theme: PptdProject["presentation"]["theme"],
+) {
+  return {
+    lineStyle: series.lineStyle,
+    pointColors: series.pointColors?.map((color) => (color ? toRgbHex(color, theme) : "")),
+    labelColor: series.labelColor ? toRgbHex(series.labelColor, theme) : undefined,
+    seriesColor: series.color,
+  };
+}
+
+function writeComboChart(
+  slide: PptxGenJS.Slide,
+  el: ChartElement,
+  mapped: ReturnType<typeof mapChartElement>,
+  patch: ChartPatch,
+  opts: PptxGenJS.IChartOpts,
+  theme: PptdProject["presentation"]["theme"],
+  fonts: {
+    ink: string;
+    grid: string;
+    catPt: number;
+    tickPt: number;
+    labelPt: number;
+    axisTitlePt: number;
+    chartFontFace: string;
+  },
+  hasSecondary: boolean,
+): void {
+  const { ink, grid, catPt, tickPt, labelPt, axisTitlePt, chartFontFace } = fonts;
+  const groups = new Map<string, typeof mapped.series>();
+  for (const series of mapped.series) {
+    const key = `${series.pptxType}:${series.axis}`;
+    const group = groups.get(key) ?? [];
+    group.push(series);
+    groups.set(key, group);
+  }
+  // The part lists series group by group and the format patch walks it in that
+  // order, so a bar, line, bar declaration must not hand the line the bars' format.
+  const written = [...groups.values()].flat();
+  patch.seriesValues = written;
+  if (patch.categoryWorksheet) patch.categoryWorksheet.series = written;
+  patch.seriesFormatCodes = written.map((series) => {
+    const base = patch.seriesFormatCodes[mapped.series.indexOf(series)]!;
+    return written.length > 1 &&
+      series.pptxType === "bar" &&
+      !series.explicitFormat &&
+      series.values.some((value, index) => value === 0 && !series.missing?.[index])
+      ? chartZeroHiddenFormatCode(base)
+      : base;
+  });
+  // pptxgenjs numbers c:idx/c:order over the concatenated groups, which
+  // renumbers an interleaved declaration; the XML patch restores the
+  // model's declared order per written series.
+  patch.seriesIndexes = written.map((series) => mapped.series.indexOf(series));
+  patch.seriesVisuals = written.map((series) => chartSeriesVisual(series, theme));
+  const multi: PptxGenJS.IChartMulti[] = [...groups.values()].map((group) => ({
+    type: group[0]!.pptxType as PptxGenJS.CHART_NAME,
+    data: group.map((series) => ({
+      name: series.name,
+      labels: patch.categoryWorksheet?.labels ?? series.labels,
+      values: series.values,
+    })),
+    options: {
+      secondaryValAxis: group[0]!.axis === "secondary",
+      secondaryCatAxis: group[0]!.axis === "secondary",
+      showValue: mapped.showValue,
+      // Only the per-series patch above may suppress zeros; never override explicit formats or line labels.
+      dataLabelFormatCode: mapped.dataLabelFormatCode,
+      dataLabelColor: ink,
+      dataLabelFontFace: chartFontFace,
+      dataLabelFontSize: mapped.density?.dataLabelFontPt ?? labelPt,
+      // pptxgenjs shares one position across all parts and validates it
+      // against the first; patchDataLabelPositions then sets outEnd on
+      // the bar part and `t` on the line part.
+      dataLabelPosition:
+        group[0]!.pptxType === "bar"
+          ? barLabelPosition(group[0]!.axis === "secondary" ? "clustered" : mapped.grouping)
+          : "inEnd",
+      chartColors: group.map((series) => hexNoHash(series.color)),
+      ...(group[0]!.pptxType === "bar" ? { barDir: "col" as const } : {}),
+      ...(group[0]!.pptxType === "bar" && mapped.grouping !== "clustered"
+        ? group[0]!.axis === "secondary"
+          ? { barGrouping: "clustered" as const, barOverlapPct: -8 }
+          : { barGrouping: mapped.grouping, barOverlapPct: 100 }
+        : {}),
+      ...comboLineAreaOptions(group[0]!.pptxType),
+    },
+  }));
+  const primaryCatAxis: PptxGenJS.IChartPropsAxisCat = {
+    catAxisLabelColor: ink,
+    catAxisLineColor: grid,
+    catAxisLineSize: HAIRLINE_PT,
+    catAxisLabelFontSize: catPt,
+    catAxisLabelFontFace: chartFontFace,
+    catAxisLabelPos: "low",
+    catAxisTitleFontFace: chartFontFace,
+    catAxisTitleFontSize: axisTitlePt,
+  };
+  const secondaryCatAxis: PptxGenJS.IChartPropsAxisCat = {
+    catAxisHidden: true,
+    catAxisLabelPos: "none",
+    catAxisLineShow: false,
+  };
+  const secondaryScale = mapped.secondaryScale ?? mapped.scale;
+  const primaryValAxis: PptxGenJS.IChartPropsAxisVal = {
+    valAxisMinVal: mapped.scale.min,
+    valAxisMaxVal: mapped.scale.max,
+    valAxisMajorUnit: mapped.scale.step,
+    valAxisLabelFormatCode: opts.valAxisLabelFormatCode,
+    valAxisLabelFontSize: tickPt,
+    valAxisLabelFontFace: chartFontFace,
+    valAxisLineSize: HAIRLINE_PT,
+    showValAxisTitle: Boolean(el.axis?.y),
+    valAxisTitle: el.axis?.y,
+    valAxisTitleFontFace: chartFontFace,
+    valAxisTitleFontSize: axisTitlePt,
+  };
+  const secondaryValAxis: PptxGenJS.IChartPropsAxisVal = {
+    valAxisMinVal: secondaryScale.min,
+    valAxisMaxVal: secondaryScale.max,
+    valAxisMajorUnit: secondaryScale.step,
+    valAxisLabelPos: "high",
+    valAxisLineSize: HAIRLINE_PT,
+    valGridLine: { style: "none" },
+    // Keep plain numbers on secondary axis unless a secondary series declares an explicit formatCode.
+    valAxisLabelFormatCode: mapped.secondaryAxisFormatCode ?? chartNumberFormatCode(secondaryScale.tickDecimals),
+    valAxisLabelFontSize: tickPt,
+    valAxisLabelFontFace: chartFontFace,
+    showValAxisTitle: Boolean(el.axis?.secondaryY),
+    valAxisTitle: el.axis?.secondaryY,
+    valAxisTitleFontFace: chartFontFace,
+    valAxisTitleFontSize: axisTitlePt,
+  };
+  // One axis pair unless a series sits on the secondary axis.
+  opts.catAxes = hasSecondary ? [primaryCatAxis, secondaryCatAxis] : [primaryCatAxis];
+  opts.valAxes = hasSecondary ? [primaryValAxis, secondaryValAxis] : [primaryValAxis];
+  const addMultiChart = slide.addChart.bind(slide) as unknown as (
+    chartTypes: PptxGenJS.IChartMulti[],
+    options: PptxGenJS.IChartOpts,
+  ) => void;
+  addMultiChart(multi, opts);
+}
+
+function chartTitleInk(title: ChartElement["title"], theme: PptdProject["presentation"]["theme"], ink: string) {
+  return typeof title === "object" && title?.color ? hex(title.color, theme) : ink;
+}
+
 function mapChart(
   slide: PptxGenJS.Slide,
   el: ChartElement,
@@ -896,18 +1123,19 @@ function mapChart(
     const fontPt = (px: number) => Math.round(cssPxToPt(px) * 100) / 100;
     const tickPt = fontPt(CHART_TEXT_PX.tick);
     const catPt = fontPt(CHART_TEXT_PX.category);
-    const labelPt = fontPt(CHART_TEXT_PX.dataLabel);
+    const labelPt = Math.max(8, fontPt(CHART_TEXT_PX.dataLabel));
     const legendPt = fontPt(CHART_TEXT_PX.legend);
     const titlePt = fontPt(CHART_TEXT_PX.title);
+    const titleInk = chartTitleInk(el.title, theme, ink);
     const axisTitlePt = fontPt(CHART_TEXT_PX.axisTitle);
 
     if (kind === "waterfall") {
-      mapWaterfallChart(
+      const seriesNames = mapWaterfallChart(
         slide,
         el,
         size,
         layout,
-        { ink, grid, background: surface },
+        { ink, titleInk, grid, background: surface },
         tickPt,
         catPt,
         labelPt,
@@ -918,7 +1146,8 @@ function mapChart(
         slideIndex,
         elementId: el.elementId,
         seriesFormatCodes: [],
-        seriesNames: ["基线", "增加", "减少", "合计"],
+        gapWidth: el.gapWidth,
+        seriesNames,
         fontFace: chartFontFace,
       });
       editData.ok.push(el.elementId);
@@ -930,7 +1159,7 @@ function mapChart(
         el,
         size,
         layout,
-        { ink, grid, background: surface },
+        { ink, titleInk, grid, background: surface },
         tickPt,
         catPt,
         axisTitlePt,
@@ -957,14 +1186,19 @@ function mapChart(
       elementId: el.elementId,
       seriesFormatCodes: mapped.series.map((s) => (sliced ? SLICE_LABEL_FORMAT_CODE : s.formatCode)),
       seriesNames: mapped.series.map((s) => s.name),
+      seriesValues: mapped.series,
+      categoryWorksheet: categoryWorksheet(mapped.categoryLevels, mapped.series),
       fontFace: chartFontFace,
       pie: sliced,
-      doughnut: doughnutLabelColors(mapped.pptxType, surface),
+      gapWidth: mapped.density?.barGapWidth ?? el.gapWidth,
       radar: mapped.pptxType === "radar",
+      radarScale: mapped.pptxType === "radar" ? mapped.scale : undefined,
       labels: mapped.showValue,
       barHorizontal: mapped.barDir === "bar",
+      columnStaggers: mapped.density?.staggers,
       ...axisChrome.patch,
       seriesFills: chartSeriesFills(mapped, theme),
+      seriesVisuals: mapped.series.map((series) => chartSeriesVisual(series, theme)),
       plotLayout: {
         x: fractionOfChart(mapped.layout.plot.x, w),
         y: fractionOfChart(mapped.layout.plot.y, h),
@@ -991,13 +1225,14 @@ function mapChart(
       layout: patch.plotLayout,
       showTitle: false,
       showLegend: mapped.showLegend,
-      legendPos: ({ top: "t", bottom: "b", left: "l", right: "r" } as const)[mapped.legend.position],
+      legendPos: legendCode[mapped.legend.position],
       showValue: mapped.showValue,
       dataLabelFormatCode: mapped.dataLabelFormatCode,
-      dataLabelColor: patch.doughnut?.ink ?? ink,
+      dataLabelColor: mapped.pptxType === "doughnut" ? (chartSurfaceDark ? "F8FAFC" : "1F2937") : ink,
       dataLabelFontFace: chartFontFace,
-      dataLabelFontSize: labelPt,
+      dataLabelFontSize: mapped.density?.dataLabelFontPt ?? labelPt,
       chartColors: mapped.colors.map(hexNoHash),
+      catAxisMultiLevelLabels: Boolean(patch.categoryWorksheet),
       catAxisLabelColor: ink,
       catAxisLabelFontFace: chartFontFace,
       catAxisLabelFontSize: catPt,
@@ -1016,7 +1251,7 @@ function mapChart(
       valAxisTitleFontFace: chartFontFace,
       valAxisTitleFontSize: axisTitlePt,
       valGridLine: axisChrome.valGridLine,
-      valAxisLabelFormatCode: chartNumberFormatCode(mapped.scale.tickDecimals),
+      valAxisLabelFormatCode: mapped.primaryAxisFormatCode,
       valAxisMinVal: mapped.scale.min,
       valAxisMaxVal: mapped.scale.max,
       valAxisMajorUnit: mapped.scale.step,
@@ -1026,8 +1261,8 @@ function mapChart(
       titleColor: ink,
       titleFontFace: chartFontFace,
       titleFontSize: titlePt,
-      barGapWidthPct: 50,
-      barOverlapPct: -8,
+      barGapWidthPct: patch.gapWidth ?? 50,
+      barOverlapPct: mapped.density?.barOverlap ?? -8,
     };
     applyChartAxisTitles(opts, el.axis, mapped.barDir === "bar");
     applyChartLineStyle(opts, mapped.pptxType);
@@ -1059,7 +1294,7 @@ function mapChart(
     // rejects the split otherwise. A stacked bar with lines keeps one axis pair,
     // because the editor draws those lines on the bars' own scale. So does a
     // clustered column chart with lines; the single-chart path would write them as bars.
-    const { combo, hasSecondary, seriesKinds } = comboChartPlan(mapped);
+    const { combo, hasSecondary } = comboChartPlan(mapped);
     // The chart title is a native text box on the shared layout rect: the
     // canvas paints it identically, and pptxgenjs' titlePos math is broken.
     const addChartTitle = () => {
@@ -1072,117 +1307,25 @@ function mapChart(
         h: pxToIn(t.h, size[1], layout.h),
         fontFace: chartFontFace,
         fontSize: titlePt,
-        color: ink,
-        align: "left",
+        color: titleInk,
+        align: "center",
         valign: "middle",
         margin: 0,
-        wrap: false,
+        wrap: true,
+        fit: "shrink",
       });
     };
     if (combo) {
-      const groups = new Map<string, typeof mapped.series>();
-      for (const series of mapped.series) {
-        const key = `${series.pptxType}:${series.axis}`;
-        const group = groups.get(key) ?? [];
-        group.push(series);
-        groups.set(key, group);
-      }
-      // The part lists series group by group and the format patch walks it in that
-      // order, so a bar, line, bar declaration must not hand the line the bars' format.
-      const written = [...groups.values()].flat();
-      patch.seriesFormatCodes = written.map((series) => {
-        const base = patch.seriesFormatCodes[mapped.series.indexOf(series)]!;
-        return series.pptxType === "bar" && series.values.some((value) => value === 0)
-          ? chartZeroHiddenFormatCode(base)
-          : base;
-      });
-      // pptxgenjs numbers c:idx/c:order over the concatenated groups, which
-      // renumbers an interleaved declaration; the XML patch restores the
-      // model's declared order per written series.
-      patch.seriesIndexes = written.map((series) => mapped.series.indexOf(series));
-      const multi: PptxGenJS.IChartMulti[] = [...groups.values()].map((group) => ({
-        type: group[0]!.pptxType as PptxGenJS.CHART_NAME,
-        data: group.map((series) => ({
-          name: series.name,
-          labels: series.labels,
-          values: series.values,
-        })),
-        options: {
-          secondaryValAxis: group[0]!.axis === "secondary",
-          secondaryCatAxis: group[0]!.axis === "secondary",
-          showValue: mapped.showValue,
-          // A zero-only category is common in bar/line combinations. A blank
-          // zero section keeps those labels off the category axis while the
-          // source values remain editable in the embedded workbook.
-          dataLabelFormatCode: chartZeroHiddenFormatCode(mapped.dataLabelFormatCode),
-          dataLabelColor: ink,
-          dataLabelFontFace: chartFontFace,
-          dataLabelFontSize: labelPt,
-          // pptxgenjs shares one position across all parts and validates it
-          // against the first; patchDataLabelPositions then sets outEnd on
-          // the bar part and `t` on the line part.
-          dataLabelPosition: group[0]!.pptxType === "bar" ? barLabelPosition(mapped.grouping) : "inEnd",
-          chartColors: group.map((series) => hexNoHash(series.color)),
-          ...(group[0]!.pptxType === "bar" ? { barDir: "col" as const } : {}),
-          ...(group[0]!.pptxType === "bar" && mapped.grouping !== "clustered"
-            ? { barGrouping: mapped.grouping, barOverlapPct: 100 }
-            : {}),
-          ...comboLineAreaOptions(group[0]!.pptxType),
-        },
-      }));
-      const primaryCatAxis: PptxGenJS.IChartPropsAxisCat = {
-        catAxisLabelColor: ink,
-        catAxisLineColor: grid,
-        catAxisLineSize: HAIRLINE_PT,
-        catAxisLabelFontSize: catPt,
-        catAxisLabelFontFace: chartFontFace,
-        catAxisLabelPos: "low",
-        catAxisTitleFontFace: chartFontFace,
-        catAxisTitleFontSize: axisTitlePt,
-      };
-      const secondaryCatAxis: PptxGenJS.IChartPropsAxisCat = {
-        catAxisHidden: true,
-        catAxisLabelPos: "none",
-        catAxisLineShow: false,
-      };
-      const secondaryScale = mapped.secondaryScale ?? mapped.scale;
-      const primaryValAxis: PptxGenJS.IChartPropsAxisVal = {
-        valAxisMinVal: mapped.scale.min,
-        valAxisMaxVal: mapped.scale.max,
-        valAxisMajorUnit: mapped.scale.step,
-        valAxisLabelFormatCode: opts.valAxisLabelFormatCode,
-        valAxisLabelFontSize: tickPt,
-        valAxisLabelFontFace: chartFontFace,
-        valAxisLineSize: HAIRLINE_PT,
-        showValAxisTitle: Boolean(el.axis?.y),
-        valAxisTitle: el.axis?.y,
-        valAxisTitleFontFace: chartFontFace,
-        valAxisTitleFontSize: axisTitlePt,
-      };
-      const secondaryValAxis: PptxGenJS.IChartPropsAxisVal = {
-        valAxisMinVal: secondaryScale.min,
-        valAxisMaxVal: secondaryScale.max,
-        valAxisMajorUnit: secondaryScale.step,
-        valAxisLabelPos: "high",
-        valAxisLineSize: HAIRLINE_PT,
-        valGridLine: { style: "none" },
-        // Plain numbers. The top-level percent format of a percent-stacked bar must not reach it.
-        valAxisLabelFormatCode: chartNumberFormatCode(secondaryScale.tickDecimals),
-        valAxisLabelFontSize: tickPt,
-        valAxisLabelFontFace: chartFontFace,
-        showValAxisTitle: Boolean(el.axis?.secondaryY),
-        valAxisTitle: el.axis?.secondaryY,
-        valAxisTitleFontFace: chartFontFace,
-        valAxisTitleFontSize: axisTitlePt,
-      };
-      // One axis pair unless a series sits on the secondary axis.
-      opts.catAxes = hasSecondary ? [primaryCatAxis, secondaryCatAxis] : [primaryCatAxis];
-      opts.valAxes = hasSecondary ? [primaryValAxis, secondaryValAxis] : [primaryValAxis];
-      const addMultiChart = slide.addChart.bind(slide) as unknown as (
-        chartTypes: PptxGenJS.IChartMulti[],
-        options: PptxGenJS.IChartOpts,
-      ) => void;
-      addMultiChart(multi, opts);
+      writeComboChart(
+        slide,
+        el,
+        mapped,
+        patch,
+        opts,
+        theme,
+        { ink, grid, catPt, tickPt, labelPt, axisTitlePt, chartFontFace },
+        hasSecondary,
+      );
       addChartTitle();
       chartPatches.push(patch);
       editData.ok.push(el.elementId);
@@ -1193,7 +1336,7 @@ function mapChart(
       mapped.pptxType as PptxGenJS.CHART_NAME,
       mapped.series.map((s) => ({
         name: s.name,
-        labels: s.labels,
+        labels: patch.categoryWorksheet?.labels ?? s.labels,
         values: s.values,
       })),
       opts,
@@ -1611,6 +1754,7 @@ export async function exportProjectToPptx(
   const shadowPatches: ShadowPatch[] = [];
   const backgroundPatches: BackgroundPatch[] = [];
   const pageNumberPatches: PageNumberPatch[] = [];
+  const hangingIndentPatches: HangingIndentPatch[] = [];
   const nativeShapeTypes = pptx.ShapeType as unknown as Readonly<Record<string, string>>;
   const chartPatches: ChartPatch[] = [];
   const editDataCharts = { ok: [] as string[], failed: [] as string[] };
@@ -1685,7 +1829,15 @@ export async function exportProjectToPptx(
       try {
         switch (el.elementType) {
           case "text":
-            mapText(slide, el as TextElement, project.presentation.theme, size, layout);
+            mapText(
+              slide,
+              el as TextElement,
+              project.presentation.theme,
+              size,
+              layout,
+              slideIndex,
+              hangingIndentPatches,
+            );
             mapped++;
             // Only a page's own slide takes its number; carrier slides follow the pages.
             if (slideIndex < project.pages.length && isPageOwnNumber(el)) {
@@ -1822,6 +1974,7 @@ export async function exportProjectToPptx(
     shadows: shadowPatches,
     backgrounds: backgroundPatches,
     pageNumbers: pageNumberPatches,
+    hangingIndents: hangingIndentPatches,
     layouts: layoutExport,
     fixedTimestamps: true,
     charts: chartPatches,

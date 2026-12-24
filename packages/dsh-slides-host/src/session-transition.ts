@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { SliceError } from "./protocol.js";
+import { authorizePageEdits } from "@open-slidestudio/presentation-run";
+import type { SliceError, SliceSessionBinding } from "./protocol.js";
 import { readAgentError, recordAgentError } from "./agent-fault.js";
 
 const ATTEMPT_REL = path.join("_agent", "attempt.v1.json");
@@ -30,6 +31,38 @@ export type AttemptRecord = Readonly<{
   startedAt: string;
   recoveringFrom?: string;
 }>;
+
+/** Authorization writes to the ledger, so only call this inside an accepted, idle transition. */
+export function authorizeEditorEdit(
+  root: string | undefined,
+  raw: unknown,
+  current?: SliceSessionBinding,
+  expected?: SliceSessionBinding,
+) {
+  if (raw === undefined) return false;
+  if (!root || current?.projectRoot !== expected?.projectRoot)
+    throw new SessionTransitionConflict("stale_editor_edit", "文稿会话已变更，请刷新");
+  const edit = raw as Record<string, unknown>;
+  try {
+    const rawPages = Array.isArray(edit.pages) ? edit.pages : [edit];
+    authorizePageEdits(
+      root,
+      rawPages.map((rawPage) => {
+        const page =
+          rawPage && typeof rawPage === "object" && !Array.isArray(rawPage) ? (rawPage as Record<string, unknown>) : {};
+        return {
+          authorizationId: String(edit.authorizationId ?? page.authorizationId ?? ""),
+          pageId: String(page.pageId ?? ""),
+          revision: Number(page.revision),
+          pageSha256: String(page.pageSha256 ?? ""),
+        };
+      }),
+    );
+    return true;
+  } catch (error) {
+    throw new SessionTransitionConflict("stale_editor_edit", error instanceof Error ? error.message : String(error));
+  }
+}
 
 export type ModelSelectionInput = Readonly<{
   provider: string;

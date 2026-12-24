@@ -1032,6 +1032,27 @@
                       "letterSpacing": {
                         "type": "number"
                       },
+                      "padding": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "description": "Optional box insets [top,right,bottom,left] in PPTD px (0..48).",
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      "paragraphSpacing": {
+                        "type": "number",
+                        "description": "Optional space after each paragraph in PPTD px (0..72)."
+                      },
+                      "hangingIndent": {
+                        "type": "number",
+                        "description": "Optional hanging indent in PPTD px (0..72)."
+                      },
+                      "lang": {
+                        "type": "string",
+                        "description": "Optional BCP-47 language tag such as zh-CN."
+                      },
                       "align": {
                         "type": "array",
                         "items": {
@@ -2436,6 +2457,18 @@
                             ]
                           }
                         }
+                      },
+                      "categoryLevels": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "description": "Two or three levels from outermost group to leaf. Repeat parent names. Leaves must match the encoded category.",
+                        "minItems": 2,
+                        "maxItems": 3
                       }
                     },
                     "additionalProperties": false,
@@ -2523,6 +2556,29 @@
                             "primary",
                             "secondary"
                           ]
+                        },
+                        "formatCode": {
+                          "type": "string"
+                        },
+                        "lineStyle": {
+                          "type": "string",
+                          "enum": [
+                            "solid",
+                            "dashed",
+                            "dotted",
+                            "none"
+                          ]
+                        },
+                        "pointColors": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "description": "Official #RRGGBB/#RRGGBBAA or an adopted Theme.colors $token."
+                          }
+                        },
+                        "labelColor": {
+                          "type": "string",
+                          "description": "Official #RRGGBB/#RRGGBBAA or an adopted Theme.colors $token."
                         }
                       },
                       "additionalProperties": false,
@@ -2684,6 +2740,10 @@
                         "properties": {
                           "text": {
                             "type": "string"
+                          },
+                          "color": {
+                            "type": "string",
+                            "description": "Official #RRGGBB/#RRGGBBAA or an adopted Theme.colors $token."
                           }
                         },
                         "additionalProperties": false,
@@ -2719,9 +2779,25 @@
                       },
                       "secondaryY": {
                         "type": "string"
+                      },
+                      "yMin": {
+                        "type": "number"
+                      },
+                      "yMax": {
+                        "type": "number"
+                      },
+                      "secondaryYMin": {
+                        "type": "number"
+                      },
+                      "secondaryYMax": {
+                        "type": "number"
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "gapWidth": {
+                    "type": "number",
+                    "description": "Bar gap width percentage from 0 to 500."
                   },
                   "grouping": {
                     "type": "string",
@@ -3814,6 +3890,27 @@
                       "letterSpacing": {
                         "type": "number"
                       },
+                      "padding": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "description": "Optional box insets [top,right,bottom,left] in PPTD px (0..48).",
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      "paragraphSpacing": {
+                        "type": "number",
+                        "description": "Optional space after each paragraph in PPTD px (0..72)."
+                      },
+                      "hangingIndent": {
+                        "type": "number",
+                        "description": "Optional hanging indent in PPTD px (0..72)."
+                      },
+                      "lang": {
+                        "type": "string",
+                        "description": "Optional BCP-47 language tag such as zh-CN."
+                      },
                       "align": {
                         "type": "array",
                         "items": {
@@ -5218,6 +5315,18 @@
                             ]
                           }
                         }
+                      },
+                      "categoryLevels": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "description": "Two or three levels from outermost group to leaf. Repeat parent names. Leaves must match the encoded category.",
+                        "minItems": 2,
+                        "maxItems": 3
                       }
                     },
                     "additionalProperties": false,
@@ -5305,6 +5414,29 @@
                             "primary",
                             "secondary"
                           ]
+                        },
+                        "formatCode": {
+                          "type": "string"
+                        },
+                        "lineStyle": {
+                          "type": "string",
+                          "enum": [
+                            "solid",
+                            "dashed",
+                            "dotted",
+                            "none"
+                          ]
+                        },
+                        "pointColors": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "description": "Official #RRGGBB/#RRGGBBAA or an adopted Theme.colors $token."
+                          }
+                        },
+                        "labelColor": {
+                          "type": "string",
+                          "description": "Official #RRGGBB/#RRGGBBAA or an adopted Theme.colors $token."
                         }
                       },
                       "additionalProperties": false,
@@ -5466,6 +5598,10 @@
                         "properties": {
                           "text": {
                             "type": "string"
+                          },
+                          "color": {
+                            "type": "string",
+                            "description": "Official #RRGGBB/#RRGGBBAA or an adopted Theme.colors $token."
                           }
                         },
                         "additionalProperties": false,
@@ -5501,9 +5637,25 @@
                       },
                       "secondaryY": {
                         "type": "string"
+                      },
+                      "yMin": {
+                        "type": "number"
+                      },
+                      "yMax": {
+                        "type": "number"
+                      },
+                      "secondaryYMin": {
+                        "type": "number"
+                      },
+                      "secondaryYMax": {
+                        "type": "number"
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "gapWidth": {
+                    "type": "number",
+                    "description": "Bar gap width percentage from 0 to 500."
                   },
                   "grouping": {
                     "type": "string",
@@ -6524,6 +6676,27 @@
                           },
                           "letterSpacing": {
                             "type": "number"
+                          },
+                          "padding": {
+                            "type": "array",
+                            "items": {
+                              "type": "number"
+                            },
+                            "description": "Optional box insets [top,right,bottom,left] in PPTD px (0..48).",
+                            "minItems": 4,
+                            "maxItems": 4
+                          },
+                          "paragraphSpacing": {
+                            "type": "number",
+                            "description": "Optional space after each paragraph in PPTD px (0..72)."
+                          },
+                          "hangingIndent": {
+                            "type": "number",
+                            "description": "Optional hanging indent in PPTD px (0..72)."
+                          },
+                          "lang": {
+                            "type": "string",
+                            "description": "Optional BCP-47 language tag such as zh-CN."
                           },
                           "align": {
                             "type": "array",
@@ -7929,6 +8102,18 @@
                                 ]
                               }
                             }
+                          },
+                          "categoryLevels": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "description": "Two or three levels from outermost group to leaf. Repeat parent names. Leaves must match the encoded category.",
+                            "minItems": 2,
+                            "maxItems": 3
                           }
                         },
                         "additionalProperties": false,
@@ -8016,6 +8201,29 @@
                                 "primary",
                                 "secondary"
                               ]
+                            },
+                            "formatCode": {
+                              "type": "string"
+                            },
+                            "lineStyle": {
+                              "type": "string",
+                              "enum": [
+                                "solid",
+                                "dashed",
+                                "dotted",
+                                "none"
+                              ]
+                            },
+                            "pointColors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "description": "Official #RRGGBB/#RRGGBBAA or an adopted Theme.colors $token."
+                              }
+                            },
+                            "labelColor": {
+                              "type": "string",
+                              "description": "Official #RRGGBB/#RRGGBBAA or an adopted Theme.colors $token."
                             }
                           },
                           "additionalProperties": false,
@@ -8177,6 +8385,10 @@
                             "properties": {
                               "text": {
                                 "type": "string"
+                              },
+                              "color": {
+                                "type": "string",
+                                "description": "Official #RRGGBB/#RRGGBBAA or an adopted Theme.colors $token."
                               }
                             },
                             "additionalProperties": false,
@@ -8212,9 +8424,25 @@
                           },
                           "secondaryY": {
                             "type": "string"
+                          },
+                          "yMin": {
+                            "type": "number"
+                          },
+                          "yMax": {
+                            "type": "number"
+                          },
+                          "secondaryYMin": {
+                            "type": "number"
+                          },
+                          "secondaryYMax": {
+                            "type": "number"
                           }
                         },
                         "additionalProperties": false
+                      },
+                      "gapWidth": {
+                        "type": "number",
+                        "description": "Bar gap width percentage from 0 to 500."
                       },
                       "grouping": {
                         "type": "string",
