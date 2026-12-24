@@ -4456,15 +4456,13 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         res.writeHead(404);
         return res.end("not found");
       }
+      // Sandbox all served media so legacy SVGs (any case) and any active document types stay inert.
       const headers = {
         "Content-Type": contentType(full),
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox; default-src 'none'",
       };
-      // Legacy decks may still carry svg media — serve it inert.
-      if (full.endsWith(".svg")) {
-        headers["Content-Security-Policy"] = "sandbox; default-src 'none'";
-      }
       res.writeHead(200, headers);
       return fs.createReadStream(full).pipe(res);
     }
