@@ -120,6 +120,40 @@ test("native-web enforces canonical media confinement across /media/*, insert, s
     const traversalMedia = await fetch(`${base}/media/..%2Fdeck.pptd`);
     assert.equal(traversalMedia.status, 404, "traversal under /media/ must be blocked");
 
+    const mediaDir = path.join(project, "media");
+    const name = "折扣 50%.png";
+    fs.writeFileSync(path.join(mediaDir, name), TINY_PNG);
+    assert.equal((await fetch(`${base}/media/media/${encodeURIComponent(name)}`)).status, 200);
+    const version = path.join(project, ".versions", "v9");
+    fs.mkdirSync(path.join(version, "media"), { recursive: true });
+    fs.writeFileSync(path.join(version, "media", "ok.png"), "snapshot");
+    fs.symlinkSync(outside, path.join(version, "media", "escape.png"));
+    fs.mkdirSync(path.join(mediaDir, "sub"));
+    fs.symlinkSync(path.join(scratch, "missing.png"), path.join(mediaDir, "dangling.png"));
+    assert.equal(await (await fetch(`${base}/media/media/ok.png?version=v9`)).text(), "snapshot");
+    for (const [suffix, status] of /** @type {const} */ ([
+      ["ok.png?version=invalid", 400],
+      ["ok.png?version=v8", 404],
+      ["escape.png?version=v9", 404],
+      ["missing.png", 404],
+      ["dangling.png", 404],
+      ["", 404],
+      ["sub", 404],
+      ["%00.png", 404],
+      ["%zz.png", 400],
+      ["media%2Fok.png", 404],
+      ["%252e%252e%252Fdeck.pptd", 404],
+    ])) {
+      assert.equal((await fetch(`${base}/media/${suffix}`)).status, status, suffix);
+    }
+    fs.unlinkSync(path.join(mediaDir, "dangling.png"));
+    fs.symlinkSync(project, path.join(project, ".versions", "v8"), "dir");
+    assert.equal((await fetch(`${base}/media/ok.png?version=v8`)).status, 404);
+    fs.renameSync(path.join(version, "media"), path.join(version, "saved"));
+    fs.symlinkSync(mediaDir, path.join(version, "media"), "dir");
+    assert.equal((await fetch(`${base}/media/ok.png?version=v9`)).status, 404);
+    fs.rmSync(path.join(project, ".versions"), { recursive: true, force: true });
+
     // 2. insert (image), setImageSrc, setBackground reject unsafe srcs with HTTP 400
     const badSrcs = ["../secret.png", outside, "media/escape.png", "http://127.0.0.1:18080/ssrf.png"];
     for (const bad of badSrcs) {
@@ -151,6 +185,27 @@ test("native-web enforces canonical media confinement across /media/*, insert, s
 
     const validBg = await command({ cmd: "setBackground", fill: { type: "image", src: "media/ok.png" } });
     assert.equal(validBg.status, 200, `valid media/ok.png background should be accepted: ${await validBg.text()}`);
+
+    const upload = () =>
+      fetch(`${base}/api/media`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "upload.png", data: DATA_PNG }),
+      });
+    const saved = await upload();
+    assert.equal(saved.status, 200);
+    const { src } = await saved.json();
+    const roundTrip = await fetch(`${base}/media/${src}`);
+    assert.deepEqual(Buffer.from(await roundTrip.arrayBuffer()), TINY_PNG);
+    fs.renameSync(mediaDir, `${mediaDir}-saved`);
+    assert.equal((await fetch(`${base}/media/ok.png`)).status, 404);
+    fs.symlinkSync(scratch, mediaDir, "dir");
+    assert.equal((await fetch(`${base}/media/secret.png`)).status, 404);
+    assert.equal((await upload()).status, 400);
+    assert.equal(
+      fs.readdirSync(scratch).some((file) => file.startsWith("upload-")),
+      false,
+    );
   } finally {
     server.kill("SIGTERM");
     fs.rmSync(scratch, { recursive: true, force: true });

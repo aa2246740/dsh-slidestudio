@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEmptyProject, listComposedPage, saveProject, titleOnlyCoverPage } from "@open-slidestudio/pptd-v2";
+import { shapeImageFillFields } from "./image-clip-model.js";
 import {
   insertImage,
   insertShape,
@@ -49,6 +50,32 @@ function setupSession() {
 }
 
 describe("canvas-session media confinement", () => {
+  it("does not probe an escaped tile or write placeholders through a redirected media directory", () => {
+    const { root, outside, session, cleanup } = setupSession();
+    try {
+      const tile = (src: string) =>
+        shapeImageFillFields(
+          {
+            elementId: "tile",
+            elementType: "shape",
+            shapeName: "rect",
+            bounds: [0, 0, 100, 100],
+            fill: { type: "image", src, mode: "tile" },
+          },
+          root,
+        ).imageFill?.tile;
+      assert.deepEqual(tile("media/valid.png"), [1, 1]);
+      assert.equal(tile("media/escape.png"), undefined);
+      const media = path.join(root, "media");
+      fs.renameSync(media, `${media}-saved`);
+      fs.symlinkSync(path.dirname(outside), media, "dir");
+      assert.throws(() => insertImage(session, "insert.image"));
+      assert.equal(fs.existsSync(path.join(path.dirname(outside), "insert-placeholder.png")), false);
+    } finally {
+      cleanup();
+    }
+  });
+
   it("rejects traversal, absolute paths, symlink escapes, and remote URLs in insertImage, setImageSrc, setPageBackground, and setSelectedFill", () => {
     const { outside, session, cleanup } = setupSession();
     try {

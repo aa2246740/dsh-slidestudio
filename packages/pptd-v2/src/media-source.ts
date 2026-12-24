@@ -13,12 +13,32 @@ export type MediaSourceResult =
   | { ok: true; kind: "file"; path: string; exists: boolean }
   | { ok: false; reason: "unsafe" | "missing"; message: string };
 
-const SAFE_DATA_IMAGE_RE = /^data:image\/[a-z0-9.+-]+(?:;[a-z0-9.+-]+=[a-z0-9.+-]+)*(?:;base64)?,/i;
+const DATA_IMAGE_HEADER = /^data:(image\/[a-z0-9.+-]+)(?:;[a-z0-9.+-]+=[a-z0-9.+-]+)*(;base64)?,/i;
 const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
-/** Returns true iff `src` is a well-formed inline `data:image/...` URI without null bytes. */
+// pptxgenjs only accepts base64 image data. Keep SVG in the image channel, never a path or inline markup.
+function inlineImage(src: string): string | undefined {
+  if (typeof src !== "string" || src.includes("\0")) return undefined;
+  const header = DATA_IMAGE_HEADER.exec(src);
+  if (!header) return undefined;
+  let body = src.slice(header[0].length);
+  if (!body) return undefined;
+  if (header[2]) {
+    body = body.replace(/\s/g, "");
+    if (!/^[a-z0-9+/]+={0,2}$/i.test(body)) return undefined;
+  } else {
+    try {
+      body = Buffer.from(decodeURIComponent(body)).toString("base64");
+    } catch {
+      return undefined;
+    }
+  }
+  return `data:${header[1]!.toLowerCase()};base64,${body}`;
+}
+
+/** Checks the inline image transport, not the decoded file format or SVG contents. */
 export function isSafeImageDataUrl(src: string): boolean {
-  return typeof src === "string" && !src.includes("\0") && SAFE_DATA_IMAGE_RE.test(src);
+  return inlineImage(src) !== undefined;
 }
 
 function isEnoent(err: unknown): boolean {
@@ -50,28 +70,30 @@ function validateDataUrl(trimmed: string, allowDataUrl: boolean): MediaSourceRes
   if (!allowDataUrl) {
     return unsafe("data URL is not allowed for local media");
   }
-  if (!isSafeImageDataUrl(trimmed)) {
-    return unsafe("unsupported data URL media type");
-  }
-  return { ok: true, kind: "data", data: trimmed };
+  const data = inlineImage(trimmed);
+  return data ? { ok: true, kind: "data", data } : unsafe("unsupported image data URL");
 }
 
-function extractRelativeMediaPath(trimmed: string): { ok: true; rel: string } | MediaSourceResult {
-  if (SCHEME_RE.test(trimmed) || trimmed.startsWith("//") || trimmed.startsWith("\\\\")) {
-    return unsafe(`remote or external media URL is not allowed: ${trimmed}`);
+function invalidSegment(segment: string): boolean {
+  // Inspect nested escapes only for path syntax. PPTD stores literal filenames, not URL components.
+  const inspected = segment.replace(/%(?:25)*(2e|2f|5c|00|3a)/gi, (_, hex: string) =>
+    String.fromCharCode(parseInt(hex, 16)),
+  );
+  return (
+    !inspected ||
+    inspected === "." ||
+    inspected === ".." ||
+    /[\\/\0]/.test(inspected) ||
+    SCHEME_RE.test(inspected.trimStart())
+  );
+}
+
+function extractRelativeMediaPath(src: string): { ok: true; rel: string } | MediaSourceResult {
+  const rel = src.startsWith("media/") ? src.slice("media/".length) : src;
+  if (rel.trimStart().startsWith("/") || path.isAbsolute(rel) || rel.split("/").some(invalidSegment)) {
+    return unsafe("remote or invalid media path");
   }
-  if (trimmed.includes("\\") || trimmed.startsWith("/") || path.isAbsolute(trimmed)) {
-    return unsafe(`absolute or backslash media path is not allowed: ${trimmed}`);
-  }
-  const stripped = trimmed.startsWith("media/") ? trimmed.slice("media/".length) : trimmed;
-  if (!stripped || stripped.startsWith("/") || path.isAbsolute(stripped)) {
-    return unsafe(`invalid media path: ${trimmed}`);
-  }
-  const segments = stripped.split("/");
-  if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
-    return unsafe(`path traversal or invalid segment in media src: ${trimmed}`);
-  }
-  return { ok: true, rel: stripped };
+  return { ok: true, rel };
 }
 
 function checkMissingAncestors(
@@ -130,8 +152,8 @@ function resolveCanonicalTarget(
     return unsafe(`media path escapes project media directory: ${trimmed}`);
   }
   try {
-    if (fs.statSync(realTarget).isDirectory()) {
-      return unsafe(`media path points to a directory: ${trimmed}`);
+    if (!fs.statSync(realTarget).isFile()) {
+      return unsafe(`media path is not a regular file: ${trimmed}`);
     }
   } catch {
     return unsafe(`unable to inspect media file: ${trimmed}`);
@@ -163,7 +185,7 @@ export function resolveMediaSource(
   if (!trimmed) return unsafe("media src must not be empty");
   if (/^data:/i.test(trimmed)) return validateDataUrl(trimmed, allowDataUrl);
 
-  const relative = extractRelativeMediaPath(trimmed);
+  const relative = extractRelativeMediaPath(src);
   if (!("rel" in relative)) return relative;
 
   const mediaRoot = path.resolve(projectRoot, "media");
@@ -174,10 +196,11 @@ export function resolveMediaSource(
 
   let realMediaRoot: string;
   try {
+    // The project path may have aliases (e.g. /var on macOS), but media itself must be a real directory.
+    if (!fs.lstatSync(mediaRoot).isDirectory()) return unsafe("invalid project media directory");
     realMediaRoot = fs.realpathSync(mediaRoot);
   } catch (err) {
     if (!isEnoent(err)) return unsafe(`unable to resolve media directory: ${trimmed}`);
-    if (isSymlinkPath(mediaRoot)) return unsafe(`media root is a broken symlink: ${trimmed}`);
     return requireExists
       ? { ok: false, reason: "missing", message: `media directory not found for: ${trimmed}` }
       : { ok: true, kind: "file", path: candidate, exists: false };

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import JSZip from "jszip";
 import {
   createEmptyProject,
   listComposedPage,
@@ -66,6 +67,8 @@ function makeProject(opts: { elements?: PptdElement[]; background?: Fill; create
     fs.mkdirSync(path.join(root, "media"), { recursive: true });
     fs.writeFileSync(path.join(root, "media", "photo.png"), TINY_PNG);
     fs.symlinkSync(outside, path.join(root, "media", "escape.png"));
+  } else {
+    fs.rmdirSync(path.join(root, "media"));
   }
 
   return {
@@ -76,6 +79,29 @@ function makeProject(opts: { elements?: PptdElement[]; background?: Fill; create
 }
 
 describe("exporter-native canonical media confinement and SSRF blocking", () => {
+  it("embeds a percent-encoded inline SVG as image bytes, not as a file reference", async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><circle r="1"/></svg>';
+    const { project, cleanup } = makeProject({
+      elements: [
+        {
+          elementId: "inline-svg",
+          elementType: "image",
+          bounds: [0, 0, 100, 100],
+          src: `DATA:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+        },
+      ],
+    });
+    try {
+      const result = await exportProjectToPptx(project);
+      const zip = await JSZip.loadAsync(result.data);
+      const parts = zip.file(/^ppt\/media\/.*\.svg$/);
+      assert.equal(parts.length, 1);
+      assert.equal(await parts[0]!.async("string"), svg);
+    } finally {
+      cleanup();
+    }
+  });
+
   it("blocks traversal, absolute paths, symlink escapes, and loopback URLs in locatedImage, drawBackground, and mediaSource without outbound HTTP requests", async () => {
     const probe = await startProbeServer();
     try {

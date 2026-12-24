@@ -623,29 +623,17 @@ const PLACEHOLDER_PNG = Buffer.from(
 
 export function insertImage(session: CanvasSession, controlId: string, src?: string): string {
   assertControl(session, controlId);
-  let resolvedPath: string | undefined;
-  if (src !== undefined) {
-    const resolved = assertValidMediaSource(session.project.rootDir, src, {
-      allowDataUrl: true,
-      requireExists: false,
-    });
-    if (resolved.kind === "file" && resolved.exists) {
-      resolvedPath = resolved.path;
-    }
+  const rel = src === undefined ? "media/insert-placeholder.png" : src;
+  const resolved = assertValidMediaSource(session.project.rootDir, rel, { requireExists: false });
+  if (src === undefined && resolved.kind === "file" && !resolved.exists) {
+    fs.mkdirSync(path.dirname(resolved.path), { recursive: true });
+    fs.writeFileSync(resolved.path, PLACEHOLDER_PNG, { flag: "wx" });
   }
   pushUndo(session);
-  let rel = src;
-  if (!rel) {
-    const mediaDir = path.join(session.project.rootDir, "media");
-    fs.mkdirSync(mediaDir, { recursive: true });
-    const file = path.join(mediaDir, "insert-placeholder.png");
-    if (!fs.existsSync(file)) fs.writeFileSync(file, PLACEHOLDER_PNG);
-    rel = "media/insert-placeholder.png";
-  }
   const id = nextElementId(session, "image");
   let bounds: Bounds = [80, 80, 360, 200];
-  if (resolvedPath) {
-    const dim = readPictureSize(resolvedPath);
+  if (src && resolved.kind === "file" && resolved.exists) {
+    const dim = readPictureSize(resolved.path);
     if (dim) {
       const maxW = 640;
       const scale = Math.min(1, maxW / dim[0]);
