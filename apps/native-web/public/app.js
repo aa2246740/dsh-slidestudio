@@ -90,6 +90,7 @@ import {
   clipboardTokenFromHtml,
 } from "./editor-clipboard.js";
 import { mountEditorAttachments } from "./editor-attachments.js";
+import { isCanvasKeyboardTarget } from "./editor-dom.js";
 import * as chartSemanticsRuntime from "/runtime/chart-semantics.js";
 import * as chartLayoutRuntime from "/runtime/chart-layout.js";
 
@@ -867,6 +868,7 @@ function cancelTableEdit() {
     td.classList.remove("is-editing-cell");
   }
   editingCell = null;
+  $("slide")?.focus?.();
 }
 
 async function moveTableCell(dr, dc, extend = false) {
@@ -7460,14 +7462,23 @@ function handleEscapeKeydown(ev) {
  * @returns {boolean} true when Tab moved the table cell or the canvas selection
  */
 function handleTabKeydown(ev, typing) {
-  if (ev.key === "Tab" && (editingCell || selectedEl()?.type === "table" || (tableFocusId && !selectedEl()))) {
+  if (ev.key !== "Tab") return false;
+  if (!editingCell && !isCanvasKeyboardTarget(ev.target)) return false;
+  if (editingCell || selectedEl()?.type === "table" || (tableFocusId && !selectedEl())) {
     ev.preventDefault();
     moveTableCell(0, ev.shiftKey ? -1 : 1);
     return true;
   }
-  if (ev.key === "Tab" && !typing) {
+  if (!typing) {
+    const dir = ev.shiftKey ? -1 : 1;
+    const pickable = (model?.elements || []).filter((el) => !el.hidden && !el.inherited);
+    if (!pickable.length) return false;
+    const cur = selectedEl();
+    const idx = cur ? pickable.findIndex((el) => el.id === cur.id) : -1;
+    if (dir < 0 && idx <= 0) return false;
+    if (dir > 0 && idx >= pickable.length - 1) return false;
     ev.preventDefault();
-    command("tabSelect", { dir: ev.shiftKey ? -1 : 1 });
+    command("tabSelect", { dir });
     return true;
   }
   return false;
@@ -7588,7 +7599,7 @@ window.addEventListener("keydown", (ev) => {
   }
   const typing = keydownTargetIsTyping(ev);
   // Inputs outside the canvas own their keys, including ?, Tab and formatting.
-  if (typing && ev.key !== "Escape" && !$("slide")?.contains(ev.target)) return;
+  if (typing && ev.key !== "Escape" && !isCanvasKeyboardTarget(ev.target)) return;
   if (handleContextMenuArrowKeydown(ev)) return;
   if (ev.key === "Escape") {
     handleEscapeKeydown(ev);
