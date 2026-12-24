@@ -2279,8 +2279,8 @@ function safeMediaPath(rootDir, rel) {
     .replace(/^media\/+/, "");
   const mediaRoot = path.resolve(rootDir, "media");
   const full = path.resolve(mediaRoot, cleaned);
-  if (!full.startsWith(mediaRoot + path.sep) && full !== mediaRoot) return null;
-  return full;
+  if (!full.startsWith(mediaRoot + path.sep)) return null;
+  return fs.statSync(full, { throwIfNoEntry: false })?.isFile() ? full : null;
 }
 
 function ensureSession(native, projectRoot, pageHint, tabId = "default") {
@@ -2569,8 +2569,15 @@ function serveLatestExport(res, projectRoot) {
 
 const server = http.createServer(diagnostics.wrap(async (req, res) => {
   try {
-    const native = await nativePromise;
     const url = new URL(req.url || "/", `http://127.0.0.1:${PORT}`);
+    const isMedia = url.pathname.startsWith("/media/");
+    // Set these before host checks and project lookup so errors inherit the same sandbox.
+    if (isMedia) {
+      res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "no-store");
+    }
+    const native = await nativePromise;
 
     if (!requestHostAllowed(req)) return json(res, 421, { error: "unrecognized host" });
     const isMutating = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method || "");
@@ -4438,33 +4445,30 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       return json(res, 200, { ok: true, src: `media/${file}` });
     }
 
-    if (req.method === "GET" && url.pathname.startsWith("/media/")) {
+    if (isMedia) {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        res.setHeader("Allow", "GET, HEAD");
+        return json(res, 405, { error: "method not allowed" });
+      }
       const projectRoot = projectForRequest(url, null);
       await ensureSession(native, projectRoot);
-      const rel = decodeURIComponent(url.pathname.slice("/media/".length));
       const versionId = url.searchParams.get("version");
-      let full = null;
-      if (versionId) {
-        const vdir = native.store.versionDir(projectRoot, versionId);
-        const candidate = path.resolve(vdir, rel.replace(/^\/+/, ""));
-        if (candidate.startsWith(path.resolve(vdir) + path.sep) && fs.existsSync(candidate)) {
-          full = candidate;
-        }
+      let rel, versionRoot;
+      try {
+        rel = decodeURIComponent(url.pathname.slice("/media/".length));
+        versionRoot = versionId && native.store.versionDir(projectRoot, versionId);
+      } catch {
+        return json(res, 400, { error: "invalid media path or version" });
       }
-      if (!full) full = safeMediaPath(projectRoot, rel);
-      if (!full || !fs.existsSync(full)) {
+      const snapshot = versionRoot && safeMediaPath(versionRoot, rel);
+      const full = snapshot || safeMediaPath(projectRoot, rel);
+      if (!full) {
         res.writeHead(404);
         return res.end("not found");
       }
-      // Sandbox all served media so legacy SVGs (any case) and any active document types stay inert.
-      const headers = {
-        "Content-Type": contentType(full),
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "sandbox; default-src 'none'",
-      };
-      res.writeHead(200, headers);
-      return fs.createReadStream(full).pipe(res);
+      res.writeHead(200, { "Content-Type": contentType(full) });
+      if (req.method === "HEAD") return res.end();
+      return fs.createReadStream(full).on("error", (error) => res.destroy(error)).pipe(res);
     }
 
     if (req.method === "GET" && url.pathname.startsWith("/runtime/")) {
