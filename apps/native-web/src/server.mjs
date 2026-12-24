@@ -2557,8 +2557,15 @@ function serveLatestExport(res, projectRoot) {
 
 const server = http.createServer(diagnostics.wrap(async (req, res) => {
   try {
-    const native = await nativePromise;
     const url = new URL(req.url || "/", `http://127.0.0.1:${PORT}`);
+    const isMedia = url.pathname.startsWith("/media/");
+    // Set these before host checks and project lookup so errors inherit the same sandbox.
+    if (isMedia) {
+      res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "no-store");
+    }
+    const native = await nativePromise;
 
     if (!requestHostAllowed(req)) return json(res, 421, { error: "unrecognized host" });
     const isMutating = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method || "");
@@ -4422,7 +4429,11 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       return json(res, 200, { ok: true, src });
     }
 
-    if (req.method === "GET" && url.pathname.startsWith("/media/")) {
+    if (isMedia) {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        res.setHeader("Allow", "GET, HEAD");
+        return json(res, 405, { error: "method not allowed" });
+      }
       const projectRoot = projectForRequest(url, null);
       await ensureSession(native, projectRoot);
       const full = safeMediaPath(projectRoot, url);
@@ -4430,17 +4441,9 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         res.writeHead(404);
         return res.end("not found");
       }
-      const headers = {
-        "Content-Type": contentType(full),
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-      };
-      // Legacy decks may still carry svg media — serve it inert.
-      if (full.endsWith(".svg")) {
-        headers["Content-Security-Policy"] = "sandbox; default-src 'none'";
-      }
-      res.writeHead(200, headers);
-      return fs.createReadStream(full).pipe(res);
+      res.writeHead(200, { "Content-Type": contentType(full) });
+      if (req.method === "HEAD") return res.end();
+      return fs.createReadStream(full).on("error", (error) => res.destroy(error)).pipe(res);
     }
 
     if (req.method === "GET" && url.pathname.startsWith("/runtime/")) {
