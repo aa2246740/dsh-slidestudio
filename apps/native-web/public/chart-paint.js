@@ -29,32 +29,15 @@ import { chartFillPlan, injectChartDefs } from "./chart-paint-gradient.js";
 import { escapeHtmlText } from "./rich-text-editor.js";
 /** @import { RenderElement } from "@open-slidestudio/canvas-session" */
 /** @import { CategoricalChartModel, Theme } from "@open-slidestudio/pptd-v2" */
-/** @import { SpecialChartInput, ChartFills } from "../types/app/chart-paint.js" */
+/** @import { CategoricalPaint, ChartFills } from "../types/app/chart-paint.js" */
+/** @typedef {import("../types/app/chart-paint.js").ChartRenderElement} ChartRenderElement */
+/** @typedef {import("../types/app/chart-paint.js").ChartPaintContext} ChartPaintContext */
 
 export { canvasChartSwatch, configureChartRuntime } from "./chart-paint-layout.js";
-/** @typedef {RenderElement & {chartFocusRow?: number}} ChartRenderElement */
-/** @typedef {{elements: RenderElement[], backgroundCss: string, focusRow: number, neutralChrome?: boolean, chartChrome?: Theme["chartChrome"]}} ChartPaintContext */
-/**
- * What the categorical painters below share: the special-chart input plus value-axis helpers and label plan markup.
- * @typedef {SpecialChartInput & {
- *  type: string,
- *  labelInk: string,
- *  yFor: (value: number) => number,
- *  zeroY: number,
- *  gridSvg: string,
- *  axisSvg: string,
- *  labelsSvg: string,
- *  multiLevelLabels: string,
- *  tickText: (tick: number) => string,
- * }} CategoricalPaint
- */
 
 const FOCUS_STROKE = ` stroke="#2f86f0" stroke-width="2"`;
 
-/**
- * The colour behind a chart, by the exporter's shared rule (`chartSurfaceColor` in pptd-v2): the chart's own background, else the topmost opaque plain panel covering it, else the page surface.
- * @param {ChartRenderElement} el @param {ChartPaintContext} context
- */
+/** @param {ChartRenderElement} el @param {ChartPaintContext} context */
 export function chartSurfaceOf(el, context) {
   const elements = context.elements;
   // The painter may be handed a copy of the element, so locate it by id.
@@ -75,12 +58,7 @@ export function chartSurfaceOf(el, context) {
   });
 }
 
-/**
- * The context a chart is painted with. Its surroundings (the element under it, the page background) and its chrome come from `page`.
- * @param {{elements?: RenderElement[], backgroundCss?: string, neutralChrome?: boolean, chartChrome?: Theme["chartChrome"]} | null | undefined} page
- * @param {number} focusRow
- * @returns {ChartPaintContext}
- */
+/** @param {{elements?: RenderElement[], backgroundCss?: string, neutralChrome?: boolean, chartChrome?: Theme["chartChrome"]} | null | undefined} page @param {number} focusRow @returns {ChartPaintContext} */
 export function chartContextOf(page, focusRow) {
   return {
     elements: Array.isArray(page?.elements) ? page.elements : [],
@@ -104,7 +82,6 @@ function shouldUseComboPainter(categorical, type) {
 
 /** @param {ChartRenderElement} el @param {ChartPaintContext} context */
 export function paintChartSvg(el, context) {
-  // Gradient series need their defs inside this chart's own SVG; injecting once here covers every return path of the painter below.
   const fills = chartFillPlan(el.id, el.chartSeries, el.templateChartStyle);
   return injectChartDefs(paintChartMarkup(el, context, fills), fills.defs);
 }
@@ -154,7 +131,7 @@ function chartTitleSvg(el, appearance, band, ink) {
   return `<text data-chart-title="" x="${w / 2}" y="${y0}" text-anchor="middle" font-size="${size}"${appearance.titleWeight} fill="${fill}">${tspans}</text>`;
 }
 
-/** Ink and grid colours for the surface behind the chart. @param {ChartRenderElement} el @param {ChartPaintContext} context @param {ReturnType<typeof chartAppearance>} appearance */
+/** @param {ChartRenderElement} el @param {ChartPaintContext} context @param {ReturnType<typeof chartAppearance>} appearance */
 function chartInk(el, context, appearance) {
   const rt = chartRuntime();
   const darkSurface = rt.isDarkChartSurface(chartSurfaceOf(el, context));
@@ -168,7 +145,7 @@ function chartInk(el, context, appearance) {
   };
 }
 
-/** Axis titles at the chart edges, for painters without a reserved title band. @param {ChartRenderElement} el @param {string} ink @param {number} px */
+/** @param {ChartRenderElement} el @param {string} ink @param {number} px */
 function edgeAxisSvg(el, ink, px) {
   const [, , w, h] = el.bounds;
   const axis = el.chartAxis || {};
@@ -225,14 +202,7 @@ function paintCategorical(input) {
   return paintColumnBarsSvg(input);
 }
 
-/**
- * Collect shared categorical frame, grid, legend, and value formatters once per chart.
- * @param {ChartRenderElement} el @param {CategoricalChartModel} categorical
- * @param {ReturnType<typeof chartLayoutFor>} frame
- * @param {ReturnType<typeof chartAppearance>} appearance
- * @param {{type: string, fills: ChartFills, titleSvg: string, axisSvg: string, swatch: (index: number) => string, ink: string, labelInk: string, gridColor: string, showLabels: boolean, focusRow: number}} base
- * @returns {CategoricalPaint}
- */
+/** @param {ChartRenderElement} el @param {CategoricalChartModel} categorical @param {ReturnType<typeof chartLayoutFor>} frame @param {ReturnType<typeof chartAppearance>} appearance @param {{type: string, fills: ChartFills, titleSvg: string, axisSvg: string, swatch: (index: number) => string, ink: string, labelInk: string, gridColor: string, showLabels: boolean, focusRow: number}} base @returns {CategoricalPaint} */
 function categoricalPaint(el, categorical, frame, appearance, base) {
   const rt = chartRuntime();
   const { fonts, style } = appearance;

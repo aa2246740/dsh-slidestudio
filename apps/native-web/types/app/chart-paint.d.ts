@@ -1,9 +1,11 @@
+import type { RenderElement } from "@open-slidestudio/canvas-session";
 import type {
   CategoricalChartModel,
   CategoricalChartSeries,
   ChartLayout,
   ChartScale,
   TemplateChartStyle,
+  Theme,
 } from "@open-slidestudio/pptd-v2";
 import type { chartAppearance } from "../../public/chart-paint-layout.js";
 import type { chartFillPlan } from "../../public/chart-paint-gradient.js";
@@ -131,4 +133,29 @@ export type GridOptions = Pick<AxisOptions, "appearance" | "plot" | "ink" | "gri
   bottom?: number;
   inset?: number;
   secondary?: (index: number) => string;
+};
+export type ChartRenderElement = RenderElement & { chartFocusRow?: number };
+export type ChartPaintContext = {
+  elements: RenderElement[];
+  backgroundCss: string;
+  focusRow: number;
+  neutralChrome?: boolean;
+  chartChrome?: Theme["chartChrome"];
+};
+export type CategoricalPaint = SpecialChartInput & {
+  type: string;
+  labelInk: string;
+  yFor: (value: number) => number;
+  zeroY: number;
+  gridSvg: string;
+  axisSvg: string;
+  labelsSvg: string;
+  multiLevelLabels: string;
+  tickText: (tick: number) => string;
+};
+export type GradientFill = {
+  type: "gradient";
+  gradientType?: "linear" | "radial";
+  angle?: number;
+  stops: { position: number; color: string; alpha?: number }[];
 };

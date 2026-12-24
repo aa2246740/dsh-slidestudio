@@ -9,7 +9,7 @@ const PAIR = /^([-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?),([-+]?(?:\d+\.\d*|
 const ARITY = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
 let nextPaintId = 0;
 
-/** The path's command and number tokens, or null when anything else sits between them. @param {string} value */
+/** @param {string} value */
 function pathTokens(value) {
   /** @type {string[]} */
   const tokens = [];
@@ -23,7 +23,7 @@ function pathTokens(value) {
   return tokens;
 }
 
-/** Arc radii are nonnegative and both arc flags are 0 or 1. @param {number[]} values */
+/** @param {number[]} values */
 function validArcs(values) {
   for (let start = 0; start < values.length; start += 7) {
     const rx = values[start] ?? -1;
@@ -34,7 +34,7 @@ function validArcs(values) {
   return true;
 }
 
-/** @param {string} kind upper-case command @param {number[]} values its numbers */
+/** @param {string} kind @param {number[]} values */
 function validCommand(kind, values) {
   const arity = ARITY[kind];
   if (arity === undefined) return false;
@@ -43,7 +43,7 @@ function validCommand(kind, values) {
   return kind !== "A" || validArcs(values);
 }
 
-/** A native PPTD path, normalised to space-separated tokens; null when it is not a well-formed SVG path. @param {string} value */
+/** @param {string} value */
 function svgPath(value) {
   const tokens = pathTokens(value);
   if (!tokens) return null;
@@ -104,11 +104,7 @@ function marker(kind, side, id, color) {
   return `<marker id="${id}-${side}" viewBox="0 0 10 10" refX="${side === "start" ? 1 : 9}" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="${path}" fill="${color}"/></marker>`;
 }
 
-/**
- *  The stroke colour, width and dash of a line. Unstyled-line default (rulings 100, 112): border.width is PPTD px, so 2 px paints the 19 050 EMU the export writes. The canvas render
- *  model supplies it; this fallback matches it for any caller that passes a bare element.
- * @param {RenderElement["border"]} border
- */
+/** @param {RenderElement["border"]} border */
 function lineStroke(border) {
   const stroke = border?.width;
   const style = border?.style || "solid";
@@ -131,11 +127,7 @@ function linePath(element, points, width, height) {
   return /^[Mm]/.test(raw) ? svgPath(raw) : pairPath(points, element.lineCurve, width, height);
 }
 
-/** Native PPTD paths and editor-authored point pairs share one renderer.
- * Only point-pair handles expose indices understood by the editor's drag command.
- * @param {RenderElement} element
- * @param {{showHandles?: boolean}} [options]
- */
+/** @param {RenderElement} element @param {{showHandles?: boolean}} [options] */
 export function linePaintMarkup(element, { showHandles = false } = {}) {
   const [, , width, height] = element.bounds;
   if (![width, height].every((value) => Number.isFinite(value) && value > 0)) return "";

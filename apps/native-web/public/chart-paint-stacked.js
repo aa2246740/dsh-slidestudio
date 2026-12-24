@@ -48,11 +48,7 @@ function stackedSegmentItemSvg(options, category, across, highlight, segment) {
   return rect + text;
 }
 
-/**
- * Segment rectangles and labels for the bar series that stack into one column (or row) per category.
- * @param {SegmentOptions} options
- * @returns {string} SVG markup for the segments, without the outer `<svg>` element
- */
+/** @param {SegmentOptions} options @returns {string} */
 export function stackedSegmentsSvg(options) {
   const rt = chartRuntime();
   const { grouping, count, bars, slot, thickness } = options;
@@ -111,10 +107,7 @@ function stackedLinesSvg(lines, series, appearance, bandCenter, along, paint) {
     .join("");
 }
 
-/**
- * @param {StackedOptions} options
- * @returns {string} SVG markup without the outer `<svg>` element
- */
+/** @param {StackedOptions} options @returns {string} */
 export function paintStackedBarsSvg(options) {
   const { plot, orientation, grouping, categories, series, scale, focusRow, showLabels, ink } = options;
   const { fonts, formatTick, valueText, categoryY, paint } = options;

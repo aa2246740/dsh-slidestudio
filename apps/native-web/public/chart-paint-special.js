@@ -40,7 +40,7 @@ export function paintWaterfallSvg(el, w, h, titleSvg, axisSvg, ink, gridColor) {
     categories: model.bars.map((bar) => bar.label),
   });
   const plot = layout.plot;
-  /** Measured down from the top (max), negated so the overflow-safe fraction reads `(max - value) / (max - min)`. @param {number} value */
+  /** @param {number} value */
   const yFor = (value) => plot.y + scaleFraction(-value, -model.scale.max, -model.scale.min) * plot.h;
   const group = plot.w / Math.max(1, model.bars.length);
   const barW = group / (1 + (el.gapWidth ?? el.templateChartStyle?.barGapWidth ?? 50) / 100);

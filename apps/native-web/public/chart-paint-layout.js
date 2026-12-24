@@ -294,17 +294,12 @@ export function multiLevelAxisSvg(model, layout, ink, categoryPx = chartRuntime(
 
 const SLIDE_FONT_STACK = "Arial, '微软雅黑', 'Microsoft YaHei', 'PingFang SC', sans-serif";
 
-/** The outer `<svg>` every chart painter returns, in the element's own pixel frame. @param {number} w @param {number} h @param {string} body */
+/** @param {number} w @param {number} h @param {string} body */
 export function chartSvgShell(w, h, body) {
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" font-family="${SLIDE_FONT_STACK}">${body}</svg>`;
 }
 
-/**
- * Axis titles placed in the bands the shared layout reserved for them.
- * @param {ChartLayout} layout @param {{x?: string, y?: string, secondaryY?: string}} axis @param {string} ink
- * @param {boolean} [secondary] also paint the secondary value-axis title
- * @param {number} [px]
- */
+/** @param {ChartLayout} layout @param {{x?: string, y?: string, secondaryY?: string}} axis @param {string} ink @param {boolean} [secondary] @param {number} [px] */
 export function axisTitlesSvg(layout, axis, ink, secondary = false, px = chartRuntime().CHART_TEXT_PX.axisTitle) {
   const { axisTitleX: x, axisTitleY: y, axisTitleSecondaryY: right } = layout;
   const xTitle = axisTitleXSvg(x, axis.x, ink, px);

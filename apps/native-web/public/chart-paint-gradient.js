@@ -1,4 +1,4 @@
-/** @typedef {{type: "gradient", gradientType?: "linear" | "radial", angle?: number, stops: {position: number, color: string, alpha?: number}[]}} GradientFill */
+/** @import { GradientFill } from "../types/app/chart-paint.js" */
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
