@@ -4,6 +4,7 @@ import { exportDeckToPptx } from "@open-slidestudio/exporter-pptx";
 import { useAppStore } from "../../store/app-store";
 import { downloadBlob } from "../../lib/download";
 import { exportDeckPdf, exportDeckPngs } from "../../lib/export-raster";
+import { ModalDialog } from "../ModalDialog";
 
 export function ExportModal() {
   const open = useAppStore((s) => s.exportModalOpen);
@@ -15,7 +16,7 @@ export function ExportModal() {
   const [report, setReport] = useState<string | null>(null);
   const [partial, setPartial] = useState(false);
 
-  if (!open) return null;
+  const onClose = () => setOpen(false);
 
   const onExportPng = async () => {
     if (!deck || exporting) return;
@@ -63,9 +64,9 @@ export function ExportModal() {
       const failed = cov.elementCounts?.failed ?? 0;
       const isPartial = deg.length > 0 || failed > 0 || cov.fullyNative === false;
       setPartial(isPartial);
-      const degLines = deg.slice(0, 12).map(
-        (d) => `• [${d.kind}] ${d.elementType ?? "el"}: ${d.reason} → ${d.fallback}`,
-      );
+      const degLines = deg
+        .slice(0, 12)
+        .map((d) => `• [${d.kind}] ${d.elementType ?? "el"}: ${d.reason} → ${d.fallback}`);
       const lines = [
         `File: ${result.filename}`,
         `Slides: ${deck.slides.length}`,
@@ -92,95 +93,69 @@ export function ExportModal() {
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) setOpen(false);
-      }}
-    >
-      <div
-        className="modal-panel modal-panel--wide"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="export-title"
-      >
-        <div className="modal-header">
-          <h2 id="export-title">Export</h2>
+    <ModalDialog open={open} onClose={onClose} titleId="export-title" className="modal-panel--wide">
+      <div className="modal-header">
+        <h2 id="export-title">Export</h2>
+        <button type="button" className="icon-btn" aria-label="Close export" onClick={onClose}>
+          <X size={18} />
+        </button>
+      </div>
+      <div className="modal-body">
+        <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>
+          Download an editable deck. PPTX maps structured PPTD objects — not full-page images. Charts outside the v0.1
+          whitelist export as tables so data stays editable.
+        </p>
+        <div className="export-options">
           <button
             type="button"
-            className="icon-btn"
-            aria-label="Close export"
-            onClick={() => setOpen(false)}
+            className="export-option"
+            disabled={!deck || exporting}
+            onClick={() => void onExportPptx()}
           >
-            <X size={18} />
+            {exporting ? <Loader2 size={22} className="spin" /> : <FileSpreadsheet size={22} />}
+            <span>
+              <strong>PowerPoint (.pptx)</strong>
+              <span>Native text, shapes, tables, charts</span>
+            </span>
+            <Download size={16} style={{ marginLeft: "auto" }} />
+          </button>
+          <button
+            type="button"
+            className="export-option"
+            disabled={!deck || exporting}
+            onClick={() => void onExportPng()}
+          >
+            <FileImage size={22} />
+            <span>
+              <strong>PNG images</strong>
+              <span>One file per slide (preview-quality raster)</span>
+            </span>
+            <Download size={16} style={{ marginLeft: "auto" }} />
+          </button>
+          <button
+            type="button"
+            className="export-option"
+            disabled={!deck || exporting}
+            onClick={() => void onExportPdf()}
+          >
+            <FileText size={22} />
+            <span>
+              <strong>PDF (print)</strong>
+              <span>Opens print dialog → Save as PDF</span>
+            </span>
+            <Download size={16} style={{ marginLeft: "auto" }} />
           </button>
         </div>
-        <div className="modal-body">
-          <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>
-            Download an editable deck. PPTX maps structured PPTD objects — not full-page images.
-            Charts outside the v0.1 whitelist export as tables so data stays editable.
-          </p>
-          <div className="export-options">
-            <button
-              type="button"
-              className="export-option"
-              disabled={!deck || exporting}
-              onClick={() => void onExportPptx()}
-            >
-              {exporting ? (
-                <Loader2 size={22} className="spin" />
-              ) : (
-                <FileSpreadsheet size={22} />
-              )}
-              <span>
-                <strong>PowerPoint (.pptx)</strong>
-                <span>Native text, shapes, tables, charts</span>
-              </span>
-              <Download size={16} style={{ marginLeft: "auto" }} />
-            </button>
-            <button
-              type="button"
-              className="export-option"
-              disabled={!deck || exporting}
-              onClick={() => void onExportPng()}
-            >
-              <FileImage size={22} />
-              <span>
-                <strong>PNG images</strong>
-                <span>One file per slide (preview-quality raster)</span>
-              </span>
-              <Download size={16} style={{ marginLeft: "auto" }} />
-            </button>
-            <button
-              type="button"
-              className="export-option"
-              disabled={!deck || exporting}
-              onClick={() => void onExportPdf()}
-            >
-              <FileText size={22} />
-              <span>
-                <strong>PDF (print)</strong>
-                <span>Opens print dialog → Save as PDF</span>
-              </span>
-              <Download size={16} style={{ marginLeft: "auto" }} />
-            </button>
-          </div>
-          {report ? (
-            <pre
-              className="export-report"
-              data-partial={partial ? "true" : "false"}
-              style={
-                partial
-                  ? { borderColor: "var(--selected)", background: "var(--selected-soft)" }
-                  : undefined
-              }
-            >
-              {report}
-            </pre>
-          ) : null}
-        </div>
+        {report ? (
+          <pre
+            className="export-report"
+            data-partial={partial ? "true" : "false"}
+            style={partial ? { borderColor: "var(--selected)", background: "var(--selected-soft)" } : undefined}
+          >
+            {report}
+          </pre>
+        ) : null}
       </div>
-    </div>
+    </ModalDialog>
   );
 }

@@ -1004,6 +1004,7 @@ img {
 .chip-menu[hidden],
 .style-pop[hidden],
 .modal-backdrop[hidden],
+dialog.modal-backdrop:not([open]),
 .agent-screen[hidden],
 .toast[hidden],
 .llm-panel[hidden],
@@ -1020,6 +1021,23 @@ img {
   display: grid;
   place-items: center;
   padding: 24px;
+  background: rgb(247 248 250 / 0.76);
+  backdrop-filter: blur(12px);
+}
+dialog.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  backdrop-filter: none;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 48px);
+  overflow: visible;
+}
+dialog.modal-backdrop::backdrop {
   background: rgb(247 248 250 / 0.76);
   backdrop-filter: blur(12px);
 }
@@ -2285,6 +2303,12 @@ a:focus-visible {
 
 /* Attach modal + agent screen */
 .modal-backdrop {
+  background: rgb(250 249 245 / 0.78);
+}
+dialog.modal-backdrop {
+  background: transparent;
+}
+dialog.modal-backdrop::backdrop {
   background: rgb(250 249 245 / 0.78);
 }
 .attach-modal {

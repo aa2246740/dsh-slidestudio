@@ -5,6 +5,7 @@ import { applyLegacyAccept, renderAttachCopy } from "./attachment-limits.js";
 import { embeddedImageSelection } from "./attachment-quota.js";
 import { createVisionNotice, visionNoticeMirror } from "./vision-notice.js";
 import { paintStyleSourceNotice } from "./material-scope.js";
+import { closeModalDialog, openModalDialog } from "./overlay-manager.js";
 import { t } from "./i18n.js";
 
 export { formatBytes, parseAttachmentPublic } from "./attachment-chips.js";
@@ -72,14 +73,18 @@ export function mountHubAttachments({ onChange, onMessage, onOpenModels, styleNo
     capabilityRow.after(mirror);
     visionNotice.mirror(mirror);
   }
+  const opener = hubElement("btn-attach", HTMLButtonElement);
+  const closeButton = hubElement("btn-attach-close", HTMLButtonElement);
+  const cancelButton = hubElement("btn-attach-cancel", HTMLButtonElement);
   /** Hide the modal (uploads keep running) and return focus to the trigger. */
   function closeModal() {
-    const hadFocus = modal.contains(document.activeElement) || confirmBox.contains(document.activeElement);
-    modal.hidden = true;
-    confirmBox.hidden = true;
-    const trigger = document.getElementById("btn-attach");
-    trigger?.setAttribute("aria-expanded", "false");
-    if (hadFocus) trigger?.focus();
+    closeModalDialog(confirmBox, { restoreFocus: false });
+    closeModalDialog(modal, { restoreFocus: true });
+  }
+  /** Dismiss the confirmation dialog and return focus inside `#attach-modal`. */
+  function dismissConfirm() {
+    closeModalDialog(confirmBox, { restoreFocus: true });
+    if (!modal.contains(document.activeElement)) closeButton.focus();
   }
   /** Closing with in-flight uploads asks first; uploads continue in the background. */
   function requestClose() {
@@ -91,19 +96,23 @@ export function mountHubAttachments({ onChange, onMessage, onOpenModels, styleNo
     closeText.textContent = t("还有 {n} 个文件正在上传，关闭后会在后台继续上传，确定关闭吗？", {
       n: busy.length,
     });
-    confirmBox.hidden = false;
-    hubElement("btn-attach-cancel", HTMLButtonElement).focus();
+    openModalDialog(confirmBox, {
+      trigger: closeButton,
+      initialFocus: cancelButton,
+      onRequestClose: dismissConfirm,
+    });
   }
-  const opener = hubElement("btn-attach", HTMLButtonElement);
   opener.addEventListener("click", () => {
-    modal.hidden = false;
-    opener.setAttribute("aria-expanded", "true");
+    openModalDialog(modal, {
+      trigger: opener,
+      initialFocus: closeButton,
+      syncExpanded: true,
+      onRequestClose: requestClose,
+    });
   });
 
-  hubElement("btn-attach-close", HTMLButtonElement).addEventListener("click", requestClose);
-  hubElement("btn-attach-cancel", HTMLButtonElement).addEventListener("click", () => {
-    confirmBox.hidden = true;
-  });
+  closeButton.addEventListener("click", requestClose);
+  cancelButton.addEventListener("click", dismissConfirm);
   hubElement("btn-attach-confirm", HTMLButtonElement).addEventListener("click", closeModal);
   hubElement("btn-pick-files", HTMLButtonElement).addEventListener("click", () => input.click());
   input.addEventListener("change", () => {
@@ -140,14 +149,6 @@ export function mountHubAttachments({ onChange, onMessage, onOpenModels, styleNo
     bindDrop(dropZone, (files) => chips.ingestFiles(files));
   }
   bindDrop(modal.querySelector(".attach-modal"), (files) => chips.ingestFiles(files));
-  modal.addEventListener("click", (event) => {
-    if (event.target === modal) requestClose();
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || modal.hidden) return;
-    if (!confirmBox.hidden) confirmBox.hidden = true;
-    else requestClose();
-  });
   return {
     selection: () => {
       const embedded = embeddedImageSelection(items);

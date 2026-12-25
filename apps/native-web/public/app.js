@@ -27,6 +27,7 @@ import {
 import { renderRailView } from "./rail.js";
 import { reviewCacheKey, isAnnotationTarget, annotationPoint, annotationBox, annotationTargetsInBox } from "./comment-targets.js";
 import { installTooltips } from "./tooltips.js";
+import { closeModalDialog, isModalDialogOpen, openModalDialog } from "./overlay-manager.js";
 import { handoffToLiveEditor, hubDraftHref, performLaunch, readLaunch } from "./launch-flow.js";
 import { LAUNCH_STEPS, coverFailure, revealWorkspace, setCover } from "./workspace-cover.js";
 import { appendBriefChip, clipChromeText } from "./brief-chip.js";
@@ -2334,15 +2335,15 @@ function positionCtxPops() {
 
 function positionChartOverlay() {
   const box = $("chart-overlay");
-  if (!box || box.hidden) return;
+  if (!box || !isModalDialogOpen(box)) return;
   const el = selectedEl();
-  const wrap = document.querySelector(".stage-wrap");
   const node = el ? document.querySelector(`#slide .el[data-id="${el.id}"]`) : null;
-  if (!wrap || !node) return;
+  if (!node) return;
   const nr = node.getBoundingClientRect();
-  const wr = wrap.getBoundingClientRect();
-  box.style.top = `${Math.max(8, nr.top - wr.top + 8)}px`;
-  box.style.left = `${Math.max(16, nr.left - wr.left + 12)}px`;
+  const maxTop = Math.max(12, window.innerHeight - 240);
+  const maxLeft = Math.max(16, window.innerWidth - 340);
+  box.style.top = `${Math.max(12, Math.min(maxTop, nr.top + 8))}px`;
+  box.style.left = `${Math.max(16, Math.min(maxLeft, nr.left + 12))}px`;
   box.style.transform = "none";
 }
 
@@ -3485,8 +3486,7 @@ function renderChrome() {
   document.querySelector(".app")?.classList.toggle("is-presenting", Boolean(model.presenting));
   document.body.classList.toggle("is-presenting", Boolean(model.presenting));
   if (model.presenting) {
-    const chartBox = $("chart-overlay");
-    if (chartBox) chartBox.hidden = true;
+    closeModalDialog($("chart-overlay"), { restoreFocus: false });
     const commentLayer = $("comment-layer");
     if (commentLayer) commentLayer.hidden = true;
   }
@@ -4106,7 +4106,7 @@ $("btn-export").addEventListener("click", async () => {
     await settlePendingEdits();
     resetExportStatus();
     selectExportFormat(lastExportFormat || "pptx");
-    $("export-dialog").showModal();
+    openModalDialog($("export-dialog"), { trigger: $("btn-export"), syncHidden: false });
   } catch (e) {
     showToast(t(`保存当前编辑失败：{p0}`, { p0: e instanceof Error ? e.message : String(e) }));
   }
@@ -4272,7 +4272,7 @@ async function enterHistoryPreview(v) {
   previewThumbs = data.thumbs || data.model?.pageModels || null;
   $("version-menu").hidden = true;
   hideWorkChat({ restoreFocus: false });
-  $("chart-overlay").hidden = true;
+  closeModalDialog($("chart-overlay"), { restoreFocus: false });
   document.querySelector(".pin-card")?.remove();
   const original = previewVersion.id === "v1" || previewVersion.note === "baseline:original";
   const label = versionUiLabel(previewVersion);
@@ -6433,7 +6433,7 @@ async function flushPendingChartDraft() {
 
 async function closeChartOverlay({ restoreFocus = true } = {}) {
   const box = $("chart-overlay");
-  if (!box || box.hidden) return true;
+  if (!box || !isModalDialogOpen(box)) return true;
   try {
     while (chartDraft?.dirty) await flushPendingChartDraft();
   } catch {
@@ -6441,19 +6441,20 @@ async function closeChartOverlay({ restoreFocus = true } = {}) {
     return false;
   }
   const targetId = chartDraft?.elementId;
-  box.hidden = true;
+  closeModalDialog(box, { restoreFocus });
   chartFocusRow = -1;
   chartDraft = null;
   clearTimeout(chartPersistTimer);
   chartPersistTimer = 0;
-  if (restoreFocus && targetId) slideElNode(targetId)?.focus?.();
+  if (restoreFocus && targetId && document.activeElement === document.body) {
+    slideElNode(targetId)?.focus?.();
+  }
   return true;
 }
 
 function dismissSavedChartOverlay() {
   if (chartDraft?.dirty || chartDraft?.commitPromise) return false;
-  const box = $("chart-overlay");
-  if (box) box.hidden = true;
+  closeModalDialog($("chart-overlay"), { restoreFocus: false });
   chartFocusRow = -1;
   chartDraft = null;
   clearTimeout(chartPersistTimer);
@@ -6728,7 +6729,15 @@ function openChartOverlay(el) {
     table.append(tail);
   };
   paint();
-  box.hidden = false;
+  const trigger = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+    ? document.activeElement
+    : slideElNode(el.id);
+  openModalDialog(box, {
+    trigger,
+    onRequestClose: () => {
+      void closeChartOverlay({ restoreFocus: true });
+    },
+  });
   box.onpaste = (ev) => {
     const text = ev.clipboardData?.getData("text");
     if (!text || !text.includes("\n") && !text.includes("\t")) return;
@@ -7318,6 +7327,12 @@ function handleContextMenuArrowKeydown(ev) {
  * @returns {boolean} true when a popup or menu was closed
  */
 function closeEscapeOverlay(ev) {
+  const chartBox = $("chart-overlay");
+  if (isModalDialogOpen(chartBox)) {
+    ev.preventDefault();
+    void closeChartOverlay({ restoreFocus: true });
+    return true;
+  }
   const openCtx = document.querySelector(".ctx-popwrap.open");
   if (openCtx) {
     ev.preventDefault();

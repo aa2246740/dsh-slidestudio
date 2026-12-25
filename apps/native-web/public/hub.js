@@ -7,6 +7,13 @@ import { collectEndpoint, fillEndpoint, toggleTplBlock } from "./tool-endpoint-s
 import { parseCatalog, buildGenerationRequest } from "./hub-input.js";
 import { editorHref, launchHref, readLaunch, saveLaunch } from "./launch-flow.js";
 import { mountHubAttachments } from "./hub-attachments.js";
+import {
+  closeDisclosureSurface,
+  closeModalDialog,
+  openDisclosureSurface,
+  openModalDialog,
+  transferViewFocus,
+} from "./overlay-manager.js";
 import { STYLE_NAME_TABLE as STYLE_NAMES } from "./style-catalog-names.js";
 import { THEMES, applyTheme, currentTheme } from "./theme.js";
 import {
@@ -381,12 +388,17 @@ function showAgentScreen() {
   screen.classList.add("is-enter");
 }
 
-function hideMenus() {
-  for (const id of ["kind-menu", "layout-menu", "style-pop"]) {
-    const el = document.getElementById(id);
-    if (el) el.hidden = true;
+/** @type {Record<string, string>} */
+const HUB_DISCLOSURE_TRIGGERS = {
+  "kind-menu": "btn-kind",
+  "layout-menu": "btn-layout",
+  "style-pop": "style-chip",
+};
+
+function hideMenus({ restoreFocus = false } = {}) {
+  for (const [id, triggerId] of Object.entries(HUB_DISCLOSURE_TRIGGERS)) {
+    closeDisclosureSurface(document.getElementById(id), document.getElementById(triggerId), { restoreFocus });
   }
-  document.getElementById("style-chip")?.setAttribute("aria-expanded", "false");
   showPiPanel(false);
 }
 
@@ -537,7 +549,9 @@ function paintGrid() {
       designSystemId = style.system;
       paintChip();
       paintGrid();
-      document.getElementById("style-pop").hidden = true;
+      closeDisclosureSurface(document.getElementById("style-pop"), document.getElementById("style-chip"), {
+        restoreFocus: true,
+      });
     });
     grid.append(b);
   }
@@ -638,9 +652,10 @@ brief.addEventListener("keydown", (ev) => {
 
 function toggleMenu(id) {
   const el = document.getElementById(id);
-  const was = el.hidden;
+  const trigger = document.getElementById(HUB_DISCLOSURE_TRIGGERS[id] || "");
+  const wasHidden = el.hidden;
   hideMenus();
-  el.hidden = !was;
+  if (wasHidden) openDisclosureSurface(el, trigger);
 }
 
 document.getElementById("btn-kind").addEventListener("click", (ev) => {
@@ -664,7 +679,9 @@ document.getElementById("kind-menu").addEventListener("click", (ev) => {
   if (!v) return;
   kind = v;
   document.getElementById("kind-label").textContent = t(KIND_LABELS[v] || v);
-  hideMenus();
+  closeDisclosureSurface(document.getElementById("kind-menu"), document.getElementById("btn-kind"), {
+    restoreFocus: true,
+  });
 });
 document.getElementById("layout-menu").addEventListener("click", (ev) => {
   const btn = ev.target.closest("button");
@@ -673,7 +690,9 @@ document.getElementById("layout-menu").addEventListener("click", (ev) => {
   if (!v) return;
   layout = v;
   document.getElementById("layout-label").textContent = t(LAYOUT_LABELS[v] || v);
-  hideMenus();
+  closeDisclosureSurface(document.getElementById("layout-menu"), document.getElementById("btn-layout"), {
+    restoreFocus: true,
+  });
 });
 document.getElementById("pi-model")?.addEventListener("click", (ev) => {
   const option = ev.target.closest('[role="option"]');
@@ -752,10 +771,10 @@ syncCreateButton();
 function toggleStylePop(ev) {
   ev.stopPropagation();
   const pop = document.getElementById("style-pop");
+  const chip = document.getElementById("style-chip");
   const open = pop.hidden;
   hideMenus();
-  pop.hidden = !open;
-  document.getElementById("style-chip")?.setAttribute("aria-expanded", String(!pop.hidden));
+  if (open) openDisclosureSurface(pop, chip);
 }
 document.getElementById("style-chip")?.addEventListener("click", toggleStylePop);
 document.getElementById("style-chip")?.addEventListener("keydown", (ev) => {
@@ -766,8 +785,9 @@ document.getElementById("style-chip")?.addEventListener("keydown", (ev) => {
 
 document.getElementById("btn-style-pop-close")?.addEventListener("click", (ev) => {
   ev.stopPropagation();
-  const pop = document.getElementById("style-pop");
-  if (pop) pop.hidden = true;
+  closeDisclosureSurface(document.getElementById("style-pop"), document.getElementById("style-chip"), {
+    restoreFocus: true,
+  });
 });
 
 document.getElementById("style-pop")?.addEventListener("click", (ev) => {
@@ -1350,6 +1370,9 @@ function showSettings(open, pane = "") {
     if (effective) selectSettingsPane(effective);
     loadToolSettings().catch(() => showToast(t("无法读取设置")));
     loadSettingsProviders().catch(() => showToast(t("无法读取供应商")));
+    transferViewFocus(document.getElementById("settings-screen-title"), { fallbackContainer: settings });
+  } else {
+    transferViewFocus(document.getElementById("btn-settings"), { fallbackContainer: home });
   }
 }
 
@@ -1366,12 +1389,14 @@ function openHostSettings(fallback) {
     fallback();
     return;
   }
-  modal.hidden = false;
+  openModalDialog(modal, {
+    trigger: document.getElementById("btn-settings"),
+    initialFocus: document.getElementById("btn-goto-dsh"),
+  });
 }
 
-function hideGotoModal() {
-  const modal = document.getElementById("dsh-goto-modal");
-  if (modal) modal.hidden = true;
+function hideGotoModal({ restoreFocus = true } = {}) {
+  closeModalDialog(document.getElementById("dsh-goto-modal"), { restoreFocus });
 }
 
 document.getElementById("btn-settings")?.addEventListener("click", () => openHostSettings(() => showSettings(true)));
