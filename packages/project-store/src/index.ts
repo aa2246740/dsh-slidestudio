@@ -1,6 +1,7 @@
 /**
  * PPTD project versions: directory snapshots under .versions/
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -18,10 +19,43 @@ export type VersionMeta = {
   label: string;
   createdAt: string;
   note?: string;
+  /** SHA-256 disk revision of the snapshot's `.pptd` and `.page` files. */
+  revision?: string;
   /** Stable request identity tying this before-version to its conversation turn. */
   assistantRequestId?: string;
   assistantOutcome?: "applied" | "restored" | "unchanged";
 };
+
+/**
+ * Compute the deterministic SHA-256 revision over a project's `.pptd` and `.page`
+ * files (plus symlinks), skipping `.versions` and `_agent` at the root. Matches
+ * the native-web server's live project disk revision predicate.
+ */
+export function projectDiskRevision(rootDir: string): string {
+  const root = path.resolve(rootDir);
+  const files: Array<{ rel: string; kind: "symlink" | "file"; bytes: Buffer }> = [];
+  const visit = (dir: string, rel = "") => {
+    for (const name of fs.readdirSync(dir).sort()) {
+      if (!rel && (name === ".versions" || name === "_agent")) continue;
+      const abs = path.join(dir, name);
+      const nextRel = rel ? path.join(rel, name) : name;
+      const st = fs.lstatSync(abs);
+      if (st.isSymbolicLink()) {
+        files.push({ rel: nextRel, kind: "symlink", bytes: Buffer.from(fs.readlinkSync(abs)) });
+      } else if (st.isDirectory()) {
+        visit(abs, nextRel);
+      } else if (st.isFile() && (name.endsWith(".pptd") || name.endsWith(".page"))) {
+        files.push({ rel: nextRel, kind: "file", bytes: fs.readFileSync(abs) });
+      }
+    }
+  };
+  visit(root);
+  const hash = crypto.createHash("sha256");
+  for (const file of files) {
+    hash.update(file.kind).update("\0").update(file.rel).update("\0").update(file.bytes).update("\0");
+  }
+  return hash.digest("hex");
+}
 
 function versionsDir(root: string): string {
   return path.join(root, ".versions");
@@ -141,10 +175,13 @@ function readManifest(root: string): VersionMeta[] {
       label: rec.label,
       createdAt: rec.createdAt,
       ...(typeof rec.note === "string" ? { note: rec.note } : {}),
+      ...(typeof rec.revision === "string" && /^[a-f0-9]{64}$/.test(rec.revision) ? { revision: rec.revision } : {}),
       ...(["applied", "restored", "unchanged"].includes(String(rec.assistantOutcome))
-        ? { assistantOutcome: rec.assistantOutcome as VersionMeta["assistantOutcome"] } : {}),
+        ? { assistantOutcome: rec.assistantOutcome as VersionMeta["assistantOutcome"] }
+        : {}),
       ...(typeof rec.assistantRequestId === "string" && /^[a-f0-9-]{36}$/.test(rec.assistantRequestId)
-        ? { assistantRequestId: rec.assistantRequestId } : {}),
+        ? { assistantRequestId: rec.assistantRequestId }
+        : {}),
     };
   });
 }
@@ -152,16 +189,10 @@ function readManifest(root: string): VersionMeta[] {
 function writeManifest(root: string, list: VersionMeta[]): void {
   const dir = versionsDir(root);
   fs.mkdirSync(dir, { recursive: true });
-  writeFileAtomic(
-    path.join(dir, "manifest.json"),
-    JSON.stringify(list, null, 2),
-  );
+  writeFileAtomic(path.join(dir, "manifest.json"), JSON.stringify(list, null, 2));
 }
 
-export function openOrCreateProject(
-  rootDir: string,
-  opts?: { title?: string },
-): PptdProject {
+export function openOrCreateProject(rootDir: string, opts?: { title?: string }): PptdProject {
   const abs = path.resolve(rootDir);
   if (fs.existsSync(abs) && fs.readdirSync(abs).some((f) => f.endsWith(".pptd"))) {
     return loadProject(abs);
@@ -188,11 +219,13 @@ export function snapshotVersion(
       createdAt: new Date().toISOString(),
       note: opts.note,
       ...(opts.assistantRequestId && /^[a-f0-9-]{36}$/.test(opts.assistantRequestId)
-        ? { assistantRequestId: opts.assistantRequestId } : {}),
+        ? { assistantRequestId: opts.assistantRequestId }
+        : {}),
     };
     const dest = path.join(versionsDir(root), id);
     if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
     copyTree(root, dest, true);
+    meta.revision = projectDiskRevision(dest);
     list.push(meta);
     writeManifest(root, list);
     return meta;
@@ -205,12 +238,16 @@ export function listVersions(rootDir: string): VersionMeta[] {
 }
 
 /** Persist an edit artifact only once the verified transaction is closing. */
-export function recordAssistantVersionOutcome(rootDir: string, versionId: string, outcome: NonNullable<VersionMeta["assistantOutcome"]>): void {
+export function recordAssistantVersionOutcome(
+  rootDir: string,
+  versionId: string,
+  outcome: NonNullable<VersionMeta["assistantOutcome"]>,
+): void {
   const root = path.resolve(rootDir);
   if (!["applied", "restored", "unchanged"].includes(outcome)) throw new Error("invalid assistant outcome");
   withProjectWriteLock(root, () => {
     const list = readManifest(root);
-    const version = list.find(item => item.id === requireVersionId(versionId));
+    const version = list.find((item) => item.id === requireVersionId(versionId));
     if (!version) throw new Error(`version not found: ${versionId}`);
     if (!version.assistantRequestId) return;
     version.assistantOutcome = outcome;

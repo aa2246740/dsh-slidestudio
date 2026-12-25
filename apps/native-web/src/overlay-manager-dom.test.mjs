@@ -87,7 +87,10 @@ test("Hub browser DOM: backdrop drags, in-flight uploads, file-picker cancel, to
       route.fulfill({ status: 500, json: { error: "样例加入失败" } }),
     );
     // Never answered, so the upload stays in flight.
-    await page.route("**/api/attachments", () => undefined);
+    let uploadStarted = false;
+    await page.route("**/api/attachments/upload", () => {
+      uploadStarted = true;
+    });
     await page.goto(`${base}/hub.html`, { waitUntil: "domcontentloaded" });
     await page.waitForSelector("#btn-attach");
     const state = () =>
@@ -148,15 +151,24 @@ test("Hub browser DOM: backdrop drags, in-flight uploads, file-picker cancel, to
       input.files = files.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    for (const [index, expected] of [true, false, true, false].entries()) {
+    for (let round = 0; round < 2; round++) {
       await page.keyboard.press("Escape");
-      assert.deepEqual(await state(), { modal: true, confirm: expected }, `Escape #${index + 1} never skips the guard`);
+      assert.deepEqual(await state(), { modal: true, confirm: true }, `round ${round + 1}: never skip confirmation`);
+      await page.keyboard.press("Escape");
+      assert.deepEqual(await state(), { modal: true, confirm: false });
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "btn-attach-close");
+      assert.equal(await page.locator("#attach-modal #ui-tooltip").isVisible(), true);
+      await page.keyboard.press("Escape");
+      assert.equal(await page.locator("#ui-tooltip").isHidden(), true);
+      assert.deepEqual(await state(), { modal: true, confirm: false }, "only the restored close button's tip closes");
     }
     assert.equal(
       await page.evaluate(() => Boolean(document.getElementById("attach-modal")?.contains(document.activeElement))),
       true,
     );
     await page.keyboard.press("Escape");
+    assert.equal(uploadStarted, true, "the upload is still intercepted");
+    assert.deepEqual(await state(), { modal: true, confirm: true });
     await page.click("#btn-attach-confirm");
     assert.deepEqual(await state(), { modal: false, confirm: false });
     assert.equal(await page.evaluate(() => document.activeElement?.id), "btn-attach");
@@ -236,6 +248,11 @@ test("Hub browser DOM: native dialogs, nested confirm, menus, style popover, set
       await page.evaluate(() => Boolean(document.getElementById("layout-menu")?.contains(document.activeElement))),
       true,
     );
+    assert.equal(await page.locator("#ui-tooltip").isVisible(), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#ui-tooltip").isHidden(), true);
+    assert.equal(await page.locator("#layout-menu").isVisible(), true);
+    assert.equal(await page.locator('#layout-menu :focus > [data-layout="Adaptive"]').isVisible(), true);
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#layout-menu").isHidden(), true);
     assert.equal(await page.locator("#btn-layout").getAttribute("aria-expanded"), "false");

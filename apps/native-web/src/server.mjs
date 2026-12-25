@@ -29,16 +29,24 @@ import {
   reviewAiLockStatus,
 } from "./review-ai-lock-recovery.mjs";
 import { releaseRestartedReviewBatch } from "./review-batch-restart-release.mjs";
+import {
+  invalidateProjectCaches,
+  projectDiskRevision,
+  updateDiskRevisionCacheAfterSave,
+} from "./project-disk-revision.mjs";
 import { advanceProjectCommitSeq, projectCommitStamp as commitStamp, syncProjectCommitSeq } from "./project-commit-clock.mjs";
-import { parse as parseYaml } from "yaml";
+import { createProjectDiscovery, projectChangedSince } from "./project-discovery.mjs";
+import { buildVersionSummaries, createVersionCoverCache } from "./version-summaries.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 import { readProjectSessionTrace } from "./session-trace-journal.mjs";
+import { containedFile, resolveOutputProject, resolveStaticPublicFile } from "./server-files.mjs";
 import { buildPdfFromPngs } from "./png-pdf.mjs";
 import { AttachmentStore, decodeAttachmentUpload as decodeDataUrl } from "./attachments.mjs";
 import { guardEditorWrite } from "./editor-lease.mjs";
@@ -473,33 +481,9 @@ function parsePageHint(url, body) {
   return Number.isInteger(n) ? n : undefined;
 }
 
-function projectDiskRevision(root) {
-  const files = [];
-  const visit = (dir, rel = "") => {
-    for (const name of fs.readdirSync(dir).sort()) {
-      if (!rel && (name === ".versions" || name === "_agent")) continue;
-      const abs = path.join(dir, name);
-      const nextRel = rel ? path.join(rel, name) : name;
-      const st = fs.lstatSync(abs);
-      if (st.isSymbolicLink()) {
-        files.push({ rel: nextRel, kind: "symlink", bytes: Buffer.from(fs.readlinkSync(abs)) });
-      } else if (st.isDirectory()) {
-        visit(abs, nextRel);
-      } else if (st.isFile() && (name.endsWith(".pptd") || name.endsWith(".page"))) {
-        files.push({ rel: nextRel, kind: "file", bytes: fs.readFileSync(abs) });
-      }
-    }
-  };
-  visit(root);
-  const hash = crypto.createHash("sha256");
-  for (const file of files) {
-    hash.update(file.kind).update("\0").update(file.rel).update("\0").update(file.bytes).update("\0");
-  }
-  return hash.digest("hex");
-}
-
 function openLiveSession(native, dest, pageHint, tabId = "default") {
   const session = native.pptd.withProjectWriteLock(dest, () => {
+    invalidateProjectCaches(native, dest);
     const s = native.canvas.openSession(dest, {
       allowedControlIds: ORACLE_CONTROLS,
       pageIndex: pageHint ?? rememberedPage(dest),
@@ -595,13 +579,24 @@ function persistLiveSession(native, s, projectRoot, base = null, tabId = "defaul
         }
       }
       waitForPersistBarrier();
-      native.canvas.persist(s);
+      let saveResult;
+      try {
+        saveResult = native.canvas.persist(s);
+      } catch (error) {
+        invalidateProjectCaches(native, root);
+        throw error;
+      }
       live.session = s;
-      live.diskRevision = projectDiskRevision(root);
+      live.diskRevision = updateDiskRevisionCacheAfterSave(root, saveResult);
       advanceProjectCommitSeq(root, live.diskRevision);
     });
   }
-  native.canvas.persist(s);
+  try {
+    native.canvas.persist(s);
+  } catch (error) {
+    invalidateProjectCaches(native, root);
+    throw error;
+  }
 }
 
 /**
@@ -2042,22 +2037,14 @@ function contentType(file) {
 
 function coverRasterFile(root) {
   const dir = path.join(root, "_agent", "rasters");
-  if (!fs.existsSync(dir)) return null;
-  const names = fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith(".png"));
-  const prefer = names.find((name) => /^(cover|page-0*1)\.png$/i.test(name));
-  const pick = prefer || names.sort()[0];
-  return pick ? path.join(dir, pick) : null;
-}
-
-function resolveOutputProject(root, raw) {
-  const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(root, raw);
-  const output = path.resolve(root, "output");
-  const rel = path.relative(output, abs);
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
-    throw new Error("resume path must be under output/");
+  let names;
+  try {
+    names = fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith(".png"));
+  } catch {
+    return null;
   }
-  if (!fs.existsSync(abs)) throw new Error("没有可继续的生成进度");
-  return abs;
+  const pick = names.find((name) => /^(cover|page-0*1)\.png$/i.test(name)) || names.sort()[0];
+  return pick ? containedFile(root, path.join(dir, pick)) : null;
 }
 
 /** Project dirs may live under the workspace or the OS temp dir (tests). */
@@ -2107,90 +2094,14 @@ function resolveProjectPath(raw, workspaceRoot = DATA_ROOT, defaultProject = DEF
   return resolved;
 }
 
-// Recursive total for the project row label. Symlinks are never followed so a
-// linked cache cannot double-count or escape the project directory.
-function dirSizeBytes(root) {
-  let total = 0;
-  let entries;
-  try {
-    entries = fs.readdirSync(root, { withFileTypes: true });
-  } catch {
-    return 0;
-  }
-  for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
-    const abs = path.join(root, entry.name);
-    if (entry.isDirectory()) {
-      total += dirSizeBytes(abs);
-      continue;
-    }
-    if (!entry.isFile()) continue;
-    try {
-      total += fs.statSync(abs).size;
-    } catch { /* a file being written or removed mid-scan must not break the list */ }
-  }
-  return total;
-}
-
-function discoverProjects(workspaceRoot = DATA_ROOT) {
-  const fixturesDir = path.join(workspaceRoot === DATA_ROOT ? ROOT : workspaceRoot, "fixtures");
-  const outputDir = path.join(workspaceRoot, "output");
-  const scanRoots = [
-    { root: fixturesDir, group: "fixture" },
-    { root: outputDir, group: "generated" },
-    { root: path.join(outputDir, "dsh-slices"), group: "generated" },
-  ];
-  const projects = [];
-  for (const { root, group } of scanRoots) {
-    let entries;
-    try {
-      if (!fs.lstatSync(root).isDirectory()) continue;
-      entries = fs.readdirSync(root, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      // Dirent checks do not follow a project-directory symlink.
-      if (!entry.isDirectory()) continue;
-      const projectRoot = path.join(root, entry.name);
-      let files;
-      try {
-        files = fs.readdirSync(projectRoot, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      const manifests = files.filter((file) => file.isFile() && file.name.endsWith(".pptd"));
-      if (!manifests.length) continue;
-      let updatedAt = 0;
-      for (const manifest of manifests) {
-        try {
-          updatedAt = Math.max(updatedAt, fs.statSync(path.join(projectRoot, manifest.name)).mtimeMs);
-        } catch {
-          continue;
-        }
-      }
-      if (!updatedAt) {
-        try {
-          updatedAt = fs.statSync(projectRoot).mtimeMs;
-        } catch {
-          updatedAt = 0;
-        }
-      }
-      let title = "";
-      let pageCount = 0;
-      try {
-        const manifest = manifests.find((file) => file.name === "deck.pptd") || manifests[0];
-        const deck = parseYaml(fs.readFileSync(path.join(projectRoot, manifest.name), "utf8"));
-        title = typeof deck?.title === "string" ? deck.title : "";
-        pageCount = Array.isArray(deck?.pages) ? deck.pages.length : 0;
-        const conversation = path.join(projectRoot, "_agent", "assistant-conversation.v1.json");
-        if (fs.existsSync(conversation)) updatedAt = Math.max(updatedAt, fs.statSync(conversation).mtimeMs);
-      } catch { /* A malformed manifest remains visible so it can be recovered. */ }
-      projects.push({ id: entry.name, title, pageCount, path: projectRoot, group, updatedAt, sizeBytes: dirSizeBytes(projectRoot) });
-    }
-  }
-  return projects;
-}
+const {
+  discoverProjects,
+  invalidateProjectDiscoveryCache,
+  clearProjectDiscoveryCache,
+} = createProjectDiscovery({
+  dataRoot: DATA_ROOT,
+  repoRoot: ROOT,
+});
 
 function deleteProject(workspaceRoot = DATA_ROOT, raw) {
   const abs = resolveOutputProject(workspaceRoot, raw);
@@ -2207,6 +2118,7 @@ function deleteProject(workspaceRoot = DATA_ROOT, raw) {
     throw Object.assign(new Error("AI 正在按批注修改文稿；当前版本已受保护。"), { code: "AI_REVIEW_LOCKED" });
   }
   fs.rmSync(abs, { recursive: true, force: true });
+  invalidateProjectDiscoveryCache(abs);
   return abs;
 }
 
@@ -2228,11 +2140,11 @@ function retentionDaysFromEnv(env = process.env, flags = FLAGS) {
 }
 
 /**
- * Delete generated projects (output/ only, never fixtures) whose newest
- * .pptd/directory mtime is older than `days`. Whole directory goes, including
+ * Delete generated projects (output/ only, never fixtures) in which nothing
+ * (deck, pages, media, notes) changed within `days`. Whole directory goes, including
  * _agent rasters and exported pptx, so server disk stays bounded.
  */
-function sweepStaleProjects(workspaceRoot = DATA_ROOT, opts = {}) {
+async function sweepStaleProjects(workspaceRoot = DATA_ROOT, opts = {}) {
   const days = opts.days ?? retentionDaysFromEnv(opts.env ?? process.env);
   const now = opts.now ?? Date.now();
   const deleted = [];
@@ -2244,13 +2156,17 @@ function sweepStaleProjects(workspaceRoot = DATA_ROOT, opts = {}) {
   // paths on both sides so legitimate output dirs are not rejected.
   let outputReal = outputDir;
   try {
-    outputReal = fs.realpathSync(outputDir);
+    outputReal = await fs.promises.realpath(outputDir);
   } catch {
     return { deleted, errors, skipped: false };
   }
-  for (const project of discoverProjects(workspaceRoot)) {
-    if (project.group !== "generated") continue;
-    if (!(project.updatedAt < cutoff)) continue;
+  const discovered = await discoverProjects(workspaceRoot, {
+    includeSize: false,
+    includeManifestMetadata: false,
+  });
+  for (const project of discovered.filter((item) => item.group === "generated" && item.updatedAt < cutoff)) {
+    await yieldToEventLoop();
+    // From here to rmSync nothing awaits, so a request cannot open or save this project halfway.
     try {
       const abs = path.resolve(project.path);
       const stat = fs.lstatSync(abs);
@@ -2259,7 +2175,9 @@ function sweepStaleProjects(workspaceRoot = DATA_ROOT, opts = {}) {
       if (real !== outputReal && !real.startsWith(outputReal + path.sep)) continue;
       const files = fs.readdirSync(abs, { withFileTypes: true });
       if (!files.some((file) => file.isFile() && file.name.endsWith(".pptd"))) continue;
+      if (projectChangedSince(abs, cutoff)) continue;
       fs.rmSync(abs, { recursive: true, force: true });
+      invalidateProjectDiscoveryCache(abs);
       deleted.push(project.id);
     } catch (error) {
       errors.push({ id: project.id, error: error instanceof Error ? error.message : String(error) });
@@ -2280,20 +2198,27 @@ function startRetentionSweep() {
     console.log("Project retention off (SLIDESTUDIO_RETENTION_DAYS=0).");
     return;
   }
-  const run = () => {
+  let sweepInFlight = false;
+  const run = async () => {
+    if (sweepInFlight) return;
+    sweepInFlight = true;
     try {
-      const { deleted, errors } = sweepStaleProjects(DATA_ROOT, { days });
+      const { deleted, errors } = await sweepStaleProjects(DATA_ROOT, { days });
       if (deleted.length) {
         console.log(`Retention: deleted ${deleted.length} stale project(s): ${deleted.join(", ")}`);
       }
       for (const err of errors) console.error(`Retention: failed ${err.id}: ${err.error}`);
     } catch (error) {
       console.error(`Retention sweep failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      sweepInFlight = false;
     }
   };
-  run();
+  void run();
   const intervalMs = Number(process.env.SLIDESTUDIO_RETENTION_INTERVAL_MS) || RETENTION_INTERVAL_MS;
-  setInterval(run, intervalMs).unref?.();
+  setInterval(() => {
+    void run();
+  }, intervalMs).unref?.();
 }
 
 function ensureSession(native, projectRoot, pageHint, tabId = "default") {
@@ -2396,6 +2321,7 @@ async function readBodyOnce(req) {
 }
 
 const nativePromise = loadNative();
+const versionCoverCache = createVersionCoverCache();
 
 function harnessLlmConfig() {
   const baseUrl = process.env.SLIDESTUDIO_LLM_BASE_URL?.trim();
@@ -3297,25 +3223,17 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       const projectRoot = projectForRequest(url, null);
       await ensureSession(native, projectRoot);
       const liveRevision = projectDiskRevision(projectRoot);
-      const versionList = native.store.listVersions(projectRoot);
-      const versions = versionList.map((v) => {
-        try {
-          const versionRoot = native.store.versionDir(projectRoot, v.id);
-          const preview = native.canvas.openSession(versionRoot, {
-            allowedControlIds: [],
-          });
-          return {
-            ...v,
-            thumbs: native.canvas.renderAllPages(preview),
-            revision: projectDiskRevision(versionRoot),
-          };
-        } catch {
-          return v;
-        }
-      });
-      const latest = versions.at(-1);
-      const currentVersionId = latest?.revision === liveRevision ? latest.id : undefined;
-      return json(res, 200, { versions, currentVersionId });
+      return json(
+        res,
+        200,
+        buildVersionSummaries({
+          native,
+          projectRoot,
+          liveRevision,
+          coverCache: versionCoverCache,
+          computeDiskRevision: projectDiskRevision,
+        }),
+      );
     }
 
     const versionPreview = url.pathname.match(/^\/api\/versions\/([^/]+)$/);
@@ -3437,6 +3355,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
             }
             waitForRestoreBarrier();
             native.store.restoreVersion(restoreRoot, id);
+            invalidateProjectCaches(native, restoreRoot);
             // The restored AI baseline deliberately omits the coordination
             // guard. Recreate it immediately, before any later file operation
             // can fail, so an in-flight DSH process never sees an unlocked
@@ -3510,7 +3429,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/api/projects") {
-      return json(res, 200, { projects: discoverProjects() });
+      return json(res, 200, { projects: await discoverProjects() });
     }
 
     if (req.method === "DELETE" && url.pathname === "/api/projects") {
@@ -3533,7 +3452,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
           ...(locked ? { code: "AI_REVIEW_LOCKED" } : {}),
         });
       }
-      return json(res, 200, { ok: true, projects: discoverProjects() });
+      return json(res, 200, { ok: true, projects: await discoverProjects() });
     }
 
     if (req.method === "POST" && url.pathname === "/api/generate") {
@@ -3662,7 +3581,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         "Content-Type": "image/png",
         "Cache-Control": "no-store",
       });
-      fs.createReadStream(file).pipe(res);
+      fs.createReadStream(file).on("error", (error) => res.destroy(error)).pipe(res);
       return;
     }
 
@@ -4506,7 +4425,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
       });
-      return fs.createReadStream(runtimeFile).pipe(res);
+      return fs.createReadStream(runtimeFile).on("error", (error) => res.destroy(error)).pipe(res);
     }
 
     // static — bare `/` is Create Hub; `/?project=` / `/?workspace=` / `/?generate=` stay the editor
@@ -4516,13 +4435,10 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       url.searchParams.has("generate");
     const hubPath =
       url.pathname === "/hub" || (url.pathname === "/" && !editorQuery);
-    let filePath = path.join(PUBLIC, hubPath ? "hub.html" : url.pathname === "/" ? "index.html" : url.pathname);
-    if (!filePath.startsWith(PUBLIC)) {
+    const filePath = resolveStaticPublicFile(url.pathname, hubPath, PUBLIC);
+    if (!filePath) {
       res.writeHead(403);
       return res.end("forbidden");
-    }
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      filePath = path.join(PUBLIC, "index.html");
     }
     const headers = {
       "Content-Type": contentType(filePath),
@@ -4539,7 +4455,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         "object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
     }
     res.writeHead(200, headers);
-    fs.createReadStream(filePath).pipe(res);
+    fs.createReadStream(filePath).on("error", (error) => res.destroy(error)).pipe(res);
   } catch (e) {
     diagnostics.error(e, { requestId: req.headers["x-request-id"] });
     const status = Number(e?.statusCode);
@@ -4568,9 +4484,12 @@ export {
   finishReviewBatch,
   normalizeReviewBatchItems,
   captureWorkspaceEditScope,
+  coverRasterFile,
   deleteProject,
   discoverProjects,
+  clearProjectDiscoveryCache,
   generationActivityForRequest,
+  projectDiskRevision,
   readReviewThreads,
   resolveProjectPath,
   releaseReviewAiLock,
