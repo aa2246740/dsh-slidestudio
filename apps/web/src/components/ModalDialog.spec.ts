@@ -108,6 +108,11 @@ describe("ModalDialog and refactored web modals", () => {
     expect(dialog?.contains(document.activeElement)).toBe(true);
 
     act(() => {
+      dialog?.querySelector("input[type=file]")?.dispatchEvent(new Event("cancel", { bubbles: true }));
+    });
+    expect(useAppStore.getState().attachModalOpen).toBe(true);
+
+    act(() => {
       dialog?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(useAppStore.getState().attachModalOpen).toBe(false);

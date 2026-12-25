@@ -3888,8 +3888,7 @@ body.is-presenting #ctx-menu {
 .chart-overlay::backdrop {
   background: rgb(var(--shadow-rgb) / 0.16);
 }
-.chart-overlay[hidden],
-dialog.chart-overlay:not([open]) {
+.chart-overlay[hidden] {
   display: none;
 }
 .chart-overlay-head {

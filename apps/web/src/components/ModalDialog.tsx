@@ -12,7 +12,7 @@ const FOCUSABLE_SELECTOR = [
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (node) => !node.hidden && !node.closest("[hidden]") && node.getAttribute("aria-hidden") !== "true",
+    (node) => node.tabIndex >= 0 && !node.closest("[hidden]") && node.getAttribute("aria-hidden") !== "true",
   );
 }
 
@@ -91,7 +91,7 @@ export function ModalDialog({ open, onClose, titleId, className, children }: Mod
       return;
     }
     const active = document.activeElement;
-    if (event.shiftKey && (active === first || !dialog.contains(active))) {
+    if (event.shiftKey && (active === first || active === dialog || !dialog.contains(active))) {
       event.preventDefault();
       last.focus();
     } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
@@ -113,6 +113,8 @@ export function ModalDialog({ open, onClose, titleId, className, children }: Mod
       aria-labelledby={titleId}
       tabIndex={-1}
       onCancel={(event) => {
+        // A dismissed file picker inside the dialog bubbles `cancel` too.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         onClose();
       }}

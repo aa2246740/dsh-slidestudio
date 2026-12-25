@@ -1,220 +1,119 @@
-const FOCUSABLE =
-  "a[href],area[href],button:not([disabled]),input:not([disabled]):not([type='hidden']),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex='-1'])";
+/** @typedef {HTMLElement | null | undefined} Target */
 
-/** @type {any[]} */
-const dialogs = [];
-/** @type {Map<HTMLElement, HTMLElement | null>} */
-const disclosures = new Map();
-/** @type {WeakSet<Document>} */
-const boundDocs = new WeakSet();
+/** Open overlays, topmost last. @type {{surface: HTMLElement, returnTo: Target[], close: () => void}[]} */
+let stack = [];
 
-/** @param {HTMLElement | null | undefined} el */
-const isVisible = (el) =>
-  Boolean(el?.isConnected && !el.hidden && !el.closest("[hidden]") && el.getAttribute("aria-hidden") !== "true");
+/** @param {HTMLElement} node */
+const isShown = (node) => node.checkVisibility?.({ visibilityProperty: true }) ?? !node.closest("[hidden]");
 
-/** @param {ParentNode} root @returns {HTMLElement[]} */
-const focusables = (root) =>
-  /** @type {HTMLElement[]} */ (
-    [...root.querySelectorAll(FOCUSABLE)].filter((n) => n instanceof HTMLElement && isVisible(n))
+/** @param {HTMLElement} surface @returns {HTMLElement[]} */
+const tabStops = (surface) =>
+  [.../** @type {NodeListOf<HTMLElement>} */ (surface.querySelectorAll("*"))].filter(
+    (node) => node.tabIndex >= 0 && !node.matches(":disabled,[type=hidden]") && isShown(node),
   );
 
-/** @param {HTMLElement | null | undefined} el */
-function focusEl(el) {
-  if (!el?.isConnected || typeof el.focus !== "function") return false;
-  el.focus();
-  return document.activeElement === el;
-}
-
-/** @param {HTMLElement} root @param {HTMLElement | null} [preferred] */
-function focusInside(root, preferred = null) {
-  if (preferred && isVisible(preferred) && focusEl(preferred)) return;
-  const list = focusables(root);
-  if (list.length) {
-    focusEl(list[0]);
-    return;
-  }
-  if (!root.hasAttribute("tabindex")) root.setAttribute("tabindex", "-1");
-  focusEl(root);
-}
-
-/** @param {HTMLElement} el @returns {el is HTMLDialogElement} */
-const isNative = (el) =>
-  typeof HTMLDialogElement !== "undefined" && el instanceof HTMLDialogElement && typeof el.showModal === "function";
-
-/** @param {HTMLElement | null | undefined} dialog */
-export const isModalDialogOpen = (dialog) =>
-  Boolean(dialog && (isNative(dialog) ? dialog.open : !dialog.hidden || dialog.hasAttribute("open")));
-
-/** @param {KeyboardEvent} ev @param {HTMLElement} root */
-function trapTab(ev, root) {
-  const list = focusables(root);
-  if (!list.length) {
-    ev.preventDefault();
-    focusEl(root);
-    return;
-  }
-  const active = document.activeElement;
-  const first = list[0];
-  const last = list[list.length - 1];
-  if (ev.shiftKey && (active === first || !root.contains(active))) {
-    ev.preventDefault();
-    last.focus();
-  } else if (!ev.shiftKey && (active === last || !root.contains(active))) {
-    ev.preventDefault();
-    first.focus();
-  }
-}
-
-/** @param {any} entry */
-const requestClose = (entry) =>
-  entry.onRequestClose ? entry.onRequestClose() : closeModalDialog(entry.dialog, { restoreFocus: true });
-
-function bindEscape() {
-  if (typeof document === "undefined" || boundDocs.has(document)) return;
-  boundDocs.add(document);
-  document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "Escape" || ev.defaultPrevented) return;
-    while (dialogs.length && !dialogs[dialogs.length - 1].dialog.isConnected) dialogs.pop();
-    const top = dialogs[dialogs.length - 1];
-    if (top) {
-      if (!top.nativeModal) {
-        ev.preventDefault();
-        requestClose(top);
-      }
-      return;
-    }
-    const open = [...disclosures.entries()].filter(([s]) => s.isConnected && !s.hidden);
-    const last = open[open.length - 1];
-    if (last) {
-      ev.preventDefault();
-      closeDisclosureSurface(last[0], last[1], { restoreFocus: true });
-    }
+/** Focus the first target that accepts it. @param {Target[]} targets */
+export const focusFirst = (...targets) =>
+  targets.some((node) => {
+    if (node?.isConnected && isShown(node)) node.focus();
+    return node && node === document.activeElement && node !== document.body;
   });
+
+/** @param {KeyboardEvent} event @param {HTMLElement} surface @param {number} index @param {number} last */
+function trapTab({ key, shiftKey }, surface, index, last) {
+  if (key !== "Tab" || !surface.hasAttribute("open")) return;
+  if (shiftKey && index < 1) return last;
+  if (!shiftKey && (index < 0 || index === last)) return 0;
 }
 
-/** @param {any} entry */
-function detach(entry) {
-  for (const [t, fn] of entry.on) entry.dialog.removeEventListener(t, fn);
-  const i = dialogs.indexOf(entry);
-  if (i >= 0) dialogs.splice(i, 1);
+/** @param {KeyboardEvent} event */
+function onKeydown(event) {
+  stack = stack.filter(({ surface }) => document.contains(surface));
+  const top = stack.at(-1);
+  if (!top || event.defaultPrevented || event.isComposing) return;
+  const { key } = event;
+  // Not left to native `cancel`: Chrome makes a second Escape uncancelable, which skips close guards.
+  if (key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    return top.close();
+  }
+  const stops = tabStops(top.surface);
+  const index = stops.findIndex((node) => node === document.activeElement);
+  const last = stops.length - 1;
+  const isMenu = top.surface.getAttribute("role") === "menu";
+  if (isMenu && key === "Tab") return top.close();
+  const next = isMenu
+    ? { ArrowDown: index < last ? index + 1 : 0, ArrowUp: index > 0 ? index - 1 : last, Home: 0, End: last }[key]
+    : trapTab(event, top.surface, index, last);
+  if (next === undefined) return;
+  event.preventDefault();
+  stops[next]?.focus();
 }
 
-/** @param {any} entry @param {boolean} restoreFocus */
-function finishClose(entry, restoreFocus) {
-  detach(entry);
-  if (entry.syncHidden) entry.dialog.hidden = true;
-  entry.dialog.removeAttribute("open");
-  if (entry.syncExpanded) entry.trigger?.setAttribute("aria-expanded", "false");
-  if (!restoreFocus) return;
-  const target = entry.prev?.isConnected && isVisible(entry.prev) ? entry.prev : (entry.trigger ?? entry.prev);
-  if (target && isVisible(target)) focusEl(target);
+/** @param {HTMLElement} surface @param {Target[]} returnTo @param {() => void} close */
+function show(surface, returnTo, close) {
+  document.addEventListener("keydown", onKeydown);
+  stack.push({ surface, returnTo, close });
+  surface.hidden = false;
+  returnTo[0]?.setAttribute("aria-expanded", "true");
+}
+
+/** @param {HTMLElement} surface @param {Target} [initialFocus] */
+function focusInside(surface, initialFocus) {
+  if (focusFirst(initialFocus, ...tabStops(surface))) return;
+  surface.tabIndex = -1;
+  surface.focus();
 }
 
 /**
- * @param {HTMLElement | null | undefined} dialog
- * @param {{ trigger?: HTMLElement | null, initialFocus?: HTMLElement | null, syncHidden?: boolean, syncExpanded?: boolean, onRequestClose?: () => void }} [opts]
+ * @param {Target} surface
+ * @param {{trigger?: Target, initialFocus?: Target, onRequestClose?: () => void}} [options]
+ *   `onRequestClose` replaces the default close on Escape and backdrop clicks.
  */
-export function openModalDialog(dialog, opts = {}) {
-  if (!dialog) return;
-  bindEscape();
-  if (dialogs.some((d) => d.dialog === dialog)) {
-    focusInside(dialog, opts.initialFocus ?? null);
-    return;
-  }
-  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const trigger = opts.trigger ?? null;
-  const nativeModal = isNative(dialog);
-  const syncExpanded =
-    opts.syncExpanded ??
-    Boolean(trigger?.hasAttribute("aria-expanded") || trigger?.getAttribute("aria-haspopup") === "dialog");
-  /** @type {any} */
-  const entry = {
-    dialog,
-    trigger,
-    prev: active && active !== document.body ? active : trigger,
-    onRequestClose: opts.onRequestClose,
-    nativeModal,
-    syncHidden: opts.syncHidden ?? (!nativeModal || dialog.hasAttribute("hidden")),
-    syncExpanded,
-    on: [],
+export function openModalDialog(surface, { trigger, initialFocus, onRequestClose } = {}) {
+  const dialog = /** @type {HTMLDialogElement} */ (surface);
+  if (!dialog || stack.some((item) => item.surface === dialog)) return;
+  const close = onRequestClose ?? (() => closeOverlay(dialog));
+  show(dialog, [trigger, /** @type {HTMLElement} */ (document.activeElement)], close);
+  let pressed = false;
+  // A text drag released on the backdrop also fires `click` on the dialog.
+  dialog.onmousedown = ({ target }) => (pressed = target === dialog);
+  dialog.onclick = ({ target }) => pressed && target === dialog && close();
+  dialog.oncancel = (event) => {
+    // A dismissed file picker bubbles `cancel` too.
+    if (event.target !== dialog) return;
+    event.preventDefault();
+    close();
   };
-  entry.on = [
-    [
-      "cancel",
-      /** @param {Event} ev */ (ev) => {
-        ev.preventDefault();
-        requestClose(entry);
-      },
-    ],
-    ["close", () => finishClose(entry, true)],
-    [
-      "click",
-      /** @param {MouseEvent} ev */ (ev) => {
-        if (ev.target === dialog) requestClose(entry);
-      },
-    ],
-    [
-      "keydown",
-      /** @param {KeyboardEvent} ev */ (ev) => {
-        if (ev.key === "Tab") trapTab(ev, dialog);
-      },
-    ],
-  ];
-  dialogs.push(entry);
-  for (const [t, fn] of entry.on) dialog.addEventListener(t, fn);
-  dialog.hidden = false;
-  if (syncExpanded) trigger?.setAttribute("aria-expanded", "true");
-  if (nativeModal) {
-    if (!dialog.open) dialog.showModal();
-  } else {
-    dialog.setAttribute("open", "");
-  }
-  focusInside(dialog, opts.initialFocus ?? null);
+  // Queued by the browser, so it can arrive after a reopen.
+  dialog.onclose = () => dialog.open || closeOverlay(dialog);
+  if (!dialog.showModal) dialog.setAttribute("open", "");
+  else if (!dialog.open) dialog.showModal();
+  focusInside(dialog, initialFocus);
 }
 
-/** @param {HTMLElement | null | undefined} dialog @param {{ restoreFocus?: boolean }} [opts] */
-export function closeModalDialog(dialog, { restoreFocus = true } = {}) {
-  if (!dialog) return;
-  const entry = dialogs.find((d) => d.dialog === dialog);
-  if (!entry) {
-    if (isNative(dialog) && dialog.open) dialog.close();
-    dialog.hidden = true;
-    dialog.removeAttribute("open");
-    return;
-  }
-  if (entry.nativeModal && isNative(dialog) && dialog.open) {
-    detach(entry);
-    dialog.close();
-  }
-  finishClose(entry, restoreFocus);
-}
-
-/** @param {HTMLElement | null | undefined} surface @param {HTMLElement | null | undefined} [trigger] @param {{ initialFocus?: HTMLElement | null }} [opts] */
-export function openDisclosureSurface(surface, trigger = null, opts = {}) {
+/** Open a non-modal popover or menu. @param {Target} surface @param {Target} trigger */
+export function openDisclosureSurface(surface, trigger) {
   if (!surface) return;
-  bindEscape();
-  disclosures.set(surface, trigger ?? null);
-  surface.hidden = false;
-  trigger?.setAttribute("aria-expanded", "true");
-  focusInside(surface, opts.initialFocus ?? null);
+  show(surface, [trigger], () => closeOverlay(surface));
+  focusInside(surface);
 }
 
-/** @param {HTMLElement | null | undefined} surface @param {HTMLElement | null | undefined} [trigger] @param {{ restoreFocus?: boolean }} [opts] */
-export function closeDisclosureSurface(surface, trigger = null, { restoreFocus = false } = {}) {
+/**
+ * Focus returns to the opener, else `fallback`, else the surface below.
+ * @param {Target} surface
+ * @param {{restoreFocus?: boolean, fallback?: Target}} [options]
+ */
+export function closeOverlay(surface, { restoreFocus = true, fallback } = {}) {
   if (!surface) return;
-  const prevTrigger = disclosures.get(surface) ?? null;
-  disclosures.delete(surface);
+  const entry = stack.find((item) => item.surface === surface);
+  stack = stack.filter((item) => item !== entry);
   surface.hidden = true;
-  const target = trigger ?? prevTrigger;
-  target?.setAttribute("aria-expanded", "false");
-  if (restoreFocus && target && isVisible(target)) focusEl(target);
-}
-
-/** @param {HTMLElement | null | undefined} target @param {{ fallbackContainer?: HTMLElement | null }} [opts] */
-export function transferViewFocus(target, { fallbackContainer = null } = {}) {
-  if (target && isVisible(target)) {
-    if (!target.hasAttribute("tabindex") && !target.matches(FOCUSABLE)) target.setAttribute("tabindex", "-1");
-    if (focusEl(target)) return;
-  }
-  if (fallbackContainer && isVisible(fallbackContainer)) focusInside(fallbackContainer);
+  const dialog = /** @type {HTMLDialogElement} */ (surface);
+  if (dialog.open) dialog.close?.();
+  dialog.removeAttribute("open");
+  if (!entry) return;
+  entry.returnTo[0]?.setAttribute("aria-expanded", "false");
+  if (restoreFocus) focusFirst(...entry.returnTo, fallback, ...tabStops(stack.at(-1)?.surface ?? document.body));
 }

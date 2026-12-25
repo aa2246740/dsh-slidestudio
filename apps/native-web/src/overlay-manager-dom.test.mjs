@@ -7,19 +7,11 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { launchPinnedChromium } from "../../../scripts/lib/pinned-playwright.mjs";
-import {
-  closeDisclosureSurface,
-  closeModalDialog,
-  openDisclosureSurface,
-  openModalDialog,
-  transferViewFocus,
-} from "../public/overlay-manager.js";
-import { installDom, required } from "./attachment-dom-harness.test.mjs";
 
 /** @typedef {{ json?: unknown; contentType?: string; body?: Uint8Array; status?: number }} MockFulfillOptions */
 /** @typedef {{ request: () => { url: () => string }; fulfill: (options: MockFulfillOptions) => Promise<void> }} MockRoute */
-/** @typedef {{ isVisible: () => Promise<boolean>; isHidden: () => Promise<boolean>; getAttribute: (name: string) => Promise<string | null>; evaluate: <T>(fn: (element: HTMLElement) => T) => Promise<T>; focus: () => Promise<void>; click: () => Promise<void> }} TestLocator */
-/** @typedef {{ route: (url: string, handler: (route: MockRoute) => unknown) => Promise<void>; goto: (url: string, options?: Record<string, unknown>) => Promise<unknown>; waitForFunction: (predicate: () => unknown, argument?: unknown, options?: Record<string, unknown>) => Promise<unknown>; click: (selector: string) => Promise<void>; waitForSelector: (selector: string) => Promise<unknown>; locator: (selector: string) => TestLocator; keyboard: { press: (key: string) => Promise<void> }; evaluate: <T>(fn: () => T) => Promise<T>; setContent: (html: string) => Promise<void>; screenshot: (options: { path: string }) => Promise<unknown> }} TestPage */
+/** @typedef {{ isVisible: () => Promise<boolean>; isHidden: () => Promise<boolean>; getAttribute: (name: string) => Promise<string | null>; evaluate: <T>(fn: (element: HTMLElement) => T) => Promise<T>; focus: () => Promise<void>; click: () => Promise<void>; fill: (value: string) => Promise<void> }} TestLocator */
+/** @typedef {{ route: (url: string, handler: (route: MockRoute) => unknown) => Promise<void>; goto: (url: string, options?: Record<string, unknown>) => Promise<unknown>; waitForFunction: (predicate: () => unknown, argument?: unknown, options?: Record<string, unknown>) => Promise<unknown>; click: (selector: string) => Promise<void>; waitForSelector: (selector: string) => Promise<unknown>; locator: (selector: string) => TestLocator; keyboard: { press: (key: string) => Promise<void> }; mouse: { move: (x: number, y: number) => Promise<void>; down: () => Promise<void>; up: () => Promise<void>; click: (x: number, y: number) => Promise<void> }; evaluate: <T>(fn: () => T) => Promise<T>; setContent: (html: string) => Promise<void>; screenshot: (options: { path: string }) => Promise<unknown> }} TestPage */
 /** @typedef {{ newPage: (options: { locale: string; viewport: { width: number; height: number } }) => Promise<TestPage>; close: () => Promise<void> }} TestBrowser */
 
 const ROOT = path.resolve(fileURLToPath(new URL(".", import.meta.url)), "../../..");
@@ -83,100 +75,95 @@ async function mockHubRoutes(page) {
   });
 }
 
-test("overlay-manager unit: modal focus movement, Tab trap, nested confirmation, disclosure, and view switch", async () => {
-  const env = installDom(`
-    <main id="home">
-      <button id="open-parent" type="button" aria-haspopup="dialog" aria-expanded="false">Open</button>
-      <button id="open-menu" type="button" aria-haspopup="menu" aria-controls="menu" aria-expanded="false">Menu</button>
-      <div id="menu" role="menu" hidden>
-        <button id="menu-item-1" type="button" role="menuitem">One</button>
-        <button id="menu-item-2" type="button" role="menuitem">Two</button>
-      </div>
-      <button id="open-settings" type="button">Settings</button>
-    </main>
-    <section id="settings" hidden>
-      <h1 id="settings-title" tabindex="-1">Settings</h1>
-      <button id="settings-back" type="button">Back</button>
-    </section>
-    <dialog id="parent-dialog" aria-labelledby="parent-title" hidden>
-      <h2 id="parent-title">Parent</h2>
-      <button id="parent-first" type="button">First</button>
-      <button id="parent-last" type="button">Last</button>
-    </dialog>
-    <dialog id="child-dialog" aria-labelledby="child-title" hidden>
-      <h2 id="child-title">Confirm</h2>
-      <button id="child-cancel" type="button">Cancel</button>
-      <button id="child-ok" type="button">OK</button>
-    </dialog>
-  `);
+test("Hub browser DOM: backdrop drags, in-flight uploads, file-picker cancel, toast layering, and quick reopen", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oss-overlay-hub-edge-"));
+  const { base, server } = await startServer(dir);
+  /** @type {TestBrowser} */
+  const browser = await launchPinnedChromium();
   try {
-    const trigger = required("open-parent");
-    const parent = required("parent-dialog");
-    const child = required("child-dialog");
-    trigger.focus();
-
-    openModalDialog(parent, { trigger });
-    assert.equal(parent.hidden, false);
-    assert.equal(trigger.getAttribute("aria-expanded"), "true");
-    assert.equal(document.activeElement, required("parent-first"));
-
-    // Tab wrap inside parent dialog.
-    required("parent-last").focus();
-    parent.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
-    assert.equal(document.activeElement, required("parent-first"));
-    parent.dispatchEvent(
-      new env.win.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }),
+    const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1280, height: 800 } });
+    await mockHubRoutes(page);
+    await page.route("**/api/attachments/demo", (route) =>
+      route.fulfill({ status: 500, json: { error: "样例加入失败" } }),
     );
-    assert.equal(document.activeElement, required("parent-last"));
+    // Never answered, so the upload stays in flight.
+    await page.route("**/api/attachments", () => undefined);
+    await page.goto(`${base}/hub.html`, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector("#btn-attach");
+    const state = () =>
+      page.evaluate(() => {
+        const isOpen = (/** @type {string} */ id) =>
+          /** @type {HTMLDialogElement} */ (document.getElementById(id)).matches(":modal:not([hidden])");
+        return { modal: isOpen("attach-modal"), confirm: isOpen("attach-close-confirm") };
+      });
+    await page.click("#btn-attach");
+    const box = await page
+      .locator("#attach-modal-title")
+      .evaluate((node) => ({ x: node.getBoundingClientRect().x + 5, y: node.getBoundingClientRect().y + 5 }));
 
-    // Nested confirmation dialog: Escape closes only child and restores focus inside parent.
-    openModalDialog(child, { trigger: required("parent-last"), initialFocus: required("child-cancel") });
-    assert.equal(child.hidden, false);
-    assert.equal(document.activeElement, required("child-cancel"));
-    document.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    assert.equal(child.hidden, true);
-    assert.equal(parent.hidden, false);
-    assert.equal(document.activeElement, required("parent-last"));
+    await page.mouse.move(box.x, box.y);
+    await page.mouse.down();
+    await page.mouse.move(5, 5);
+    await page.mouse.up();
+    assert.deepEqual(
+      await state(),
+      { modal: true, confirm: false },
+      "a drag released on the backdrop keeps the dialog",
+    );
 
-    // Escape closes parent and restores focus to trigger.
-    document.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    assert.equal(parent.hidden, true);
-    assert.equal(trigger.getAttribute("aria-expanded"), "false");
-    assert.equal(document.activeElement, trigger);
+    await page.evaluate(() =>
+      document.getElementById("attach-modal-list")?.dispatchEvent(new Event("cancel", { bubbles: true })),
+    );
+    assert.deepEqual(await state(), { modal: true, confirm: false }, "a bubbled file-picker cancel keeps the dialog");
 
-    // Disclosure surface (menu): aria-expanded, initial focus, Escape dismissal + restore.
-    const menuTrigger = required("open-menu");
-    const menu = required("menu");
-    menuTrigger.focus();
-    openDisclosureSurface(menu, menuTrigger);
-    assert.equal(menu.hidden, false);
-    assert.equal(menuTrigger.getAttribute("aria-expanded"), "true");
-    assert.equal(document.activeElement, required("menu-item-1"));
-    menu.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    assert.equal(menu.hidden, true);
-    assert.equal(menuTrigger.getAttribute("aria-expanded"), "false");
-    assert.equal(document.activeElement, menuTrigger);
+    await page.click("#btn-demo-ref");
+    await page.waitForFunction(() => !document.getElementById("toast")?.hidden);
+    assert.equal(
+      await page.evaluate(() => {
+        const toast = /** @type {HTMLElement} */ (document.getElementById("toast"));
+        const rect = toast.getBoundingClientRect();
+        return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === toast;
+      }),
+      true,
+      "an error toast paints above the modal it belongs to",
+    );
 
-    // Close disclosure explicitly without focus steal when requested.
-    openDisclosureSurface(menu, menuTrigger);
-    closeDisclosureSurface(menu, menuTrigger, { restoreFocus: false });
-    assert.equal(menu.hidden, true);
-    assert.equal(menuTrigger.getAttribute("aria-expanded"), "false");
+    await page.mouse.click(5, 5);
+    assert.deepEqual(await state(), { modal: false, confirm: false }, "a plain backdrop click closes");
 
-    // View switch focus transfer.
-    required("home").hidden = true;
-    required("settings").hidden = false;
-    transferViewFocus(required("settings-title"), { fallbackContainer: required("settings") });
-    assert.equal(document.activeElement, required("settings-title"));
-    required("settings").hidden = true;
-    required("home").hidden = false;
-    transferViewFocus(required("open-settings"), { fallbackContainer: required("home") });
-    assert.equal(document.activeElement, required("open-settings"));
+    // `close` is queued by the browser and lands after the reopen.
+    await page.evaluate(() => {
+      const opener = document.getElementById("btn-attach");
+      opener?.click();
+      document.getElementById("btn-attach-close")?.click();
+      opener?.click();
+      return new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    assert.deepEqual(await state(), { modal: true, confirm: false }, "a late close event does not break the reopen");
 
-    // Clean close of already-closed dialog is a safe no-op.
-    closeModalDialog(parent);
+    await page.evaluate(() => {
+      const input = /** @type {HTMLInputElement} */ (document.getElementById("attach-file"));
+      const files = new DataTransfer();
+      files.items.add(new File(["x"], "slow.txt", { type: "text/plain" }));
+      input.files = files.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    for (const [index, expected] of [true, false, true, false].entries()) {
+      await page.keyboard.press("Escape");
+      assert.deepEqual(await state(), { modal: true, confirm: expected }, `Escape #${index + 1} never skips the guard`);
+    }
+    assert.equal(
+      await page.evaluate(() => Boolean(document.getElementById("attach-modal")?.contains(document.activeElement))),
+      true,
+    );
+    await page.keyboard.press("Escape");
+    await page.click("#btn-attach-confirm");
+    assert.deepEqual(await state(), { modal: false, confirm: false });
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "btn-attach");
   } finally {
-    await env.restore();
+    await browser.close();
+    server.kill("SIGTERM");
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -397,16 +384,34 @@ test("Editor browser DOM: #export-dialog and #chart-overlay native dialog semant
       const dlg = /** @type {HTMLDialogElement | null} */ (document.getElementById("chart-overlay"));
       return Boolean(dlg?.open && !dlg.hidden && dlg.contains(document.activeElement));
     });
+    const value = page.locator("#chart-grid tr:nth-child(2) td:nth-of-type(2) input");
+    const chartFits = await page.evaluate(() => {
+      const rect = /** @type {HTMLElement} */ (document.getElementById("chart-overlay")).getBoundingClientRect();
+      return rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
+    });
+    assert.equal(chartFits, true);
+    await value.fill("bad");
+    for (let i = 0; i < 2; i++) {
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      assert.equal(
+        await page.evaluate(() => document.getElementById("chart-overlay")?.matches(":modal:not([hidden])")),
+        true,
+        "an invalid draft keeps the dialog open on every Escape",
+      );
+    }
+    await value.fill("240");
     await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.getElementById("chart-overlay")?.hidden);
     const afterChartEsc = await page.evaluate(() => {
       const dlg = /** @type {HTMLDialogElement | null} */ (document.getElementById("chart-overlay"));
       return {
         open: Boolean(dlg?.open),
         hidden: Boolean(dlg?.hidden),
-        focusRestored: document.activeElement !== document.body && !dlg?.contains(document.activeElement),
+        focusRestored: document.activeElement?.getAttribute("data-control"),
       };
     });
-    assert.deepEqual(afterChartEsc, { open: false, hidden: true, focusRestored: true });
+    assert.deepEqual(afterChartEsc, { open: false, hidden: true, focusRestored: "element.chart.data.set" });
   } finally {
     await browser.close();
     server.kill("SIGTERM");

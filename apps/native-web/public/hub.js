@@ -7,13 +7,7 @@ import { collectEndpoint, fillEndpoint, toggleTplBlock } from "./tool-endpoint-s
 import { parseCatalog, buildGenerationRequest } from "./hub-input.js";
 import { editorHref, launchHref, readLaunch, saveLaunch } from "./launch-flow.js";
 import { mountHubAttachments } from "./hub-attachments.js";
-import {
-  closeDisclosureSurface,
-  closeModalDialog,
-  openDisclosureSurface,
-  openModalDialog,
-  transferViewFocus,
-} from "./overlay-manager.js";
+import { closeOverlay, focusFirst, openDisclosureSurface, openModalDialog } from "./overlay-manager.js";
 import { STYLE_NAME_TABLE as STYLE_NAMES } from "./style-catalog-names.js";
 import { THEMES, applyTheme, currentTheme } from "./theme.js";
 import {
@@ -208,11 +202,7 @@ function selectedPiModel() {
   return key.includes("/") ? key.slice(key.indexOf("/") + 1) : "";
 }
 
-/**
- * One grouped list of the models a call could actually use. A provider that
- * is not ready has no models to pick, so it never appears; the note below the
- * select is what points the user at Settings.
- */
+/** Usable models grouped by provider; providers that are not ready are left out. */
 function paintPiModels() {
   const list = document.getElementById("pi-model");
   const note = document.getElementById("pi-provider-note");
@@ -340,6 +330,9 @@ function escapeHtml(s) {
 }
 
 function showToast(text) {
+  // A modal dialog paints above any z-index and mutes live regions outside it.
+  const layer = [...document.querySelectorAll("dialog[open]")].pop() ?? document.body;
+  if (toast) layer.append(toast);
   toast.hidden = false;
   toast.textContent = text;
   toast.classList.remove("is-in", "is-out");
@@ -388,21 +381,10 @@ function showAgentScreen() {
   screen.classList.add("is-enter");
 }
 
-/** @type {Record<string, string>} */
-const HUB_DISCLOSURE_TRIGGERS = {
-  "kind-menu": "btn-kind",
-  "layout-menu": "btn-layout",
-  "style-pop": "style-chip",
-};
-
-function closeMenu(id, restoreFocus = false) {
-  closeDisclosureSurface(document.getElementById(id), document.getElementById(HUB_DISCLOSURE_TRIGGERS[id] || ""), {
-    restoreFocus,
-  });
-}
-
-function hideMenus({ restoreFocus = false } = {}) {
-  for (const id of Object.keys(HUB_DISCLOSURE_TRIGGERS)) closeMenu(id, restoreFocus);
+function hideMenus() {
+  for (const id of ["kind-menu", "layout-menu", "style-pop"]) {
+    closeOverlay(document.getElementById(id), { restoreFocus: false });
+  }
   showPiPanel(false);
 }
 
@@ -553,7 +535,7 @@ function paintGrid() {
       designSystemId = style.system;
       paintChip();
       paintGrid();
-      closeMenu("style-pop", true);
+      closeOverlay(document.getElementById("style-pop"));
     });
     grid.append(b);
   }
@@ -652,21 +634,21 @@ brief.addEventListener("keydown", (ev) => {
   }
 });
 
-function toggleMenu(id) {
+/** @param {string} id @param {string} triggerId */
+function toggleMenu(id, triggerId) {
   const el = document.getElementById(id);
-  const trigger = document.getElementById(HUB_DISCLOSURE_TRIGGERS[id] || "");
   const wasHidden = el.hidden;
   hideMenus();
-  if (wasHidden) openDisclosureSurface(el, trigger);
+  if (wasHidden) openDisclosureSurface(el, document.getElementById(triggerId));
 }
 
 document.getElementById("btn-kind").addEventListener("click", (ev) => {
   ev.stopPropagation();
-  toggleMenu("kind-menu");
+  toggleMenu("kind-menu", "btn-kind");
 });
 document.getElementById("btn-layout").addEventListener("click", (ev) => {
   ev.stopPropagation();
-  toggleMenu("layout-menu");
+  toggleMenu("layout-menu", "btn-layout");
 });
 document.getElementById("btn-model").addEventListener("click", (ev) => {
   ev.stopPropagation();
@@ -681,7 +663,7 @@ document.getElementById("kind-menu").addEventListener("click", (ev) => {
   if (!v) return;
   kind = v;
   document.getElementById("kind-label").textContent = t(KIND_LABELS[v] || v);
-  closeMenu("kind-menu", true);
+  closeOverlay(document.getElementById("kind-menu"));
 });
 document.getElementById("layout-menu").addEventListener("click", (ev) => {
   const btn = ev.target.closest("button");
@@ -690,7 +672,7 @@ document.getElementById("layout-menu").addEventListener("click", (ev) => {
   if (!v) return;
   layout = v;
   document.getElementById("layout-label").textContent = t(LAYOUT_LABELS[v] || v);
-  closeMenu("layout-menu", true);
+  closeOverlay(document.getElementById("layout-menu"));
 });
 document.getElementById("pi-model")?.addEventListener("click", (ev) => {
   const option = ev.target.closest('[role="option"]');
@@ -768,11 +750,7 @@ syncCreateButton();
 
 function toggleStylePop(ev) {
   ev.stopPropagation();
-  const pop = document.getElementById("style-pop");
-  const chip = document.getElementById("style-chip");
-  const open = pop.hidden;
-  hideMenus();
-  if (open) openDisclosureSurface(pop, chip);
+  toggleMenu("style-pop", "style-chip");
 }
 document.getElementById("style-chip")?.addEventListener("click", toggleStylePop);
 document.getElementById("style-chip")?.addEventListener("keydown", (ev) => {
@@ -783,7 +761,7 @@ document.getElementById("style-chip")?.addEventListener("keydown", (ev) => {
 
 document.getElementById("btn-style-pop-close")?.addEventListener("click", (ev) => {
   ev.stopPropagation();
-  closeMenu("style-pop", true);
+  closeOverlay(document.getElementById("style-pop"));
 });
 
 document.getElementById("style-pop")?.addEventListener("click", (ev) => {
@@ -1184,11 +1162,7 @@ function effortsForProvider(id) {
   return providerEfforts.has(id) ? providerEfforts.get(id) : undefined;
 }
 
-/**
- * The levels that apply to the CURRENT selection. A provider-wide union cannot
- * answer this: OpenRouter ships both models that reason and models that refuse
- * an effort, and the kernel validates the value against the model.
- */
+/** Levels for the selected model; one provider can mix models that accept and refuse an effort. */
 function selectedEfforts() {
   const offer = currentPiOffer();
   const perModel = offer?.modelEfforts?.[selectedPiModel()];
@@ -1244,9 +1218,7 @@ function runHubGenerate() {
     showToast(error.message);
     return;
   }
-  // Respond at once: the editor shows the message and runs the model's intent
-  // read and session creation itself (launch-flow.js), instead of the Hub
-  // sitting still for several seconds before it navigates.
+  // Navigate at once; the editor runs the slow intent read and session creation (launch-flow.js).
   const launchId = saveLaunch(request);
   if (!launchId) {
     setLaunchStatus(t("浏览器禁止了本地会话存储，无法打开编辑器。"));
@@ -1366,10 +1338,8 @@ function showSettings(open, pane = "") {
     if (effective) selectSettingsPane(effective);
     loadToolSettings().catch(() => showToast(t("无法读取设置")));
     loadSettingsProviders().catch(() => showToast(t("无法读取供应商")));
-    transferViewFocus(document.getElementById("settings-screen-title"), { fallbackContainer: settings });
-  } else {
-    transferViewFocus(document.getElementById("btn-settings"), { fallbackContainer: home });
   }
+  focusFirst(document.getElementById(open ? "settings-screen-title" : "btn-settings"));
 }
 
 // DSH 插件模式（/app/ 挂载）下模型接入归 DSH 统一管理：设置齿轮先弹「前往 DSH 设置」
@@ -1391,8 +1361,8 @@ function openHostSettings(fallback) {
   });
 }
 
-function hideGotoModal({ restoreFocus = true } = {}) {
-  closeModalDialog(document.getElementById("dsh-goto-modal"), { restoreFocus });
+function hideGotoModal() {
+  closeOverlay(document.getElementById("dsh-goto-modal"));
 }
 
 document.getElementById("btn-settings")?.addEventListener("click", () => openHostSettings(() => showSettings(true)));

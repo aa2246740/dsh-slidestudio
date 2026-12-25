@@ -5,7 +5,7 @@ import { applyLegacyAccept, renderAttachCopy } from "./attachment-limits.js";
 import { embeddedImageSelection } from "./attachment-quota.js";
 import { createVisionNotice, visionNoticeMirror } from "./vision-notice.js";
 import { paintStyleSourceNotice } from "./material-scope.js";
-import { closeModalDialog, openModalDialog } from "./overlay-manager.js";
+import { closeOverlay, openModalDialog } from "./overlay-manager.js";
 import { t } from "./i18n.js";
 
 export { formatBytes, parseAttachmentPublic } from "./attachment-chips.js";
@@ -66,7 +66,7 @@ export function mountHubAttachments({ onChange, onMessage, onOpenModels, styleNo
     onCapabilityChange: () => chips.paint(),
   });
   row.after(visionNotice.element);
-  // The same notice mirrors inside the model panel next to the capability row, so the user sees why 看图 is off exactly where the capability lives.
+  // Mirrored in the model panel, next to the capability it explains.
   const capabilityRow = document.getElementById("capability-row");
   if (capabilityRow) {
     const mirror = visionNoticeMirror("vision-notice-panel");
@@ -78,13 +78,8 @@ export function mountHubAttachments({ onChange, onMessage, onOpenModels, styleNo
   const cancelButton = hubElement("btn-attach-cancel", HTMLButtonElement);
   /** Hide the modal (uploads keep running) and return focus to the trigger. */
   function closeModal() {
-    closeModalDialog(confirmBox, { restoreFocus: false });
-    closeModalDialog(modal, { restoreFocus: true });
-  }
-  /** Dismiss the confirmation dialog and return focus inside `#attach-modal`. */
-  function dismissConfirm() {
-    closeModalDialog(confirmBox, { restoreFocus: true });
-    if (!modal.contains(document.activeElement)) closeButton.focus();
+    closeOverlay(confirmBox, { restoreFocus: false });
+    closeOverlay(modal);
   }
   /** Closing with in-flight uploads asks first; uploads continue in the background. */
   function requestClose() {
@@ -96,23 +91,14 @@ export function mountHubAttachments({ onChange, onMessage, onOpenModels, styleNo
     closeText.textContent = t("还有 {n} 个文件正在上传，关闭后会在后台继续上传，确定关闭吗？", {
       n: busy.length,
     });
-    openModalDialog(confirmBox, {
-      trigger: closeButton,
-      initialFocus: cancelButton,
-      onRequestClose: dismissConfirm,
-    });
+    openModalDialog(confirmBox, { initialFocus: cancelButton });
   }
-  opener.addEventListener("click", () => {
-    openModalDialog(modal, {
-      trigger: opener,
-      initialFocus: closeButton,
-      syncExpanded: true,
-      onRequestClose: requestClose,
-    });
-  });
+  opener.addEventListener("click", () =>
+    openModalDialog(modal, { trigger: opener, initialFocus: closeButton, onRequestClose: requestClose }),
+  );
 
   closeButton.addEventListener("click", requestClose);
-  cancelButton.addEventListener("click", dismissConfirm);
+  cancelButton.addEventListener("click", () => closeOverlay(confirmBox));
   hubElement("btn-attach-confirm", HTMLButtonElement).addEventListener("click", closeModal);
   hubElement("btn-pick-files", HTMLButtonElement).addEventListener("click", () => input.click());
   input.addEventListener("change", () => {
@@ -177,7 +163,7 @@ export function mountHubAttachments({ onChange, onMessage, onOpenModels, styleNo
     /** @param {{provider?: string, model?: string, modelAcceptsImages?: boolean | null}} selection */
     setModel: (selection) => {
       modelKey = `${selection.provider || ""}/${selection.model || ""}`;
-      // The picker passes the health result (including null for unknown). Omitting the field fetches health for this provider/model.
+      // null means unknown; an omitted field fetches health for this model.
       if (Object.prototype.hasOwnProperty.call(selection, "modelAcceptsImages")) {
         visionNotice.report(selection.modelAcceptsImages);
         return;
