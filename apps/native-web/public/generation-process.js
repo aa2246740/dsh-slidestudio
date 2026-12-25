@@ -175,12 +175,7 @@ function generationLedger(snapshot = {}) {
   return inspection;
 }
 
-/**
- * A composed deck whose only remaining item is "export the current document"
- * is finished work. The user exports it themselves; "继续完成生成" is reserved
- * for a generation that was actually interrupted. A fault or paused/failed state
- * on top of that still means the agent run stopped short and can be resumed.
- */
+/** A deck whose only remaining item is export is finished work: the user exports it; "继续完成生成" is for interrupted runs. A fault or paused/failed state can still be resumed. */
 /** @param {any} execution @param {any} [activityOrState] */
 function generationAwaitingUserExport(execution, activityOrState) {
   const phase = text(activityOrState?.phase?.kind || activityOrState?.phase);

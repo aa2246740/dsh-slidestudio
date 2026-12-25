@@ -1,12 +1,4 @@
-/**
- * Create → editor launch, shared by the Hub and the editor.
- *
- * The Hub validates the request and navigates at once; the editor shows the
- * user's message and runs the slow part here (the model's intent read, then
- * session creation) before binding itself to the live session in place. A
- * launch record lives in sessionStorage so a reload resumes instead of
- * creating a second session, and so a failure can hand the draft back.
- */
+/** Create → editor launch, shared by Hub and editor: the Hub validates and navigates at once; the editor shows the message, runs the slow intent read + session creation here, then binds to the live session in place. The sessionStorage record lets a reload resume and a failure hand the draft back. */
 
 import { t } from "./i18n.js";
 
@@ -24,13 +16,23 @@ export function editorHref(projectPath, extras = {}) {
     q.set("page", extras.page != null ? String(extras.page) : "0");
   }
   if (extras.page != null && !extras.present) q.set("page", String(extras.page));
-  try { const l = localStorage.getItem("oss.lang"); if (l) q.set("lang", l); } catch { /* storage optional */ }
+  try {
+    const l = localStorage.getItem("oss.lang");
+    if (l) q.set("lang", l);
+  } catch {
+    /* storage optional */
+  }
   return `./index.html?${q.toString()}`;
 }
 
 export function launchHref(id) {
   const q = new URLSearchParams({ launch: id, workspace: "1", live: "1" });
-  try { const l = localStorage.getItem("oss.lang"); if (l) q.set("lang", l); } catch { /* storage optional */ }
+  try {
+    const l = localStorage.getItem("oss.lang");
+    if (l) q.set("lang", l);
+  } catch {
+    /* storage optional */
+  }
   return `./index.html?${q.toString()}`;
 }
 
@@ -65,7 +67,8 @@ export function saveLaunch(request) {
   const store = storage();
   if (!store) return "";
   pruneLaunches(store);
-  const id = (crypto.randomUUID && crypto.randomUUID()) ||
+  const id =
+    (crypto.randomUUID && crypto.randomUUID()) ||
     `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
   try {
     store.setItem(STORE_PREFIX + id, JSON.stringify({ id, createdAt: Date.now(), state: "pending", request }));
@@ -104,18 +107,7 @@ function markProjectViewed(path) {
   }
 }
 
-/**
- * Run the intent read and session creation for a stored launch.
- * `onStatus({ step, text, queue })` receives user-facing progress; `step` is
- * "intent" | "create". Resolves with the live session binding; rejects with a
- * readable Error and leaves no half state behind (a created session is
- * recorded before it is returned).
- *
- * Queue contract (server may adopt it when capacity is limited): answering
- * `POST /slides/sessions` with HTTP 202 `{ queued: true, position, retryAfterMs }`
- * keeps the launch waiting with its position shown; the client re-posts the
- * same body, including `clientRequestId`, so the server can keep one place.
- */
+/** Run the intent read and session creation for a stored launch; `onStatus({step, text, queue})` gets progress ("intent" | "create"). Resolves with the live binding, never half state. Queue contract: a 202 `{queued, position, retryAfterMs}` keeps the launch waiting; the client re-posts the same body (with `clientRequestId`). */
 export async function performLaunch(id, { onStatus = () => {} } = {}) {
   const record = readLaunch(id);
   if (!record) throw new Error(t("这次创建的内容已失效，请回到首页重新发送。"));
@@ -149,13 +141,23 @@ export async function performLaunch(id, { onStatus = () => {} } = {}) {
   updateLaunch(id, { state: "creating" });
   let created;
   try {
-    const body = JSON.stringify({ ...request, clientRequestId: id, conversationMode: plan.intent === "discuss" ? "discuss" : "generate" });
+    const body = JSON.stringify({
+      ...request,
+      clientRequestId: id,
+      conversationMode: plan.intent === "discuss" ? "discuss" : "generate",
+    });
     for (;;) {
-      const response = await fetch("/slides/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+      const response = await fetch("/slides/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
       created = await response.json().catch(() => ({}));
       if (response.status === 202 && created.queued) {
         onStatus({ step: "create", text: t("工作区已满，已为你排队"), queue: { position: created.position } });
-        await new Promise((resolve) => setTimeout(resolve, Math.min(15000, Math.max(1000, Number(created.retryAfterMs) || 3000))));
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.min(15000, Math.max(1000, Number(created.retryAfterMs) || 3000))),
+        );
         continue;
       }
       if (!response.ok || !created.sessionId) {

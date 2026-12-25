@@ -1,13 +1,6 @@
 import { FEATURE_I18N } from "./feature-i18n.js";
 
-/**
- * Shared UI language for the hub and editor pages. Language resolves from the
- * `?lang=` URL param (the DSH plugin passes the host's active locale), then a
- * live `oss:locale` postMessage from the host page, else navigator.language.
- * Chinese is the dictionary key: `t("设置")` returns the English translation
- * in en mode and the source text unchanged otherwise — a missing entry simply
- * falls back to Chinese, so new copy never breaks the page.
- */
+/** Shared UI language for hub and editor: `?lang=`, then an `oss:locale` postMessage, else navigator.language. Chinese is the dictionary key; a missing entry falls back to Chinese. */
 
 /** @type {Record<string, string>} */
 const EN = {

@@ -32,9 +32,9 @@ test("syncTabGroup updates role=tablist, role=tab, aria-selected, aria-controls,
   const tablist = dom.window.document.getElementById("tabs");
   const buttons = tablist ? [...tablist.querySelectorAll("button")] : [];
 
-  syncTabGroup(tablist, buttons, (el) => el.getAttribute("data-lib") === "line", {
+  syncTabGroup(tablist, buttons, (/** @type {Element} */ el) => el.getAttribute("data-lib") === "line", {
     activeClass: "on",
-    getControlsId: (el) => `lib-${el.getAttribute("data-lib")}`,
+    getControlsId: (/** @type {Element} */ el) => `lib-${el.getAttribute("data-lib")}`,
   });
 
   assert.equal(tablist?.getAttribute("role"), "tablist");
@@ -55,7 +55,7 @@ test("syncPressedGroup updates aria-pressed, aria-controls, and activeClass", ()
   );
   const buttons = [...dom.window.document.querySelectorAll("#cats button")];
 
-  syncPressedGroup(buttons, (el) => el.getAttribute("data-group") === "basic", {
+  syncPressedGroup(buttons, (/** @type {Element} */ el) => el.getAttribute("data-group") === "basic", {
     activeClass: "on",
     controlsId: "shape-grid",
   });
@@ -75,10 +75,10 @@ test("syncCurrentGroup updates aria-current, aria-controls, and activeClass", ()
   );
   const items = [...dom.window.document.querySelectorAll("[data-settings-pane]")];
 
-  syncCurrentGroup(items, (el) => el.getAttribute("data-settings-pane") === "tools", {
+  syncCurrentGroup(items, (/** @type {Element} */ el) => el.getAttribute("data-settings-pane") === "tools", {
     activeClass: "is-on",
     currentValue: "page",
-    getControlsId: (el) => `pane-${el.getAttribute("data-settings-pane")}`,
+    getControlsId: (/** @type {Element} */ el) => `pane-${el.getAttribute("data-settings-pane")}`,
   });
 
   assert.equal(items[0].getAttribute("aria-current"), null);

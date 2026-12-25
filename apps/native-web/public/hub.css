@@ -2628,6 +2628,10 @@ a:focus-visible {
 .capability-row li.is-off {
   color: var(--text-faint);
 }
+.capability-row li:focus-visible {
+  outline: 2px solid var(--a-300);
+  outline-offset: 1px;
+}
 
 /* Recent work belongs to the same workspace, not a second screen. */
 .projects-panel {

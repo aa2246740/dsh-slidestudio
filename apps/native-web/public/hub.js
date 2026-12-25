@@ -36,8 +36,7 @@ function nativeApi(path) {
   return `${root}${rest.startsWith("/") ? rest : `/${rest}`}`;
 }
 
-// These are visual-system references only. They select tokens and visual tone;
-// Pi still designs every page structure and composition from the brief.
+// Visual-system references only: they select tokens and tone; Pi still designs every page from the brief.
 
 let styleReferences = [FREESTYLE_STYLE];
 let generationCatalog = null;
@@ -91,16 +90,23 @@ function setModelChip(name = "AI Agent") {
 function paintCapability(card, extras = {}) {
   const row = document.getElementById("capability-row");
   if (!row) return;
+  const focusedIndex = [...row.children].indexOf(document.activeElement);
   const view = capabilityViewModel(card, extras);
   row.replaceChildren();
   for (const chip of view.chips) {
     const item = document.createElement("li");
     item.className = chip.on ? "is-on" : "is-off";
     item.textContent = chip.label;
+    // Focusable so keyboard users get the same reason tooltip hover users see (title doubles as description).
+    item.tabIndex = 0;
     item.title = chip.hint;
     row.append(item);
   }
   row.hidden = view.chips.length === 0;
+  if (focusedIndex >= 0) {
+    if (row.children[focusedIndex]) row.children[focusedIndex].focus({ preventScroll: true });
+    else focusModelOption();
+  }
   positionModelPanel();
 }
 
@@ -539,7 +545,11 @@ function paintGrid() {
 
 function renderCatalogTabs() {
   tabs.innerHTML = "";
-  const buttons = [];
+  const paint = () =>
+    syncTabGroup(tabs, tabs.children, (b) => b.getAttribute("data-cat") === cat, {
+      activeClass: "selected",
+      controlsId: "grid",
+    });
   for (const tab of tabsList) {
     const b = document.createElement("button");
     b.type = "button";
@@ -547,19 +557,12 @@ function renderCatalogTabs() {
     b.textContent = t(tab.label);
     b.addEventListener("click", () => {
       cat = tab.id;
-      syncTabGroup(tabs, tabs.querySelectorAll("button"), (x) => x === b, {
-        activeClass: "selected",
-        controlsId: "grid",
-      });
+      paint();
       paintGrid();
     });
     tabs.append(b);
-    buttons.push(b);
   }
-  syncTabGroup(tabs, buttons, (b) => b.getAttribute("data-cat") === cat, {
-    activeClass: "selected",
-    controlsId: "grid",
-  });
+  paint();
 }
 
 async function loadCatalog() {
