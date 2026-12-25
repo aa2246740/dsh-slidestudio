@@ -233,9 +233,9 @@
       <section class="comment-list-wrap" id="comment-list-wrap" data-i18n-aria-label="当前批注" aria-label="当前批注"><div class="comment-list" id="comment-list"></div></section>
     </aside>
     <div class="comment-layer" id="comment-layer" hidden></div>
-    <div class="chart-overlay" id="chart-overlay" hidden>
+    <dialog class="chart-overlay" id="chart-overlay" aria-labelledby="chart-overlay-title" hidden>
       <header class="chart-overlay-head">
-        <strong data-i18n="编辑图表数据">编辑图表数据</strong>
+        <strong id="chart-overlay-title" data-i18n="编辑图表数据">编辑图表数据</strong>
         <button type="button" id="chart-overlay-close" data-i18n-aria-label="关闭图表数据编辑" aria-label="关闭图表数据编辑">×</button>
       </header>
       <p class="chart-data-status" id="chart-data-status" role="status" aria-live="polite" hidden></p>
@@ -243,7 +243,7 @@
         <table id="chart-grid" data-i18n-aria-label="图表数据编辑表" aria-label="图表数据编辑表"></table>
       </div>
       <p class="chart-overlay-hint" data-i18n="可粘贴 Excel / 表格数据；数值列只接受数字。">可粘贴 Excel / 表格数据；数值列只接受数字。</p>
-    </div>
+    </dialog>
     <div class="ctx-menu" id="ctx-menu" hidden></div>
 
     <dialog class="text-link-dialog" id="text-link-dialog" aria-labelledby="text-link-title">
@@ -262,9 +262,9 @@
         </menu>
       </form>
     </dialog>
-    <dialog class="export-dialog" id="export-dialog">
+    <dialog class="export-dialog" id="export-dialog" aria-labelledby="export-dialog-title">
       <form method="dialog" class="export-shell">
-        <h2 data-i18n="导出">导出</h2>
+        <h2 id="export-dialog-title" data-i18n="导出">导出</h2>
         <div class="export-formats">
           <button type="button" class="export-fmt on" id="export-pptx" data-control="chrome.export.pptx">PPT</button>
           <button type="button" class="export-fmt" id="export-pdf" data-control="chrome.export.pdf">PDF</button>

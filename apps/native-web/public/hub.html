@@ -40,16 +40,16 @@
           <button type="button" class="icon-btn" id="btn-attach" data-i18n-title="附件" title="附件" data-control="chrome.createhub.attach.open" aria-haspopup="dialog" aria-controls="attach-modal">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
           </button>
-          <button type="button" class="mode-btn active" id="btn-kind" data-i18n-title="产出类型" title="产出类型" hidden>
+          <button type="button" class="mode-btn active" id="btn-kind" data-i18n-title="产出类型" title="产出类型" aria-haspopup="menu" aria-controls="kind-menu" aria-expanded="false" hidden>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg>
             <span id="kind-label">幻灯片</span>
           </button>
-          <button type="button" class="mode-btn" id="btn-layout" data-i18n-title="版式" title="版式">
+          <button type="button" class="mode-btn" id="btn-layout" data-i18n-title="版式" title="版式" aria-haspopup="menu" aria-controls="layout-menu" aria-expanded="false">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16"/></svg>
             <span id="layout-label">16:9</span>
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
           </button>
-          <div class="freestyle-chip" id="style-chip" data-i18n-title="选择风格参考" title="选择风格参考" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="style-pop">
+          <div class="freestyle-chip" id="style-chip" data-i18n-title="选择风格参考" title="选择风格参考" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="style-pop" aria-expanded="false">
             <span class="chip-thumb"><img id="style-thumb" data-i18n-alt="所选风格参考" alt="所选风格参考" src="./templates/template-freestyle.jpg" /></span>
             <span class="chip-name" id="style-label">自由风格</span>
           </div>
@@ -76,30 +76,30 @@
           </button>
         </div>
         <p class="launch-status" id="launch-status" role="status" aria-live="polite" hidden></p>
-        <div class="style-pop" id="style-pop" hidden>
+        <div class="style-pop" id="style-pop" role="dialog" aria-labelledby="style-pop-title" hidden>
           <div class="style-pop-head">
-            <strong data-i18n="选择风格参考">选择风格参考</strong>
+            <strong id="style-pop-title" data-i18n="选择风格参考">选择风格参考</strong>
             <small data-i18n="只取配色、字体与视觉语气 · 悬停可快速翻看内页">只取配色、字体与视觉语气 · 悬停可快速翻看内页</small>
             <button type="button" class="style-pop-close" id="btn-style-pop-close" data-i18n-aria-label="关闭风格面板" aria-label="关闭风格面板">✕</button>
           </div>
           <nav class="category-tabs" id="tabs"></nav>
           <div class="style-reference-grid pop-grid" id="grid"></div>
         </div>
-        <div class="chip-menu" id="kind-menu" hidden>
-          <button type="button" data-kind="Slides" data-i18n="幻灯片">幻灯片</button>
+        <div class="chip-menu" id="kind-menu" role="menu" aria-labelledby="btn-kind" hidden>
+          <button type="button" role="menuitem" data-kind="Slides" data-i18n="幻灯片">幻灯片</button>
           <span class="disabled-menu-option" tabindex="0" data-i18n-tip="文档长文即将支持，当前只生成幻灯片" data-tip="文档长文即将支持，当前只生成幻灯片" data-i18n-aria-label="文档长文即将支持，当前只生成幻灯片" aria-label="文档长文即将支持，当前只生成幻灯片">
-            <button type="button" data-kind="Docs" disabled data-i18n="文档 · 即将支持">文档 · 即将支持</button>
+            <button type="button" role="menuitem" data-kind="Docs" disabled data-i18n="文档 · 即将支持">文档 · 即将支持</button>
           </span>
           <span class="disabled-menu-option" tabindex="0" data-i18n-tip="报告长文即将支持，当前只生成幻灯片" data-tip="报告长文即将支持，当前只生成幻灯片" data-i18n-aria-label="报告长文即将支持，当前只生成幻灯片" aria-label="报告长文即将支持，当前只生成幻灯片">
-            <button type="button" data-kind="Report" disabled data-i18n="报告 · 即将支持">报告 · 即将支持</button>
+            <button type="button" role="menuitem" data-kind="Report" disabled data-i18n="报告 · 即将支持">报告 · 即将支持</button>
           </span>
         </div>
-        <div class="chip-menu" id="layout-menu" hidden>
+        <div class="chip-menu" id="layout-menu" role="menu" aria-labelledby="btn-layout" hidden>
           <span class="disabled-menu-option" tabindex="0" data-i18n-tip="自适应画布已禁用，当前请选择 16:9 或 4:3" data-tip="自适应画布已禁用，当前请选择 16:9 或 4:3" data-i18n-aria-label="自适应画布已禁用，当前请选择 16:9 或 4:3" aria-label="自适应画布已禁用，当前请选择 16:9 或 4:3">
-            <button type="button" data-layout="Adaptive" disabled data-i18n="自适应 · 暂不支持">自适应 · 暂不支持</button>
+            <button type="button" role="menuitem" data-layout="Adaptive" disabled data-i18n="自适应 · 暂不支持">自适应 · 暂不支持</button>
           </span>
-          <button type="button" data-layout="16:9">16:9</button>
-          <button type="button" data-layout="4:3">4:3</button>
+          <button type="button" role="menuitem" data-layout="16:9">16:9</button>
+          <button type="button" role="menuitem" data-layout="4:3">4:3</button>
         </div>
         <input type="file" id="attach-file" hidden multiple accept=".png,.jpg,.jpeg,.webp,.gif,.avif,.svg,.zip,.pptx,.potx,.thmx,.xlsx,.csv,.tsv,.pdf,.docx,.txt,.md,.json" />
         <div class="reference-row" id="attach-row"></div>
@@ -122,7 +122,7 @@
         <button type="button" id="btn-settings-back" data-i18n-title="返回" title="返回">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 18l-6-6 6-6"/></svg>
         </button>
-        <h1 data-i18n="设置">设置</h1>
+        <h1 id="settings-screen-title" tabindex="-1" data-i18n="设置">设置</h1>
       </header>
       <div class="settings-shell">
         <nav class="settings-nav" data-i18n-aria-label="设置分类" aria-label="设置分类">
@@ -294,7 +294,7 @@
       <div class="agent-thread" id="agent-thread"></div>
     </section>
 
-    <div class="modal-backdrop" id="attach-modal" hidden>
+    <dialog class="modal-backdrop" id="attach-modal" aria-labelledby="attach-modal-title" hidden>
       <div class="attach-modal modal-enter">
         <button type="button" class="modal-close" id="btn-attach-close" data-i18n-title="关闭" title="关闭" data-control="chrome.createhub.attach.close">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg>
@@ -306,7 +306,7 @@
             <path d="M28 28v16M20 36h16"/>
           </svg>
         </div>
-        <h2 data-i18n="把文件拖到这里上传">把文件拖到这里上传</h2>
+        <h2 id="attach-modal-title" data-i18n="把文件拖到这里上传">把文件拖到这里上传</h2>
         <!-- Both sentences are painted from public/attachment-limits.js at mount. -->
         <p id="attach-formats-note"></p>
         <p class="attach-capability-note"></p>
@@ -322,9 +322,9 @@
         </div>
         <div class="attach-list" id="attach-modal-list"></div>
       </div>
-    </div>
+    </dialog>
 
-    <div class="modal-backdrop attach-confirm-backdrop" id="attach-close-confirm" hidden role="dialog" aria-modal="true" aria-labelledby="attach-close-text">
+    <dialog class="modal-backdrop attach-confirm-backdrop" id="attach-close-confirm" aria-labelledby="attach-close-text" hidden>
       <div class="attach-confirm">
         <p id="attach-close-text"></p>
         <div class="attach-confirm-actions">
@@ -332,20 +332,20 @@
           <button type="button" id="btn-attach-confirm" data-control="chrome.createhub.attach.close.confirm" data-i18n="确认关闭">确认关闭</button>
         </div>
       </div>
-    </div>
+    </dialog>
 
-    <div class="modal-backdrop" id="dsh-goto-modal" hidden>
+    <dialog class="modal-backdrop" id="dsh-goto-modal" aria-labelledby="dsh-goto-title" hidden>
       <div class="goto-modal modal-enter">
-        <h2 data-i18n="前往 DSH 设置">前往 DSH 设置</h2>
+        <h2 id="dsh-goto-title" data-i18n="前往 DSH 设置">前往 DSH 设置</h2>
         <p data-i18n="模型接入等设置已由 DSH 统一管理。即将离开演示文稿打开 DSH 设置页，完成后会自动返回。">模型接入等设置已由 DSH 统一管理。即将离开演示文稿打开 DSH 设置页，完成后会自动返回。</p>
         <div class="goto-actions">
           <button type="button" class="settings-secondary" id="btn-goto-cancel" data-i18n="取消">取消</button>
           <button type="button" class="goto-primary" id="btn-goto-dsh" data-i18n="前往设置">前往设置</button>
         </div>
       </div>
-    </div>
+    </dialog>
 
-    <div class="chip-menu toast" id="toast" hidden></div>
+    <div class="chip-menu toast" id="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
     <script type="module" src="./diagnostics-boot.js"></script>
     <script type="module" src="./hub.js?v=20261001-i18n"></script>
   </body>

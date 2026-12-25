@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { FileText, Paperclip, Trash2, X } from "lucide-react";
 import { useAppStore } from "../store/app-store";
 import { formatBytes } from "../lib/download";
+import { ModalDialog } from "./ModalDialog";
 
 const DEMO_FILES = [
   {
@@ -83,134 +84,98 @@ export function AttachModal() {
     [addDemoReference],
   );
 
-  if (!open) return null;
-
   return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        className="modal-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="attach-title"
-      >
-        <div className="modal-header">
-          <h2 id="attach-title">Attach references</h2>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Close"
-            onClick={onClose}
-          >
-            <X size={18} />
+    <ModalDialog open={open} onClose={onClose} titleId="attach-title">
+      <div className="modal-header">
+        <h2 id="attach-title">Attach references</h2>
+        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+          <X size={18} />
+        </button>
+      </div>
+      <div className="modal-body">
+        <div
+          className="dropzone"
+          data-active={dragActive}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            setDragActive(true);
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragActive(true);
+          }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragActive(false);
+            const files = Array.from(e.dataTransfer.files);
+            files.forEach(addFileLike);
+          }}
+        >
+          <Paperclip size={28} strokeWidth={1.5} aria-hidden />
+          <p className="dropzone__title">Drop files here or browse</p>
+          <p className="dropzone__hint">PDF, DOC/DOCX, XLSX, PPT/PPTX, images, CSV, text</p>
+          <div style={{ marginTop: 14, display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+            <button type="button" className="btn-secondary" onClick={() => inputRef.current?.click()}>
+              Browse files
+            </button>
+            {DEMO_FILES.map((f) => (
+              <button key={f.name} type="button" className="btn-secondary" onClick={() => addDemoReference(f)}>
+                Demo: {f.name.split(".")[0]}
+              </button>
+            ))}
+          </div>
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            className="sr-only"
+            aria-label="File input"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              files.forEach(addFileLike);
+              e.target.value = "";
+            }}
+          />
+        </div>
+
+        {references.length > 0 ? (
+          <ul className="file-list" aria-label="Attached files">
+            {references.map((r) => (
+              <li key={r.id} className="file-row">
+                <FileText size={18} aria-hidden />
+                <div className="file-row__meta">
+                  <div className="file-row__name">{r.name}</div>
+                  <div className="file-row__sub">
+                    {r.mimeType ?? "file"}
+                    {r.sizeBytes != null ? ` · ${formatBytes(r.sizeBytes)}` : ""}
+                  </div>
+                  {(r.status === "uploading" || r.status === "parsing") && r.progress != null ? (
+                    <div className="progress-bar" aria-hidden>
+                      <span style={{ width: `${r.progress}%` }} />
+                    </div>
+                  ) : null}
+                </div>
+                <span className={`file-row__status file-row__status--${r.status}`}>{r.status}</span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Remove ${r.name}`}
+                  onClick={() => removeReference(r.id)}
+                >
+                  <Trash2 size={16} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <button type="button" className="btn-primary" onClick={onClose}>
+            Done
           </button>
         </div>
-        <div className="modal-body">
-          <div
-            className="dropzone"
-            data-active={dragActive}
-            onDragEnter={(e) => {
-              e.preventDefault();
-              setDragActive(true);
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragActive(true);
-            }}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragActive(false);
-              const files = Array.from(e.dataTransfer.files);
-              files.forEach(addFileLike);
-            }}
-          >
-            <Paperclip size={28} strokeWidth={1.5} aria-hidden />
-            <p className="dropzone__title">Drop files here or browse</p>
-            <p className="dropzone__hint">
-              PDF, DOC/DOCX, XLSX, PPT/PPTX, images, CSV, text
-            </p>
-            <div style={{ marginTop: 14, display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => inputRef.current?.click()}
-              >
-                Browse files
-              </button>
-              {DEMO_FILES.map((f) => (
-                <button
-                  key={f.name}
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => addDemoReference(f)}
-                >
-                  Demo: {f.name.split(".")[0]}
-                </button>
-              ))}
-            </div>
-            <input
-              ref={inputRef}
-              type="file"
-              multiple
-              className="sr-only"
-              aria-label="File input"
-              onChange={(e) => {
-                const files = Array.from(e.target.files ?? []);
-                files.forEach(addFileLike);
-                e.target.value = "";
-              }}
-            />
-          </div>
-
-          {references.length > 0 ? (
-            <ul className="file-list" aria-label="Attached files">
-              {references.map((r) => (
-                <li key={r.id} className="file-row">
-                  <FileText size={18} aria-hidden />
-                  <div className="file-row__meta">
-                    <div className="file-row__name">{r.name}</div>
-                    <div className="file-row__sub">
-                      {r.mimeType ?? "file"}
-                      {r.sizeBytes != null ? ` · ${formatBytes(r.sizeBytes)}` : ""}
-                    </div>
-                    {(r.status === "uploading" || r.status === "parsing") &&
-                    r.progress != null ? (
-                      <div className="progress-bar" aria-hidden>
-                        <span style={{ width: `${r.progress}%` }} />
-                      </div>
-                    ) : null}
-                  </div>
-                  <span
-                    className={`file-row__status file-row__status--${r.status}`}
-                  >
-                    {r.status}
-                  </span>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={`Remove ${r.name}`}
-                    onClick={() => removeReference(r.id)}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-
-          <div style={{ display: "flex", justifyContent: "flex-end" }}>
-            <button type="button" className="btn-primary" onClick={onClose}>
-              Done
-            </button>
-          </div>
-        </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

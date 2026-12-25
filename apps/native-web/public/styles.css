@@ -3853,12 +3853,14 @@ body.is-presenting #ctx-menu {
   display: none !important;
 }
 .chart-overlay {
-  position: absolute;
+  position: fixed;
   top: 72px;
   left: 50%;
   transform: translateX(-50%);
+  margin: 0;
   z-index: 15;
   background: var(--n-0);
+  color: inherit;
   border: 1px solid var(--n-150);
   border-radius: 11px;
   box-shadow: var(--shadow-float);
@@ -3866,6 +3868,9 @@ body.is-presenting #ctx-menu {
   min-width: 210px;
   max-width: min(640px, calc(100vw - 32px));
   overflow: hidden;
+}
+.chart-overlay::backdrop {
+  background: rgb(var(--shadow-rgb) / 0.16);
 }
 .chart-overlay[hidden] {
   display: none;
