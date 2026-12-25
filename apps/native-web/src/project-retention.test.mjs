@@ -25,6 +25,15 @@ function ageAll(projectRoot, days) {
   fs.utimesSync(projectRoot, at, at);
 }
 
+/** @param {string} target @param {number} days */
+function ageTree(target, days) {
+  if (fs.lstatSync(target).isDirectory()) {
+    for (const name of fs.readdirSync(target)) ageTree(path.join(target, name), days);
+  }
+  const at = new Date(now - days * DAY_MS);
+  fs.utimesSync(target, at, at);
+}
+
 const oldGen = writeProject("output/old-deck");
 const freshGen = writeProject("output/fresh-deck");
 const oldSlice = writeProject("output/dsh-slices/old-slice");
@@ -71,6 +80,7 @@ describe("stale project retention", () => {
 
     const readFileSpy = mock.method(fs.promises, "readFile");
     const readdirSpy = mock.method(fs.promises, "readdir");
+    const readdirSyncSpy = mock.method(fs, "readdirSync");
 
     let result;
     try {
@@ -78,6 +88,7 @@ describe("stale project retention", () => {
     } finally {
       readFileSpy.mock.restore();
       readdirSpy.mock.restore();
+      readdirSyncSpy.mock.restore();
     }
 
     assert.equal(result.skipped, false);
@@ -92,7 +103,9 @@ describe("stale project retention", () => {
 
     // Zero YAML manifest reads and zero recursive .versions/ walks.
     assert.equal(readFileSpy.mock.callCount(), 0);
-    const readdirPaths = readdirSpy.mock.calls.map((call) => String(call.arguments[0]));
+    const readdirPaths = [...readdirSpy.mock.calls, ...readdirSyncSpy.mock.calls].map((call) =>
+      String(call.arguments[0]),
+    );
     assert.equal(
       readdirPaths.some((p) => p.includes(".versions")),
       false,
@@ -104,6 +117,50 @@ describe("stale project retention", () => {
       remaining.some((p) => p.id === "old-deck" || p.id === "old-slice"),
       false,
     );
+  });
+
+  it("keeps a project whose pages, media or notes changed after its deck file", async () => {
+    for (const recent of ["pages/1.page", "media/photo.png", "_agent/notes/latest.json", ".versions/v2/deck.pptd"]) {
+      const { projectRoot } = writeProject("output/edited-inside");
+      const file = path.join(projectRoot, recent);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "x");
+      ageTree(projectRoot, 30);
+      // A new snapshot is noticed through the .versions directory, everything else through the file.
+      const touched = recent.startsWith(".versions") ? path.join(projectRoot, ".versions") : file;
+      fs.utimesSync(touched, new Date(now), new Date(now));
+
+      const kept = await sweepStaleProjects(workspaceRoot, { days: 7, now });
+      assert.deepEqual(kept, { deleted: [], errors: [], skipped: false }, recent);
+      assert.equal(fs.existsSync(file), true, recent);
+
+      ageTree(projectRoot, 30);
+      assert.deepEqual((await sweepStaleProjects(workspaceRoot, { days: 7, now })).deleted, ["edited-inside"]);
+    }
+  });
+
+  it("keeps a deck that is saved while the sweep is scanning", async () => {
+    const { projectRoot, manifestPath } = writeProject("output/saved-mid-sweep");
+    ageTree(projectRoot, 30);
+    const original = fs.promises.lstat;
+    let saved = false;
+    const lstat = mock.method(fs.promises, "lstat", async (/** @type {any[]} */ ...args) => {
+      const stat = await Reflect.apply(original, fs.promises, args);
+      if (String(args[0]) === manifestPath) {
+        fs.writeFileSync(manifestPath, "version: v2\ntitle: Just saved\npages: []\n");
+        saved = true;
+      }
+      return stat;
+    });
+    try {
+      const result = await sweepStaleProjects(workspaceRoot, { days: 7, now });
+      assert.equal(saved, true);
+      assert.deepEqual(result.deleted, []);
+      assert.match(fs.readFileSync(manifestPath, "utf8"), /Just saved/);
+    } finally {
+      lstat.mock.restore();
+      fs.rmSync(projectRoot, { recursive: true, force: true });
+    }
   });
 
   it("does nothing when retention is disabled", async () => {

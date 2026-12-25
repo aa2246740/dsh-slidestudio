@@ -17,10 +17,11 @@ export function createConcurrencyLimiter(maxConcurrency = DEFAULT_DISCOVERY_CONC
   /** @type {Array<() => void>} */
   const queue = [];
 
-  const next = () => {
-    active -= 1;
+  // A waiting task inherits the finished task's slot, so a caller arriving in between cannot exceed the limit.
+  const release = () => {
     const resume = queue.shift();
     if (resume) resume();
+    else active -= 1;
   };
 
   /**
@@ -33,12 +34,13 @@ export function createConcurrencyLimiter(maxConcurrency = DEFAULT_DISCOVERY_CONC
       await new Promise((resolve) => {
         queue.push(() => resolve(undefined));
       });
+    } else {
+      active += 1;
     }
-    active += 1;
     try {
       return await task();
     } finally {
-      next();
+      release();
     }
   };
 }
@@ -122,6 +124,27 @@ export async function dirSizeBytes(root, opts = {}) {
 }
 
 /**
+ * True when anything in the project changed at or after `cutoffMs`; the manifest alone misses page,
+ * media and note edits. Synchronous so a caller can delete right after without a save slipping in.
+ * Throws when part of the tree cannot be read, so a project that cannot be checked is kept.
+ * @param {string} projectRoot
+ * @param {number} cutoffMs
+ */
+export function projectChangedSince(projectRoot, cutoffMs) {
+  // Snapshots are immutable and adding one updates the .versions directory itself.
+  const versionsDir = path.join(projectRoot, ".versions");
+  const pending = [projectRoot];
+  for (let target = pending.pop(); target !== undefined; target = pending.pop()) {
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (stat.mtimeMs >= cutoffMs) return true;
+    if (!stat.isDirectory() || target === versionsDir) continue;
+    for (const name of fs.readdirSync(target)) pending.push(path.join(target, name));
+  }
+  return false;
+}
+
+/**
  * Safely stat a file without following symlinks on either parent or target.
  * @param {string} projectRoot
  * @param {<T>(task: () => Promise<T>) => Promise<T>} limiter
@@ -149,45 +172,54 @@ async function readConversationMtimeMs(projectRoot, limiter) {
 async function statManifests(projectRoot, manifests, limiter) {
   const primary = manifests.find((file) => file.name === "deck.pptd") || manifests[0];
   let maxMtimeMs = 0;
-  let primaryMtimeMs = 0;
+  let primarySignature = "";
 
   const stats = await Promise.all(
     manifests.map(async (manifest) => {
       try {
         const st = await limiter(() => fsp.lstat(path.join(projectRoot, manifest.name)));
-        if (!st.isFile() || st.isSymbolicLink()) return { name: manifest.name, mtimeMs: 0 };
-        return { name: manifest.name, mtimeMs: st.mtimeMs };
+        if (!st.isFile() || st.isSymbolicLink()) return { name: manifest.name, mtimeMs: 0, signature: "" };
+        // mtime alone misses rewrites within one clock tick and copies that preserve it.
+        const signature = [st.ino, st.size, st.mtimeMs, st.ctimeMs].join(":");
+        return { name: manifest.name, mtimeMs: st.mtimeMs, signature };
       } catch {
-        return { name: manifest.name, mtimeMs: 0 };
+        return { name: manifest.name, mtimeMs: 0, signature: "" };
       }
     }),
   );
 
   for (const item of stats) {
     if (item.mtimeMs > maxMtimeMs) maxMtimeMs = item.mtimeMs;
-    if (item.name === primary.name) primaryMtimeMs = item.mtimeMs;
+    if (item.name === primary.name) primarySignature = item.signature;
   }
 
-  return { primaryName: primary.name, primaryMtimeMs, maxMtimeMs };
+  return { primaryName: primary.name, primarySignature, maxMtimeMs };
 }
 
 /**
  * Parse title and pageCount from a project's primary `.pptd` manifest.
- * A malformed manifest remains visible so it can be recovered.
+ * A malformed manifest remains visible so it can be recovered; `readable` is false when the file
+ * could not be read at all, which says nothing about its content.
  * @param {string} projectRoot
  * @param {string} primaryName
  * @param {<T>(task: () => Promise<T>) => Promise<T>} limiter
  */
 async function readManifestMetadata(projectRoot, primaryName, limiter) {
+  let raw;
   try {
-    const raw = await limiter(() => fsp.readFile(path.join(projectRoot, primaryName), "utf8"));
+    raw = await limiter(() => fsp.readFile(path.join(projectRoot, primaryName), "utf8"));
+  } catch {
+    return { title: "", pageCount: 0, readable: false };
+  }
+  try {
     const deck = parseYaml(raw);
     return {
       title: typeof deck?.title === "string" ? deck.title : "",
       pageCount: Array.isArray(deck?.pages) ? deck.pages.length : 0,
+      readable: true,
     };
   } catch {
-    return { title: "", pageCount: 0 };
+    return { title: "", pageCount: 0, readable: true };
   }
 }
 
@@ -196,7 +228,7 @@ async function readManifestMetadata(projectRoot, primaryName, limiter) {
  *   dirMtimeMs: number,
  *   manifestMtimeMs: number,
  *   primaryManifestName: string,
- *   primaryManifestMtimeMs: number,
+ *   primaryManifestSignature: string,
  *   conversationMtimeMs: number,
  *   hasManifestMetadata: boolean,
  *   title: string,
@@ -206,6 +238,8 @@ async function readManifestMetadata(projectRoot, primaryName, limiter) {
  *   sizeComputedAt: number,
  * }} ProjectCacheEntry
  */
+
+/** @typedef {{ id: string, title: string, pageCount: number, path: string, group: string, updatedAt: number, sizeBytes: number }} DiscoveredProject */
 
 /**
  * Create an async, cached, coalesced project discovery service.
@@ -226,30 +260,23 @@ export function createProjectDiscovery(config) {
 
   /** @type {Map<string, ProjectCacheEntry>} */
   const projectCache = new Map();
-  /** @type {Map<string, Promise<Array<{ id: string, title: string, pageCount: number, path: string, group: string, updatedAt: number, sizeBytes: number }>>>} */
-  const inFlight = new Map();
-  let cacheGeneration = 0;
+  /** @type {Map<string, { running: Promise<DiscoveredProject[]>, next: Promise<DiscoveredProject[]> | null }>} */
+  const scans = new Map();
 
   /** @param {string} projectRoot */
   function invalidateProjectDiscoveryCache(projectRoot) {
-    if (projectRoot) {
-      projectCache.delete(path.resolve(projectRoot));
-    }
-    cacheGeneration += 1;
-    inFlight.clear();
+    projectCache.delete(path.resolve(projectRoot));
   }
 
   function clearProjectDiscoveryCache() {
     projectCache.clear();
-    cacheGeneration += 1;
-    inFlight.clear();
   }
 
   /**
    * @param {string} projectRoot
    * @param {ProjectCacheEntry | undefined} cached
    * @param {number} dirMtimeMs
-   * @param {{ primaryName: string, primaryMtimeMs: number }} manifestInfo
+   * @param {{ primaryName: string, primarySignature: string }} manifestInfo
    * @param {{ includeManifestMetadata: boolean, limiter: <T>(task: () => Promise<T>) => Promise<T> }} ctx
    */
   async function resolveProjectMetadata(projectRoot, cached, dirMtimeMs, manifestInfo, ctx) {
@@ -258,7 +285,8 @@ export function createProjectDiscovery(config) {
       cached.hasManifestMetadata &&
       cached.dirMtimeMs === dirMtimeMs &&
       cached.primaryManifestName === manifestInfo.primaryName &&
-      cached.primaryManifestMtimeMs === manifestInfo.primaryMtimeMs
+      manifestInfo.primarySignature &&
+      cached.primaryManifestSignature === manifestInfo.primarySignature
     ) {
       return { title: cached.title, pageCount: cached.pageCount, hasManifestMetadata: true };
     }
@@ -266,7 +294,7 @@ export function createProjectDiscovery(config) {
       return { title: "", pageCount: 0, hasManifestMetadata: false };
     }
     const meta = await readManifestMetadata(projectRoot, manifestInfo.primaryName, ctx.limiter);
-    return { title: meta.title, pageCount: meta.pageCount, hasManifestMetadata: true };
+    return { title: meta.title, pageCount: meta.pageCount, hasManifestMetadata: meta.readable };
   }
 
   /**
@@ -341,7 +369,7 @@ export function createProjectDiscovery(config) {
       dirMtimeMs,
       manifestMtimeMs: manifestInfo.maxMtimeMs,
       primaryManifestName: manifestInfo.primaryName,
-      primaryManifestMtimeMs: manifestInfo.primaryMtimeMs,
+      primaryManifestSignature: manifestInfo.primarySignature,
       conversationMtimeMs,
       hasManifestMetadata: meta.hasManifestMetadata,
       title: meta.title,
@@ -406,6 +434,12 @@ export function createProjectDiscovery(config) {
 
     const ctx = { includeSize, includeManifestMetadata, sizeTtlMs, concurrency, limiter };
     const results = await mapBounded(candidates, concurrency, (candidate) => inspectProject(candidate, ctx));
+
+    const scannedRoots = new Set(scanRoots.map(({ root }) => path.resolve(root)));
+    const present = new Set(candidates.map(({ root, name }) => path.resolve(root, name)));
+    for (const cachedRoot of projectCache.keys()) {
+      if (scannedRoots.has(path.dirname(cachedRoot)) && !present.has(cachedRoot)) projectCache.delete(cachedRoot);
+    }
     return results.filter((project) => project !== null);
   }
 
@@ -421,17 +455,25 @@ export function createProjectDiscovery(config) {
   function discoverProjects(workspaceRoot = dataRoot, opts = {}) {
     const includeSize = opts.includeSize !== false;
     const includeManifestMetadata = opts.includeManifestMetadata !== false;
-    const key = `${cacheGeneration}|${path.resolve(workspaceRoot)}|s=${includeSize ? 1 : 0}|m=${includeManifestMetadata ? 1 : 0}`;
-    const existing = inFlight.get(key);
-    if (existing) return existing;
+    const key = JSON.stringify([path.resolve(workspaceRoot), includeSize, includeManifestMetadata, opts.sizeTtlMs]);
 
-    const promise = scanWorkspace(workspaceRoot, opts).finally(() => {
-      if (inFlight.get(key) === promise) {
-        inFlight.delete(key);
-      }
-    });
-    inFlight.set(key, promise);
-    return promise;
+    const startScan = () => {
+      /** @type {{ running: Promise<DiscoveredProject[]>, next: Promise<DiscoveredProject[]> | null }} */
+      const scan = { running: scanWorkspace(workspaceRoot, opts), next: null };
+      scans.set(key, scan);
+      const settle = () => {
+        if (scans.get(key) === scan && !scan.next) scans.delete(key);
+      };
+      scan.running.then(settle, settle);
+      return scan.running;
+    };
+
+    const current = scans.get(key);
+    if (!current) return startScan();
+    // The running scan may already be past a project that changed before this call, so late callers
+    // share one follow-up scan instead of joining it.
+    current.next ??= current.running.then(startScan, startScan);
+    return current.next;
   }
 
   return {

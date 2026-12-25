@@ -30,11 +30,12 @@ import {
 } from "./review-ai-lock-recovery.mjs";
 import { releaseRestartedReviewBatch } from "./review-batch-restart-release.mjs";
 import { advanceProjectCommitSeq, projectCommitStamp as commitStamp, syncProjectCommitSeq } from "./project-commit-clock.mjs";
-import { createProjectDiscovery } from "./project-discovery.mjs";
+import { createProjectDiscovery, projectChangedSince } from "./project-discovery.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
@@ -2153,8 +2154,8 @@ function retentionDaysFromEnv(env = process.env, flags = FLAGS) {
 }
 
 /**
- * Delete generated projects (output/ only, never fixtures) whose newest
- * .pptd/directory mtime is older than `days`. Whole directory goes, including
+ * Delete generated projects (output/ only, never fixtures) in which nothing
+ * (deck, pages, media, notes) changed within `days`. Whole directory goes, including
  * _agent rasters and exported pptx, so server disk stays bounded.
  */
 async function sweepStaleProjects(workspaceRoot = DATA_ROOT, opts = {}) {
@@ -2178,15 +2179,18 @@ async function sweepStaleProjects(workspaceRoot = DATA_ROOT, opts = {}) {
     includeManifestMetadata: false,
   });
   for (const project of discovered.filter((item) => item.group === "generated" && item.updatedAt < cutoff)) {
+    await yieldToEventLoop();
+    // From here to rmSync nothing awaits, so a request cannot open or save this project halfway.
     try {
       const abs = path.resolve(project.path);
-      const stat = await fs.promises.lstat(abs);
+      const stat = fs.lstatSync(abs);
       if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
-      const real = await fs.promises.realpath(abs);
+      const real = fs.realpathSync(abs);
       if (real !== outputReal && !real.startsWith(outputReal + path.sep)) continue;
-      const files = await fs.promises.readdir(abs, { withFileTypes: true });
+      const files = fs.readdirSync(abs, { withFileTypes: true });
       if (!files.some((file) => file.isFile() && file.name.endsWith(".pptd"))) continue;
-      await fs.promises.rm(abs, { recursive: true, force: true });
+      if (projectChangedSince(abs, cutoff)) continue;
+      fs.rmSync(abs, { recursive: true, force: true });
       invalidateProjectDiscoveryCache(abs);
       deleted.push(project.id);
     } catch (error) {

@@ -36,7 +36,7 @@ fs.symlinkSync(path.join(outside, "deck.pptd"), path.join(linkedManifest, "deck.
 fs.symlinkSync(path.join(outside, "big.bin"), path.join(slice, "linked-big.bin"));
 
 const { clearProjectDiscoveryCache, deleteProject, discoverProjects } = await import("./server.mjs");
-const { createProjectDiscovery, dirSizeBytes } = await import("./project-discovery.mjs");
+const { createConcurrencyLimiter, createProjectDiscovery, dirSizeBytes } = await import("./project-discovery.mjs");
 
 after(() => {
   fs.rmSync(workspaceRoot, { recursive: true, force: true });
@@ -170,6 +170,118 @@ describe("native project discovery", () => {
       assert.equal(manifestReads, 3);
     } finally {
       readFileSpy.mock.restore();
+    }
+  });
+
+  it("notices a rewrite that keeps the manifest mtime", async () => {
+    const root = writeProject("output/dsh-slices/same-mtime-deck", "deck.pptd", "title: One\npages: []\n");
+    const manifest = path.join(root, "deck.pptd");
+    const pinned = new Date(Date.now() - 60_000);
+    const titleOf = async () => (await discoverProjects(workspaceRoot)).find((p) => p.path === root)?.title;
+    try {
+      fs.utimesSync(manifest, pinned, pinned);
+      assert.equal(await titleOf(), "One");
+      fs.writeFileSync(manifest, "title: Two\npages: []\n");
+      fs.utimesSync(manifest, pinned, pinned);
+      assert.equal(await titleOf(), "Two");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("retries a manifest that could not be read instead of caching a blank title", async () => {
+    clearProjectDiscoveryCache();
+    const readFile = mock.method(fs.promises, "readFile", async () => {
+      throw Object.assign(new Error("too many open files"), { code: "EMFILE" });
+    });
+    try {
+      assert.equal((await discoverProjects(workspaceRoot)).length, 3, "unreadable projects stay listed");
+    } finally {
+      readFile.mock.restore();
+    }
+    assert.deepEqual(
+      (await discoverProjects(workspaceRoot)).map((p) => p.title),
+      ["Demo", "Demo", "Demo"],
+    );
+  });
+
+  it("shows a project created while another request is still scanning", async () => {
+    clearProjectDiscoveryCache();
+    const original = fs.promises.readFile;
+    let reached = () => {};
+    let proceed = () => {};
+    const scanning = new Promise((resolve) => (reached = () => resolve(undefined)));
+    const gate = new Promise((resolve) => (proceed = () => resolve(undefined)));
+    const readFile = mock.method(fs.promises, "readFile", async (/** @type {[string, "utf8"]} */ ...args) => {
+      reached();
+      await gate;
+      return original(...args);
+    });
+    let created = "";
+    try {
+      const early = discoverProjects(workspaceRoot);
+      await scanning;
+      created = writeProject("output/dsh-slices/created-mid-scan");
+      const late = discoverProjects(workspaceRoot);
+      const later = discoverProjects(workspaceRoot);
+      proceed();
+      await early;
+      assert.ok((await late).some((p) => p.id === "created-mid-scan"));
+      assert.strictEqual(await late, await later, "late callers share one follow-up scan");
+    } finally {
+      proceed();
+      readFile.mock.restore();
+      if (created) fs.rmSync(created, { recursive: true, force: true });
+    }
+  });
+
+  it("handles empty workspaces and projects that vanish or cannot be read mid-scan", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "openslides-vanish-"));
+    const discovery = createProjectDiscovery({ dataRoot: root, repoRoot: root });
+    try {
+      assert.deepEqual(await discovery.discoverProjects(), []);
+      for (let i = 0; i < 40; i++) {
+        fs.mkdirSync(path.join(root, "output", `deck-${i}`), { recursive: true });
+        fs.writeFileSync(path.join(root, "output", `deck-${i}`, "deck.pptd"), `title: D${i}\npages: []\n`);
+      }
+      const original = fs.promises.readdir;
+      const readdir = mock.method(fs.promises, "readdir", async (/** @type {any[]} */ ...args) => {
+        const name = path.basename(String(args[0]));
+        if (name === "deck-3") throw Object.assign(new Error("denied"), { code: "EACCES" });
+        if (name === "deck-7") fs.rmSync(String(args[0]), { recursive: true, force: true });
+        return Reflect.apply(original, fs.promises, args);
+      });
+      try {
+        const ids = (await discovery.discoverProjects()).map((p) => p.id);
+        assert.equal(ids.length, 38);
+        assert.equal(ids.includes("deck-3") || ids.includes("deck-7"), false);
+      } finally {
+        readdir.mock.restore();
+      }
+      assert.equal((await discovery.discoverProjects()).length, 39);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("never runs more tasks than the limit when a caller arrives as a slot frees up", async () => {
+    for (let delay = 0; delay < 8; delay++) {
+      const run = createConcurrencyLimiter(1);
+      let active = 0;
+      let peak = 0;
+      const task = async () => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setImmediate(resolve));
+        active -= 1;
+      };
+      let finish = () => {};
+      const first = run(() => new Promise((resolve) => (finish = () => resolve(undefined))));
+      const queued = run(task);
+      finish();
+      for (let tick = 0; tick < delay; tick++) await Promise.resolve();
+      await Promise.all([first, queued, run(task)]);
+      assert.equal(peak, 1, `microtask delay ${delay}`);
     }
   });
 
