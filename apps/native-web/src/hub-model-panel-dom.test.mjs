@@ -219,17 +219,13 @@ test("Hub keeps an opened model panel, groups usable models and preserves exact 
       ["test", "vendor/vision"],
     );
     await page.locator("#capability-row li").first().focus();
-    await page.waitForFunction(() => document.querySelector("#capability-row li")?.getAttribute("data-tip"));
-    assert.match((await page.locator("#capability-row li").first().getAttribute("aria-label")) ?? "", /看图/);
-    // First Escape dismisses the open tooltip without closing the panel or moving focus (WCAG 2.2 SC 1.4.13).
-    await page.waitForFunction(() => {
-      const tip = document.getElementById("ui-tooltip");
-      return Boolean(tip && !tip.hidden);
-    });
+    await page.waitForSelector("#ui-tooltip:not([hidden])");
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#ui-tooltip").isHidden(), true);
     assert.equal(await page.locator("#pi-panel").isVisible(), true);
-    // Second Escape closes the model panel and restores focus to #btn-model.
+    assert.equal(await page.locator("#capability-row li:focus").count(), 1);
+    await page.waitForFunction(() => document.querySelector("#capability-row li")?.getAttribute("data-tip"));
+    assert.match((await page.locator("#capability-row li").first().getAttribute("aria-label")) ?? "", /看图/);
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#pi-panel").isHidden(), true);
     assert.equal(await page.evaluate(() => document.activeElement?.id), "btn-model");

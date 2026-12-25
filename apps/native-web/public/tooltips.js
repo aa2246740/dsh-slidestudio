@@ -2,66 +2,42 @@ const TOOLTIP_ID = "ui-tooltip";
 const SHOW_DELAY_MS = 320;
 const HIDE_DELAY_MS = 120;
 const EDGE_GAP = 8;
+const GAP = 10;
 
-function moveTitleToDataTip(element) {
+/** @param {Node} element */
+function prepareTooltipAnchor(element) {
   if (!(element instanceof Element)) return;
   const title = element.getAttribute("title")?.trim();
-  if (!title) return;
-  element.dataset.tip = title;
-  element.removeAttribute("title");
-  if (!element.getAttribute("aria-label") && !element.textContent?.trim()) {
-    element.setAttribute("aria-label", title);
+  if (title) {
+    element.setAttribute("data-tip", title);
+    element.removeAttribute("title");
+    if (!element.getAttribute("aria-label") && !element.textContent?.trim()) {
+      element.setAttribute("aria-label", title);
+    }
+    return;
   }
-}
-
-function promoteAccessibleLabelToTip(element) {
-  if (!(element instanceof Element)) return;
-  if (element.dataset.tip?.trim()) return;
+  if (element.getAttribute("data-tip")?.trim()) return;
   const label = element.getAttribute("aria-label")?.trim();
   if (!label) return;
   const iconOnly =
     element.matches("button, [role='button']") &&
     !element.textContent?.trim() &&
     Boolean(element.querySelector("svg, img, i"));
-  if (iconOnly) element.dataset.tip = label;
+  if (iconOnly) element.setAttribute("data-tip", label);
 }
 
-function prepareTooltipAnchor(element) {
-  moveTitleToDataTip(element);
-  promoteAccessibleLabelToTip(element);
-}
-
+/** @param {Node} root */
 function scanTooltipAnchors(root) {
-  if (root instanceof Element) prepareTooltipAnchor(root);
-  root.querySelectorAll?.("[title], [aria-label]").forEach(prepareTooltipAnchor);
+  if (!(root instanceof Element || root instanceof Document)) return;
+  prepareTooltipAnchor(root);
+  root.querySelectorAll("[title], [aria-label]").forEach(prepareTooltipAnchor);
 }
 
+/** @param {EventTarget | null} target */
 function tooltipAnchor(target) {
   return target instanceof Element ? target.closest("[data-tip]") : null;
 }
 
-/**
- * @param {Node | null} container
- * @param {EventTarget | null} target
- * @returns {boolean}
- */
-function isWithin(container, target) {
-  return Boolean(container && target instanceof Node && container.contains(target));
-}
-
-/**
- * @param {Event} event
- * @returns {EventTarget | null}
- */
-function relatedEventTarget(event) {
-  return event instanceof MouseEvent ? event.relatedTarget : null;
-}
-
-/**
- * Install one Kimi-aligned tooltip layer for static and dynamically-created controls.
- * Native `title` bubbles are moved to `data-tip`, so all controls share the same
- * delay, paint, placement, focus behavior, and accessible description.
- */
 export function installTooltips(root = document) {
   if (document.getElementById(TOOLTIP_ID)) return;
 
@@ -72,183 +48,130 @@ export function installTooltips(root = document) {
   tooltip.hidden = true;
   document.body.append(tooltip);
 
+  /** @type {Element | null} */
   let active = null;
   let timer = 0;
   let hideTimer = 0;
-  const boundAnchors = new WeakSet();
-
-  const cancelHide = () => {
-    window.clearTimeout(hideTimer);
-    hideTimer = 0;
-  };
+  let zone = new DOMRect();
 
   const hide = () => {
+    if (!active) return;
     window.clearTimeout(timer);
-    timer = 0;
-    cancelHide();
-    if (active?.getAttribute("aria-describedby") === TOOLTIP_ID) {
+    window.clearTimeout(hideTimer);
+    hideTimer = 0;
+    if (active.getAttribute("aria-describedby") === TOOLTIP_ID) {
       active.removeAttribute("aria-describedby");
     }
     active = null;
     tooltip.hidden = true;
+    if (tooltip.parentElement !== document.body) document.body.append(tooltip);
     tooltip.textContent = "";
   };
 
-  const scheduleHide = () => {
-    window.clearTimeout(timer);
-    timer = 0;
-    if (!active || tooltip.hidden) {
-      hide();
-      return;
-    }
-    cancelHide();
-    hideTimer = window.setTimeout(hide, HIDE_DELAY_MS);
-  };
-
+  /** @param {Element} anchor */
   const place = (anchor) => {
     const anchorBox = anchor.getBoundingClientRect();
     const tipBox = tooltip.getBoundingClientRect();
-    const prefersAbove = Boolean(anchor.closest(".insert-pill, .ctx-bar"));
+    const prefersAbove = anchor.closest(".insert-pill, .ctx-bar");
     const roomAbove = anchorBox.top >= tipBox.height + 14;
     const roomBelow = innerHeight - anchorBox.bottom >= tipBox.height + 14;
-    const side =
-      prefersAbove && roomAbove ? "top" : !prefersAbove && roomBelow ? "bottom" : roomAbove ? "top" : "bottom";
+    const above = roomAbove && (prefersAbove || !roomBelow);
     const center = anchorBox.left + anchorBox.width / 2;
     const left = Math.min(innerWidth - tipBox.width - EDGE_GAP, Math.max(EDGE_GAP, center - tipBox.width / 2));
-    const top = side === "top" ? anchorBox.top - tipBox.height - 10 : anchorBox.bottom + 10;
+    const top = above ? anchorBox.top - tipBox.height - GAP : anchorBox.bottom + GAP;
     const arrowX = Math.min(tipBox.width - 10, Math.max(10, center - left));
-    tooltip.dataset.side = side;
+    // Include the gap without putting a click-intercepting layer over adjacent buttons.
+    zone = new DOMRect(
+      Math.round(left),
+      above ? Math.floor(top) : anchorBox.bottom,
+      tipBox.width,
+      Math.ceil(tipBox.height) + GAP + 1,
+    );
+    tooltip.dataset.side = above ? "top" : "bottom";
     tooltip.style.left = `${Math.round(left)}px`;
     tooltip.style.top = `${Math.round(top)}px`;
     tooltip.style.setProperty("--tooltip-arrow-x", `${Math.round(arrowX)}px`);
   };
 
+  const unavailable = () =>
+    !active?.isConnected ||
+    active.closest('[hidden],[aria-hidden="true"]') ||
+    active.getAttribute("aria-expanded") === "true";
+  const render = () => {
+    const text = active?.getAttribute("data-tip")?.trim();
+    if (!active || !text || unavailable()) return hide();
+    const dialog = active.closest("dialog[open]");
+    if (dialog && tooltip.parentElement !== dialog) dialog.append(tooltip);
+    tooltip.textContent = text;
+    tooltip.hidden = false;
+    if (!active.hasAttribute("aria-describedby")) active.setAttribute("aria-describedby", TOOLTIP_ID);
+    place(active);
+  };
+
+  /** @param {Element} anchor */
   const show = (anchor, immediate = false) => {
-    const text = anchor.dataset.tip?.trim();
-    if (!text || anchor.hidden || anchor.getAttribute("aria-hidden") === "true") return;
-    // A control whose own menu/dialog is open must not cover that popup.
-    if (anchor.getAttribute("aria-expanded") === "true") return;
-    cancelHide();
-    if (active && active !== anchor) hide();
-    window.clearTimeout(timer);
-    timer = window.setTimeout(
-      () => {
-        if (!anchor.isConnected || anchor.getAttribute("aria-expanded") === "true") return;
-        if (active && active !== anchor && active.getAttribute("aria-describedby") === TOOLTIP_ID) {
-          active.removeAttribute("aria-describedby");
-        }
-        active = anchor;
-        tooltip.textContent = text;
-        tooltip.hidden = false;
-        anchor.setAttribute("aria-describedby", TOOLTIP_ID);
-        place(anchor);
-      },
-      immediate ? 0 : SHOW_DELAY_MS,
-    );
-  };
-
-  const bindAnchor = (anchor) => {
-    if (!(anchor instanceof Element) || boundAnchors.has(anchor)) return;
-    boundAnchors.add(anchor);
-    anchor.addEventListener("mouseenter", () => {
-      cancelHide();
-      if (anchor !== active) show(anchor, anchor.matches(".disabled-menu-option"));
-    });
-    anchor.addEventListener("mouseleave", (event) => {
-      if (isWithin(tooltip, relatedEventTarget(event))) {
-        cancelHide();
-        return;
-      }
-      scheduleHide();
-    });
-  };
-
-  const bindTree = (tree) => {
-    if (tree instanceof Element && tree.matches("[data-tip]")) bindAnchor(tree);
-    tree.querySelectorAll?.("[data-tip]").forEach(bindAnchor);
+    hide();
+    active = anchor;
+    if (immediate || anchor.matches(".disabled-menu-option")) render();
+    else timer = window.setTimeout(render, SHOW_DELAY_MS);
   };
 
   scanTooltipAnchors(root);
-  bindTree(root);
   const observer = new MutationObserver((records) => {
     for (const record of records) {
       if (record.type === "attributes") {
         prepareTooltipAnchor(record.target);
-        bindAnchor(record.target);
-        // Send/stop changes can happen while the pointer remains on a control.
-        if (record.target === active) show(active, true);
+        if (record.target === active && !tooltip.hidden) render();
       }
-      for (const node of record.addedNodes) {
-        scanTooltipAnchors(node);
-        bindTree(node);
-      }
+      record.addedNodes.forEach(scanTooltipAnchors);
     }
+    if (active && unavailable()) hide();
   });
   observer.observe(root, {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ["title", "aria-label"],
+    attributeFilter: ["title", "aria-label", "data-tip", "hidden", "aria-hidden", "aria-expanded"],
   });
 
-  tooltip.addEventListener("pointerenter", cancelHide);
-  tooltip.addEventListener("mouseenter", cancelHide);
-  tooltip.addEventListener("pointerleave", (event) => {
-    if (isWithin(active, relatedEventTarget(event))) {
-      cancelHide();
-      return;
-    }
-    scheduleHide();
-  });
-
-  root.addEventListener("pointerover", (event) => {
+  /** @param {PointerEvent} event */
+  const hover = (event) => {
+    if (event.type === "pointermove" && tooltip.hidden) return;
     const anchor = tooltipAnchor(event.target);
-    if (!anchor) return;
-    if (anchor === active) {
-      cancelHide();
+    const { clientX: x, clientY: y } = event;
+    if (
+      anchor === active ||
+      (!tooltip.hidden && x >= zone.left && x <= zone.right && y >= zone.top && y <= zone.bottom)
+    ) {
+      window.clearTimeout(hideTimer);
+      hideTimer = 0;
       return;
     }
-    show(anchor, anchor.matches(".disabled-menu-option"));
-  });
+    if (anchor && !(event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget))) show(anchor);
+    else if (active && !hideTimer && !active.matches(":focus-visible"))
+      hideTimer = window.setTimeout(hide, HIDE_DELAY_MS);
+  };
+  root.addEventListener("pointerover", hover);
+  root.addEventListener("pointermove", hover);
   root.addEventListener("pointerout", (event) => {
-    const anchor = tooltipAnchor(event.target);
-    if (!anchor || anchor.contains(event.relatedTarget)) return;
-    if (isWithin(tooltip, relatedEventTarget(event))) {
-      cancelHide();
-      return;
-    }
-    scheduleHide();
+    if (!(event.relatedTarget instanceof Node) || (tooltip.hidden && !active?.contains(event.relatedTarget))) hide();
   });
   root.addEventListener("focusin", (event) => {
     const anchor = tooltipAnchor(event.target);
-    // Keyboard focus shows the tip at once; the focus a click leaves behind does
-    // not, otherwise the tip re-opens over the menu that click just opened.
     if (anchor && event.target instanceof Element && event.target.matches(":focus-visible")) show(anchor, true);
   });
   root.addEventListener("focusout", (event) => {
-    const anchor = tooltipAnchor(event.target);
-    if (anchor && !anchor.contains(event.relatedTarget)) hide();
+    if (active && active === tooltipAnchor(event.target) && active !== tooltipAnchor(event.relatedTarget)) hide();
   });
-  root.addEventListener(
-    "pointerdown",
-    (event) => {
-      if (isWithin(tooltip, event.target)) return;
-      hide();
-    },
-    true,
-  );
+  root.addEventListener("pointerdown", hide, true);
   window.addEventListener(
     "keydown",
     (event) => {
-      if (event.key !== "Escape") return;
-      if (tooltip.hidden) {
-        window.clearTimeout(timer);
-        timer = 0;
-        return;
+      if (event.key !== "Escape" || event.isComposing) return;
+      if (!tooltip.hidden) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
       }
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
       hide();
     },
     true,
@@ -267,4 +190,5 @@ export function installTooltips(root = document) {
     true,
   );
   window.addEventListener("resize", hide);
+  window.addEventListener("blur", hide);
 }

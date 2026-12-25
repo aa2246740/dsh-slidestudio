@@ -110,6 +110,7 @@ test("tooltips stay hoverable across the 10px gap and dismiss on Escape without 
       waitUntil: "domcontentloaded",
     });
     await page.locator('#slide .el[data-id="shape-1"]').waitFor();
+    await page.locator("#workspace-cover").waitFor({ state: "hidden" });
 
     // 1. Hover a [data-tip] trigger, cross the 10px gap onto #ui-tooltip, and verify persistence.
     const trigger = page.locator("#btn-fs");
@@ -119,43 +120,50 @@ test("tooltips stay hoverable across the 10px gap and dismiss on Escape without 
     const tip = page.locator("#ui-tooltip");
     await tip.waitFor({ state: "visible", timeout: 2000 });
 
-    const tipStyle = await tip.evaluate(
-      /** @param {HTMLElement} node */ (node) => {
-        const style = getComputedStyle(node);
-        const bridge = getComputedStyle(node, "::before");
-        return {
-          pointerEvents: style.pointerEvents,
-          bridgeHeight: bridge.height,
-          side: node.dataset.side || "",
-        };
-      },
-    );
-    assert.equal(tipStyle.pointerEvents, "auto");
-    assert.equal(tipStyle.bridgeHeight, "10px");
+    const originalTip = await trigger.getAttribute("data-tip");
+    assert.ok(originalTip);
+    assert.equal(await tip.textContent(), originalTip);
 
     const tipBox = await tip.boundingBox();
     assert.ok(tipBox, "Expected #ui-tooltip bounding box");
     const gapMidY =
-      tipStyle.side === "bottom"
+      (await tip.getAttribute("data-side")) === "bottom"
         ? triggerBox.y + triggerBox.height + (tipBox.y - (triggerBox.y + triggerBox.height)) / 2
         : tipBox.y + tipBox.height + (triggerBox.y - (tipBox.y + tipBox.height)) / 2;
 
     // Cross the 10px gap onto the tooltip box.
     await page.mouse.move(tipBox.x + tipBox.width / 2, gapMidY, { steps: 3 });
-    await page.waitForTimeout(60);
+    await page.waitForTimeout(180);
+    assert.equal(await tip.textContent(), originalTip);
     await page.mouse.move(tipBox.x + tipBox.width / 2, tipBox.y + tipBox.height / 2, { steps: 3 });
     await page.waitForTimeout(260);
     assert.equal(await tip.isVisible(), true, "Tooltip must remain visible while hovered");
+    assert.equal(await tip.textContent(), originalTip, "A covered button must not replace the tip");
+    assert.equal(await trigger.getAttribute("aria-describedby"), "ui-tooltip");
 
     // Return to the trigger and confirm it stays open.
     await page.mouse.move(triggerBox.x + triggerBox.width / 2, triggerBox.y + triggerBox.height / 2, { steps: 3 });
     await page.waitForTimeout(200);
     assert.equal(await tip.isVisible(), true, "Tooltip must remain visible when returning to anchor");
 
-    // Move away from both anchor and tooltip; dismissal should complete after the 120ms delay.
+    await page.mouse.move(1450, -10);
+    assert.equal(await tip.isHidden(), true, "Leaving the viewport dismisses the tip without another move");
+    assert.equal(await trigger.getAttribute("aria-describedby"), null);
+    await trigger.hover();
+    await tip.waitFor({ state: "visible" });
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    assert.equal(await tip.isHidden(), true);
+    await page.mouse.move(8, 8);
+    await trigger.hover();
+    await tip.waitFor({ state: "visible" });
     await page.mouse.move(8, 8);
     await page.waitForTimeout(250);
     assert.equal(await tip.isVisible(), false, "Tooltip must hide after leaving both anchor and tooltip");
+
+    await trigger.hover();
+    await page.mouse.move(1450, -10);
+    await page.waitForTimeout(380);
+    assert.equal(await tip.isHidden(), true, "The pending show must be cancelled too");
 
     // 2. Escape dismisses open tooltip without moving focus or closing an open popover.
     await page.locator('button[data-insert="table"]').click();
@@ -180,6 +188,67 @@ test("tooltips stay hoverable across the 10px gap and dismiss on Escape without 
     // Pressing Escape a second time (with tooltip already closed) closes the popover normally.
     await page.keyboard.press("Escape");
     await tablePop.waitFor({ state: "hidden" });
+
+    // Keep focus on the trigger so only the expanded state, not blur, can dismiss the tip.
+    await page.evaluate(() => {
+      const probe = document.createElement("button");
+      probe.id = "tip-probe";
+      probe.title = "探针提示";
+      probe.setAttribute("aria-describedby", "existing-help");
+      probe.onclick = () => probe.setAttribute("aria-expanded", "true");
+      probe.style.cssText = "position:fixed;left:0;bottom:0;width:64px;height:32px;z-index:4000";
+      document.body.append(probe);
+    });
+    const probe = page.locator("#tip-probe");
+    await probe.focus();
+    await tip.waitFor({ state: "visible", timeout: 2000 });
+    assert.equal(await tip.getAttribute("data-side"), "top");
+    await page.keyboard.press("Tab");
+    assert.equal(await tip.isHidden(), true);
+    await probe.focus();
+    await tip.waitFor({ state: "visible", timeout: 2000 });
+    await page.keyboard.press("Enter");
+    assert.equal(await probe.getAttribute("aria-expanded"), "true");
+    assert.equal(await tip.isHidden(), true);
+    assert.equal(await probe.getAttribute("aria-describedby"), "existing-help");
+    await probe.evaluate((/** @type {HTMLElement} */ button) => {
+      button.blur();
+      button.removeAttribute("aria-expanded");
+    });
+    await probe.hover();
+    await tip.waitFor({ state: "visible", timeout: 2000 });
+    const above = await tip.boundingBox();
+    assert.ok(above && above.x >= 8);
+    await page.mouse.move(above.x + 10, above.y + 5, { steps: 8 });
+    await page.waitForTimeout(200);
+    assert.equal(await tip.textContent(), "探针提示");
+    await page.evaluate(() => document.getElementById("tip-probe")?.remove());
+    assert.equal(await tip.isHidden(), true);
+
+    await page.locator("#btn-export").click();
+    const exportDialog = page.locator("#export-dialog[open]");
+    await exportDialog.waitFor();
+    const format = page.locator("#export-pptx");
+    await format.evaluate((/** @type {HTMLElement} */ node) => (node.title = "PPTX"));
+    await format.hover();
+    await tip.waitFor({ state: "visible", timeout: 2000 });
+    assert.equal(
+      await tip.evaluate((/** @type {HTMLElement} */ node) => {
+        // Hit-test the paint order without the tooltip's usual click-through style.
+        const r = node.getBoundingClientRect();
+        node.style.pointerEvents = "auto";
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        node.style.pointerEvents = "";
+        return hit === node;
+      }),
+      true,
+      "A tooltip behind the modal would consume Escape invisibly",
+    );
+    await page.keyboard.press("Escape");
+    assert.equal(await tip.isHidden(), true);
+    assert.equal(await exportDialog.isVisible(), true);
+    await page.keyboard.press("Escape");
+    await exportDialog.waitFor({ state: "hidden" });
 
     // 3. Verify all six control groups measure >= 24x24 CSS px with no overlap or clipping.
     const targetMinToken = await page.evaluate(() =>
@@ -251,9 +320,9 @@ test("tooltips stay hoverable across the 10px gap and dismiss on Escape without 
     // 3b. .ctx-chip and .ctx-swatch (select shape -> open fill popover)
     await page.locator('#slide .el[data-id="shape-1"]').click();
     await page.locator("#pop-fill .ctx-chip").waitFor({ state: "visible" });
-    const chipMetrics = await measureGroup("#pop-fill .ctx-chip", "#pop-fill");
+    const chipMetrics = await measureGroup("#pop-fill > button, #pop-fill .ctx-chip", "#pop-fill");
     assert.ok(
-      chipMetrics.count >= 1 && chipMetrics.minW >= 24 && chipMetrics.minH >= 24,
+      chipMetrics.count >= 2 && chipMetrics.minW >= 24 && chipMetrics.minH >= 24,
       `ctx-chip: ${JSON.stringify(chipMetrics)}`,
     );
     assert.equal(chipMetrics.clips, 0, "ctx-chip must not clip");
@@ -281,6 +350,15 @@ test("tooltips stay hoverable across the 10px gap and dismiss on Escape without 
       `chart-del: ${JSON.stringify(chartDelMetrics)}`,
     );
     assert.equal(chartDelMetrics.clips, 0, "chart-del must not clip inside its header cell");
+    for (const width of [320, 375]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overlay = await page.locator("#chart-overlay").boundingBox();
+      assert.ok(overlay);
+      assert.ok(overlay.x >= 0);
+      assert.ok(overlay.x + overlay.width <= width);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.locator("#chart-overlay-close").click();
 
     // 3d. .pin (create a comment on shape-1, then re-enter comment mode to inspect the pin)
@@ -299,27 +377,64 @@ test("tooltips stay hoverable across the 10px gap and dismiss on Escape without 
     );
     await page.keyboard.press("Escape");
 
-    // 3e. .agent-attachment-chip > button (verify computed box in #agent-attachments)
-    await page.evaluate(() => {
-      const host = document.getElementById("agent-attachments");
-      if (!host) return;
-      host.hidden = false;
-      const chip = document.createElement("span");
-      chip.className = "agent-attachment-chip";
-      const name = document.createElement("span");
-      name.textContent = "quarterly-report-summary.pdf";
-      const removeBtn = document.createElement("button");
-      removeBtn.type = "button";
-      removeBtn.textContent = "×";
-      chip.append(name, removeBtn);
-      host.append(chip);
+    const plus = page.locator("#composer-plus");
+    await plus.hover();
+    await tip.waitFor({ state: "visible", timeout: 2000 });
+    assert.equal(await tip.textContent(), await plus.getAttribute("data-tip"));
+    assert.equal(
+      await tip.evaluate((/** @type {HTMLElement} */ node) => {
+        const bounds = node.getBoundingClientRect();
+        return (
+          node.scrollWidth <= node.clientWidth &&
+          bounds.left >= 0 &&
+          bounds.right <= innerWidth &&
+          bounds.top >= 0 &&
+          bounds.bottom <= innerHeight
+        );
+      }),
+      true,
+      "The attachment help must fit inside the tooltip and viewport",
+    );
+    await page.locator("#agent-attachment-file").setInputFiles({
+      name: "quarterly-report-summary.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Quarterly report."),
     });
-    const attachMetrics = await measureGroup(".agent-attachment-chip > button", ".agent-attachment-chip");
+    const remove = page.locator("#agent-attachments .reference-chip.is-parsed .chip-remove");
+    await remove.waitFor({ state: "visible", timeout: 5000 });
+    const attachMetrics = await measureGroup("#agent-attachments .chip-remove", ".reference-chip");
     assert.ok(
       attachMetrics.count >= 1 && attachMetrics.minW >= 24 && attachMetrics.minH >= 24,
-      `agent-attachment-chip > button: ${JSON.stringify(attachMetrics)}`,
+      `attachment removal: ${JSON.stringify(attachMetrics)}`,
     );
-    assert.equal(attachMetrics.clips, 0, "agent-attachment-chip > button must not clip");
+    assert.equal(attachMetrics.clips, 0);
+    await remove.click();
+    await page.locator("#agent-attachments .reference-chip").waitFor({ state: "detached" });
+
+    // 3f. A tooltip covering a neighboring control must not swallow its click:
+    // the pointer-transparent tip lets the covered cell receive it and insert the table.
+    await page.locator('button[data-insert="table"]').click();
+    await tablePop.waitFor({ state: "visible" });
+    const gridCells = page.locator("#table-size-grid .table-size-cell");
+    await gridCells.nth(20).hover();
+    await tip.waitFor({ state: "visible", timeout: 2000 });
+    const coveredCell = gridCells.nth(26);
+    const box = await coveredCell.boundingBox();
+    const overlay = await tip.boundingBox();
+    assert.ok(box);
+    assert.ok(overlay);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    assert.ok(x > overlay.x && x < overlay.x + overlay.width);
+    assert.ok(y > overlay.y && y < overlay.y + overlay.height);
+    await page.mouse.move(x, y);
+    await page.waitForTimeout(200);
+    assert.equal(await tip.textContent(), "4 × 3");
+    await page.mouse.click(x, y);
+    await page.locator("#slide td").first().waitFor({ timeout: 5000 });
+    assert.equal(await page.locator("#slide tr").count(), 5);
+    assert.equal(await page.locator("#slide td").count(), 15);
+    await page.keyboard.press("Escape");
 
     // 4. Verify at 200% zoom (720x450 CSS viewport) that table picker remains >= 24px with zero overlap/clipping.
     if (await page.locator("#work-chat").isVisible()) {

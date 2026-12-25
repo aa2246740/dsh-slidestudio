@@ -3898,6 +3898,12 @@ body.is-presenting #ctx-menu {
 .chart-overlay[hidden] {
   display: none;
 }
+@media (max-width: 600px) {
+  .chart-overlay {
+    /* The chart-relative inline offset leaves too little room for the grid. */
+    left: 16px !important;
+  }
+}
 .chart-overlay-head {
   display: flex;
   align-items: center;
