@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, describe, it } from "node:test";
+import { after, describe, it, mock } from "node:test";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const now = Date.now();
@@ -41,7 +41,8 @@ fs.writeFileSync(path.join(outside, "deck.pptx"), "x");
 const linked = path.join(workspaceRoot, "output", "linked-dir");
 fs.symlinkSync(outside, linked);
 
-const { retentionDaysFromEnv, sweepStaleProjects } = await import("./server.mjs");
+const { clearProjectDiscoveryCache, discoverProjects, retentionDaysFromEnv, sweepStaleProjects } =
+  await import("./server.mjs");
 
 after(() => {
   fs.rmSync(workspaceRoot, { recursive: true, force: true });
@@ -58,8 +59,27 @@ describe("stale project retention", () => {
     assert.throws(() => retentionDaysFromEnv({ SLIDESTUDIO_RETENTION_DAYS: "soon" }), /non-negative/);
   });
 
-  it("deletes only stale generated projects, never fixtures or symlinks", () => {
-    const result = sweepStaleProjects(workspaceRoot, { days: 7, now });
+  it("deletes only stale generated projects without reading manifests or walking .versions trees", async () => {
+    // Seed a .versions snapshot inside freshGen to confirm sweep never walks into it.
+    const versionsDir = path.join(freshGen.projectRoot, ".versions", "v1", "pages");
+    fs.mkdirSync(versionsDir, { recursive: true });
+    fs.writeFileSync(path.join(versionsDir, "1.yaml"), "pageType: content\nelements: []\n");
+
+    // Warm the discovery cache before sweeping to confirm sweep invalidates deleted entries.
+    await discoverProjects(workspaceRoot);
+    clearProjectDiscoveryCache();
+
+    const readFileSpy = mock.method(fs.promises, "readFile");
+    const readdirSpy = mock.method(fs.promises, "readdir");
+
+    let result;
+    try {
+      result = await sweepStaleProjects(workspaceRoot, { days: 7, now });
+    } finally {
+      readFileSpy.mock.restore();
+      readdirSpy.mock.restore();
+    }
+
     assert.equal(result.skipped, false);
     assert.deepEqual([...result.deleted].sort(), ["old-deck", "old-slice"]);
     assert.deepEqual(result.errors, []);
@@ -69,10 +89,25 @@ describe("stale project retention", () => {
     assert.equal(fs.existsSync(oldFixture.projectRoot), true);
     assert.equal(fs.existsSync(noManifest), true);
     assert.equal(fs.existsSync(linked), true);
+
+    // Zero YAML manifest reads and zero recursive .versions/ walks.
+    assert.equal(readFileSpy.mock.callCount(), 0);
+    const readdirPaths = readdirSpy.mock.calls.map((call) => String(call.arguments[0]));
+    assert.equal(
+      readdirPaths.some((p) => p.includes(".versions")),
+      false,
+      `sweepStaleProjects must not traverse .versions trees: ${readdirPaths.join(", ")}`,
+    );
+
+    const remaining = await discoverProjects(workspaceRoot);
+    assert.equal(
+      remaining.some((p) => p.id === "old-deck" || p.id === "old-slice"),
+      false,
+    );
   });
 
-  it("does nothing when retention is disabled", () => {
-    const result = sweepStaleProjects(workspaceRoot, { days: 0, now });
+  it("does nothing when retention is disabled", async () => {
+    const result = await sweepStaleProjects(workspaceRoot, { days: 0, now });
     assert.equal(result.skipped, true);
     assert.deepEqual(result.deleted, []);
     assert.equal(fs.existsSync(freshGen.projectRoot), true);
