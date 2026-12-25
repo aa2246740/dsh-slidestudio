@@ -39,6 +39,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 import { readProjectSessionTrace } from "./session-trace-journal.mjs";
+import { resolveOutputProject, resolveStaticPublicFile } from "./server-files.mjs";
 import { buildPdfFromPngs } from "./png-pdf.mjs";
 import { AttachmentStore, decodeAttachmentUpload as decodeDataUrl } from "./attachments.mjs";
 import { guardEditorWrite } from "./editor-lease.mjs";
@@ -2046,18 +2047,16 @@ function coverRasterFile(root) {
   const names = fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith(".png"));
   const prefer = names.find((name) => /^(cover|page-0*1)\.png$/i.test(name));
   const pick = prefer || names.sort()[0];
-  return pick ? path.join(dir, pick) : null;
-}
-
-function resolveOutputProject(root, raw) {
-  const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(root, raw);
-  const output = path.resolve(root, "output");
-  const rel = path.relative(output, abs);
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
-    throw new Error("resume path must be under output/");
+  if (!pick) return null;
+  try {
+    const realRoot = fs.realpathSync(root);
+    const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
+    const realFile = fs.realpathSync(path.join(dir, pick));
+    if (!realFile.startsWith(rootPrefix) || !fs.statSync(realFile).isFile()) return null;
+    return realFile;
+  } catch {
+    return null;
   }
-  if (!fs.existsSync(abs)) throw new Error("没有可继续的生成进度");
-  return abs;
 }
 
 /** Project dirs may live under the workspace or the OS temp dir (tests). */
@@ -4516,13 +4515,10 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       url.searchParams.has("generate");
     const hubPath =
       url.pathname === "/hub" || (url.pathname === "/" && !editorQuery);
-    let filePath = path.join(PUBLIC, hubPath ? "hub.html" : url.pathname === "/" ? "index.html" : url.pathname);
-    if (!filePath.startsWith(PUBLIC)) {
+    const filePath = resolveStaticPublicFile(url.pathname, hubPath, PUBLIC);
+    if (!filePath) {
       res.writeHead(403);
       return res.end("forbidden");
-    }
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      filePath = path.join(PUBLIC, "index.html");
     }
     const headers = {
       "Content-Type": contentType(filePath),
@@ -4573,6 +4569,7 @@ export {
   generationActivityForRequest,
   readReviewThreads,
   resolveProjectPath,
+  resolveStaticPublicFile,
   releaseReviewAiLock,
   retentionDaysFromEnv,
   reviewAiLockByToken,
