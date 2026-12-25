@@ -101,7 +101,7 @@ describe("sectioned pptd.md manifest v2", () => {
     t.diagnostic(
       `v1 baseline ${v1} bytes; v2 core ${v2} bytes; saved ${v1 - v2} (${((1 - v2 / v1) * 100).toFixed(1)}%)`,
     );
-    assert.equal(v1, 120_347);
+    assert.equal(v1, 120_637);
     assert.ok(v2 < 65_000, `v2 core baseline is ${v2} bytes`);
     assert.equal(v2, 59_949);
     const kinds = listSectionedSourceRequirements(pack, input).map((r) => [r.kind, r.sourceId]);

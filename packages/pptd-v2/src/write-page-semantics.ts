@@ -92,7 +92,9 @@ function tableIssues(element: TableElement, path: string): string[] {
   if (element.rows.length === 0) issues.push(`${path}.rows must not be empty`);
   for (const [rowIndex, row] of element.rows.entries()) {
     if (row.length !== element.columnWidths.length) {
-      issues.push(`${path}.rows[${rowIndex}] must match columnWidths length`);
+      issues.push(
+        `${path}.rows[${rowIndex}] must match columnWidths length (got ${row.length}, expected ${element.columnWidths.length}; keep { text: "" } placeholder cells for positions covered by rowSpan/colSpan)`,
+      );
     }
     for (const [cellIndex, cell] of row.entries()) {
       issues.push(...tableCellIssues(cell, `${path}.rows[${rowIndex}][${cellIndex}]`));

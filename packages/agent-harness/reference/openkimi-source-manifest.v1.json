@@ -321,8 +321,8 @@
       "sourceId": "openkimi:reference/pptd.md",
       "relativePath": "reference/pptd.md",
       "pathSha256": "987c7eac36a172ff8d1db5e958df3c3f9583781a2cf32c9360397a2bf66380aa",
-      "byteLength": 97072,
-      "sha256": "5bf58458bdf23f5e91a006deaf9ea9947551bfc4c3673ab8f7af7edfdbcb877a",
+      "byteLength": 97362,
+      "sha256": "dd2c0041c2d4d3e73c533b3fad598494bec856017304c3c3e802d2f024f94c19",
       "chunks": [
         {
           "index": 0,
@@ -346,31 +346,31 @@
           "index": 3,
           "byteStart": 36864,
           "byteEndExclusive": 49152,
-          "sha256": "340375d63085b004adc767c77d8d0cb062ebd0f7fd5fcb5fbd928e270e012568"
+          "sha256": "f80c179000ddfec6374c71d28b96f3ddd6b2645a8ebf246f06f9a05abd631a23"
         },
         {
           "index": 4,
           "byteStart": 49152,
           "byteEndExclusive": 61440,
-          "sha256": "30b3550964b7d3420bc9a0856bf3e9dcc6ce8d7be28d3b7c907819129a8bce17"
+          "sha256": "f0701888595b4b23a850469df8d371beaff6caac0c6d6afd19f526aaaa9d10ee"
         },
         {
           "index": 5,
           "byteStart": 61440,
           "byteEndExclusive": 73728,
-          "sha256": "e5f3bafd553b993c89018e34f6bd07c8398d03d15db977b09c4881ee17329b44"
+          "sha256": "d68d87877a43b23604ea5fdd181371f830abac3505b384e65dfe3b4256ac27dd"
         },
         {
           "index": 6,
           "byteStart": 73728,
           "byteEndExclusive": 86016,
-          "sha256": "ce4251e016ca3b60b23cf49fad38706560e637fecc326477ffc8d64a561f90df"
+          "sha256": "d80804985a8984df327ad8889444ff73a2b31fdb9d3068fb26aa3c588ba66b5d"
         },
         {
           "index": 7,
           "byteStart": 86016,
-          "byteEndExclusive": 97072,
-          "sha256": "7e211f7690fe0ee21a5374db227d3bf9a75e01b7a03e470aea37a6af31cfb032"
+          "byteEndExclusive": 97362,
+          "sha256": "974ddaf5d71fc8554d962608afbc04e6a64683ca3cdb7249517b95c02026a2bf"
         }
       ]
     },

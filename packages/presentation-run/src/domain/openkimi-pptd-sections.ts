@@ -31,7 +31,7 @@ export const PPTD_SOURCE_ID = `openkimi:${PPTD_RELATIVE_PATH}`;
 /** Separates the file source id from the section group: `openkimi:reference/pptd.md::chart`. */
 export const SECTION_SOURCE_SEPARATOR = "::";
 /** The pinned pptd.md bytes this partition was authored against. Other bytes fall back to v1. */
-export const PINNED_PPTD_SHA256 = "5bf58458bdf23f5e91a006deaf9ea9947551bfc4c3673ab8f7af7edfdbcb877a";
+export const PINNED_PPTD_SHA256 = "dd2c0041c2d4d3e73c533b3fad598494bec856017304c3c3e802d2f024f94c19";
 
 export const PPTD_SECTION_GROUP_IDS = ["core", "line", "image", "icon", "table", "chart", "animation"] as const;
 export type PptdSectionGroupId = (typeof PPTD_SECTION_GROUP_IDS)[number];

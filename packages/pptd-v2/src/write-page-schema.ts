@@ -295,7 +295,12 @@ export const PPTD_ELEMENT_PARAMETER_SPEC = oneOf(
     elementType: required({ type: "string", const: "table" }),
     columnWidths: required(finiteNumberArray),
     rowHeights: finiteNumberArray,
-    rows: required(array(array(tableCell))),
+    rows: required(
+      array(
+        array(tableCell),
+        'Rectangular grid: every row must match columnWidths length; keep { text: "" } placeholder cells for positions covered by rowSpan/colSpan.',
+      ),
+    ),
   }),
   object({
     ...baseProperties,
