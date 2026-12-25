@@ -118,6 +118,11 @@
   font-size: 10px;
 }
 
+.reference-chip .chip-actions button {
+  min-width: var(--target-min, 24px);
+  min-height: var(--target-min, 24px);
+}
+
 .reference-chip .chip-actions {
   display: flex;
   flex: none;

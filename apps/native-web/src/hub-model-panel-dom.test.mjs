@@ -219,6 +219,11 @@ test("Hub keeps an opened model panel, groups usable models and preserves exact 
       ["test", "vendor/vision"],
     );
     await page.locator("#capability-row li").first().focus();
+    await page.waitForSelector("#ui-tooltip:not([hidden])");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#ui-tooltip").isHidden(), true);
+    assert.equal(await page.locator("#pi-panel").isVisible(), true);
+    assert.equal(await page.locator("#capability-row li:focus").count(), 1);
     await page.waitForFunction(() => document.querySelector("#capability-row li")?.getAttribute("data-tip"));
     assert.match((await page.locator("#capability-row li").first().getAttribute("aria-label")) ?? "", /看图/);
     await page.keyboard.press("Escape");
