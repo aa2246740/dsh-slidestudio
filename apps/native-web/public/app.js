@@ -28,6 +28,7 @@ import {
 import { renderRailView } from "./rail.js";
 import { reviewCacheKey, isAnnotationTarget, annotationPoint, annotationBox, annotationTargetsInBox } from "./comment-targets.js";
 import { installTooltips } from "./tooltips.js";
+import { closeOverlay, openModalDialog } from "./overlay-manager.js";
 import { handoffToLiveEditor, hubDraftHref, performLaunch, readLaunch } from "./launch-flow.js";
 import { LAUNCH_STEPS, coverFailure, revealWorkspace, setCover } from "./workspace-cover.js";
 import { appendBriefChip, clipChromeText } from "./brief-chip.js";
@@ -260,36 +261,20 @@ let generationLiveThoughtKey = null;
 let generationRenderedRevision = "";
 /** Bumped by every canvas open, so only the newest open may repaint; a late reply is dropped. */
 let liveProjectOpenSeq = 0;
-/**
- * Bumped only by a write that replaces the canvas with what it committed to disk (a version restore, a command).
- * A committed write is superseded by a newer write, never by a read that happened to return first.
- */
+/** Bumped only by a committed canvas write: a newer write supersedes it, a read never does. */
 let canvasWriteSeq = 0;
-/**
- * The server commit clock of the model on the canvas (see project-commit-clock.mjs): the server process epoch and
- * the project's disk commit sequence. Replies are ordered by it before any local load or write ticket.
- */
+/** Server epoch and disk commit sequence of the canvas model; orders replies before any local ticket. */
 let adoptedServerEpoch = "";
 let adoptedCommitSeq = -1;
 /** The project the adopted commit clock belongs to; another project starts a fresh clock. */
 let adoptedCommitProject = "";
-/**
- * Server epochs this page has seen replaced by a restarted service. A late reply from a retired process predates
- * every commit of its successor, so it never lands. Cleared when the clock moves to another project.
- */
+/** Epochs of replaced server processes, whose late replies never land. Cleared when the project changes. */
 const retiredServerEpochs = new Set();
-/**
- * True while a version restore is in flight. A single restore owns the preview until it settles: the preview is not
- * left or switched, no second restore or snapshot starts, and the version menu offers nothing.
- */
+/** True while a version restore is in flight; it owns the preview and blocks other restores and snapshots. */
 let historyRestorePending = false;
 /** Bumped when a restore starts: a version preview requested before it never lands, even after it settled. */
 let historyRestoreGeneration = 0;
-/**
- * A project whose held batch lock was just settled but whose disk edits have not reached the canvas yet. Slow polls
- * keep reopening it until an open started after the unlock succeeds (`pendingPostUnlockSyncSeq` is the last open
- * issued before the unlock).
- */
+/** Project whose settled batch lock left disk edits the canvas has not shown; slow polls reopen it until one lands. */
 let pendingPostUnlockSyncProject = "";
 let pendingPostUnlockSyncSeq = 0;
 let generationPollFailures = 0;
@@ -671,9 +656,7 @@ async function commitTextEdit() {
     ? (wiped ? escapeHtmlText(prev) : serializeEditNode(node))
     : null;
   const text = html == null ? (wiped ? prev : raw) : null;
-  // Toolbar controls can blur the editor after they have already persisted
-  // their own change. Do not add an empty rich-text transaction in front of
-  // Undo when the editable contents were never changed.
+  // A toolbar control may have persisted already: no empty rich-text transaction in front of Undo.
   if (!typed && raw === prev) {
     if (editingId === targetId) {
       exitTextEdit();
@@ -1382,9 +1365,7 @@ function paintSlide(target, m, opts = {}) {
           return;
         }
         if (ev.shiftKey) {
-          // Pointer-down must preselect an unselected item before a possible
-          // drag. The subsequent click belongs to that same gesture and must
-          // not toggle the item off again after the async select completes.
+          // Pointer-down preselected this item for a possible drag; the same gesture's click must not toggle it off.
           if (shiftPointerClaimId === el.id) {
             shiftPointerClaimId = "";
             return;
@@ -1414,9 +1395,7 @@ function paintSlide(target, m, opts = {}) {
         if (el.locked) return;
         if (!selectedIds().includes(el.id)) {
           if (ev.shiftKey) {
-            // The select command repaints the element before click. Keep the
-            // claim outside the node closure so the repainted node can consume
-            // it and avoid a second toggle.
+            // Select repaints the element before click, so the claim lives outside the node closure.
             shiftPointerClaimId = el.id;
             const next = new Set(selectedIds());
             next.add(el.id);
@@ -2331,13 +2310,11 @@ function positionChartOverlay() {
   const box = $("chart-overlay");
   if (!box || box.hidden) return;
   const el = selectedEl();
-  const wrap = document.querySelector(".stage-wrap");
   const node = el ? document.querySelector(`#slide .el[data-id="${el.id}"]`) : null;
-  if (!wrap || !node) return;
+  if (!node) return;
   const nr = node.getBoundingClientRect();
-  const wr = wrap.getBoundingClientRect();
-  box.style.top = `${Math.max(8, nr.top - wr.top + 8)}px`;
-  box.style.left = `${Math.max(16, nr.left - wr.left + 12)}px`;
+  box.style.top = `${Math.max(8, Math.min(innerHeight - box.offsetHeight - 8, nr.top + 8))}px`;
+  box.style.left = `${Math.max(16, Math.min(innerWidth - box.offsetWidth - 16, nr.left + 12))}px`;
   box.style.transform = "none";
 }
 
@@ -3346,9 +3323,7 @@ function renderCtxBar() {
   const bounds = Array.isArray(el.bounds) ? el.bounds : [0, 0, 0, 0];
   const positionGrid = document.createElement("div");
   positionGrid.className = "property-number-grid";
-  // Each field names only the number it changed. The array is built when that command runs,
-  // from the bounds the previous command already saved, so a repaint in between cannot
-  // put an older X, Y, width, or height back.
+  // Built from the saved bounds when the command runs, so a repaint cannot put an older value back.
   const boundsFields = /** @type {string[]} */ (["x", "y", "width", "height"]);
   for (const [label, index] of /** @type {Array<[string, number]>} */ ([["X", 0], ["Y", 1], [t("宽"), 2], [t("高"), 3]])) {
     positionGrid.append(propertyNumber(label, Math.round(bounds[index] || 0), "element.bounds.set", (value) => {
@@ -3483,15 +3458,12 @@ function renderChrome() {
   document.querySelector(".app")?.classList.toggle("is-presenting", Boolean(model.presenting));
   document.body.classList.toggle("is-presenting", Boolean(model.presenting));
   if (model.presenting) {
-    const chartBox = $("chart-overlay");
-    if (chartBox) chartBox.hidden = true;
+    closeOverlay($("chart-overlay"), { restoreFocus: false });
     const commentLayer = $("comment-layer");
     if (commentLayer) commentLayer.hidden = true;
   }
   for (const btnEl of document.querySelectorAll("[data-control]")) {
-    // Composer, question-card, and status-card controls manage their own disabled
-    // state (pending sends, unanswered questions, recovery actions); the session
-    // gate must not stomp it even on a 0-page empty canvas.
+    // These controls manage their own disabled state; the session gate must not stomp it on an empty canvas.
     if (btnEl.closest("#work-form, .assistant-question-card, .generation-status-card")) continue;
     const id = btnEl.getAttribute("data-control");
     if (!id) continue;
@@ -3623,18 +3595,12 @@ const layoutMode = createLayoutMode({ command, showToast, paintSlide, getView: (
 
 window.addEventListener("unhandledrejection", (event) => {
   if (event.reason && (typeof event.reason === "object" || typeof event.reason === "function") && reportedCommandErrors.has(event.reason)) {
-    // command() has already surfaced this failure. Async DOM handlers may
-    // rethrow the same promise rejection after awaiting it; suppress only that
-    // duplicate browser-level report while preserving rejection for callers
-    // that await it to roll back their local UI.
+    // command() already surfaced this; mute the duplicate browser report but still reject for awaiting callers.
     event.preventDefault();
   }
 });
 
-/**
- * Another writer (agent run or another tab) moved the deck: pull the fresh model so this tab shows what its next
- * command would edit. This is a read, so it only lands while no newer load or write superseded it.
- */
+/** Another writer moved the deck: pull the fresh model, unless a newer load or write supersedes this read. */
 async function refreshModelAfterCommandConflict() {
   try {
     const openSeq = beginCanvasModelLoad();
@@ -3691,9 +3657,7 @@ async function runCommand(cmd, payload = {}) {
     "layoutSelect",
   ]);
   if (settleBefore.has(cmd)) {
-    // Keep the boundary action from overtaking a failed local save. The
-    // shared command wrapper reports the error, and awaiting callers still
-    // receive the rejection so they can retain or roll back their local UI.
+    // The boundary action must not overtake a failed local save; callers still get the rejection to roll back.
     await settlePendingEdits();
   }
   const liveSafe = new Set(["goToPage", "pageRail", "present", "select", "tabSelect", "zoom"]);
@@ -3708,10 +3672,7 @@ async function runCommand(cmd, payload = {}) {
     return;
   }
   const run = async () => {
-    // Pointer capture can start a save before the click handler queues its
-    // selection/navigation command. Do not let the later command overtake a
-    // failed local save. The four save commands themselves must not await
-    // their own tracked promise.
+    // A queued selection or navigation must not overtake a failed save; the save commands never await themselves.
     if (localCommitBarrier) await localCommitBarrier;
     let requestPayload = payload;
     if (cmd === "setBounds" && payload.boundsIndex != null) {
@@ -4108,7 +4069,7 @@ $("btn-export").addEventListener("click", async () => {
     await settlePendingEdits();
     resetExportStatus();
     selectExportFormat(lastExportFormat || "pptx");
-    $("export-dialog").showModal();
+    openModalDialog($("export-dialog"), { trigger: $("btn-export") });
   } catch (e) {
     showToast(t(`保存当前编辑失败：{p0}`, { p0: e instanceof Error ? e.message : String(e) }));
   }
@@ -4274,7 +4235,7 @@ async function enterHistoryPreview(v) {
   previewThumbs = data.thumbs || data.model?.pageModels || null;
   $("version-menu").hidden = true;
   hideWorkChat({ restoreFocus: false });
-  $("chart-overlay").hidden = true;
+  closeOverlay($("chart-overlay"), { restoreFocus: false });
   document.querySelector(".pin-card")?.remove();
   const original = previewVersion.id === "v1" || previewVersion.note === "baseline:original";
   const label = versionUiLabel(previewVersion);
@@ -4283,9 +4244,7 @@ async function enterHistoryPreview(v) {
   $("history-restore").disabled = historyRestorePending;
   await refreshVersions();
   render();
-  // Expose the history bar only after the canvas and chrome have switched to
-  // read-only preview state. Callers can now use its visibility as the
-  // completion signal for the whole transition.
+  // Shown last: a visible history bar means the whole transition to read-only preview is done.
   $("history-bar").hidden = false;
 }
 
@@ -4417,12 +4376,9 @@ $("export-download")?.addEventListener("click", () => void runExportDownload());
 $("export-retry")?.addEventListener("click", () => void runExportDownload());
 const exportDialogEl = $("export-dialog");
 if (exportDialogEl) {
-  // Close is wired three ways: method="dialog" submit, this click, and backdrop clicks; the explicit close survives a capture listener eating the submit.
+  // Still closes when a capture listener eats the method="dialog" submit.
   exportDialogEl.querySelector('menu button[value="cancel"]')?.addEventListener("click", () => {
     if (exportDialogEl.open) exportDialogEl.close("cancel");
-  });
-  exportDialogEl.addEventListener("click", (ev) => {
-    if (ev.target === exportDialogEl) exportDialogEl.close("cancel");
   });
 }
 function applyFitZoom() {
@@ -4667,9 +4623,7 @@ document.addEventListener(
   },
   true,
 );
-// Empty page area clears the selection. The grey field around the page and
-// the card that frames it are the same empty area; only the page itself used
-// to listen, so a click beside the page left the selection in place.
+// The page, its card and the grey field around it are one empty area: a click there clears the selection.
 function clearSelectionFromBlank(ev) {
   if (marqueeDidSelect) {
     marqueeDidSelect = false;
@@ -4891,8 +4845,7 @@ function beginCommentTargetGesture(ev) {
   window.addEventListener("keydown", escape, true);
 }
 
-// Capture before editor drag/resize handlers: annotation gestures only choose
-// targets. Their final click must not leak through and move/clear editor selection.
+// Capture phase: annotation gestures only choose targets and must not reach the drag/resize handlers.
 $("viewport")?.addEventListener("pointerdown", (ev) => {
   if (!commentMode || !$("slide")?.contains(ev.target) || ev.button !== 0) return;
   if (previewVersion || model?.presenting || generationInteractionLocked() || aiReviewTurnActive) return;
@@ -5473,9 +5426,7 @@ function outgoingCommentPayload(comment, rebindScope) {
   const outgoing = { ...comment };
   delete outgoing._resolvePending;
   if (rebindScope) outgoing.scope = rebindScope;
-  // Scope is immutable after creation. Omitting it on ordinary updates
-  // prevents a later selection change from silently retargeting a thread —
-  // unless this call is an explicit re-bind.
+  // Scope is immutable: sent only on an explicit re-bind, so a later selection never retargets a thread.
   if (!rebindScope && Number.isInteger(comment.revision) && comment.revision >= 1) delete outgoing.scope;
   return outgoing;
 }
@@ -5505,9 +5456,7 @@ async function patchReviewComment(outgoing, comment, { pagePath, rebindScope }) 
   let response = await sendPatch(outgoing);
   let result = await response.json().catch(() => null);
   if (response.status === 400 && result?.code === "REVIEW_SCOPE_REQUIRED" && !outgoing.scope) {
-    // This browser still holds the comment but the project store no longer has
-    // its thread, so the server asks for an explicit scope. Re-send with the
-    // scope we already resolved locally instead of failing the save.
+    // The store lost this thread and asks for an explicit scope: re-send the one already resolved locally.
     response = await sendPatch({ ...outgoing, scope: comment.scope });
     result = await response.json().catch(() => null);
   }
@@ -6444,23 +6393,20 @@ async function closeChartOverlay({ restoreFocus = true } = {}) {
   try {
     while (chartDraft?.dirty) await flushPendingChartDraft();
   } catch {
-    box.hidden = false;
     return false;
   }
-  const targetId = chartDraft?.elementId;
-  box.hidden = true;
+  // Edits repaint the inspector, so the button that opened the dialog may be a new node.
+  closeOverlay(box, { restoreFocus, fallback: document.querySelector('#ctx-bar [data-control="element.chart.data.set"]') });
   chartFocusRow = -1;
   chartDraft = null;
   clearTimeout(chartPersistTimer);
   chartPersistTimer = 0;
-  if (restoreFocus && targetId) slideElNode(targetId)?.focus?.();
   return true;
 }
 
 function dismissSavedChartOverlay() {
   if (chartDraft?.dirty || chartDraft?.commitPromise) return false;
-  const box = $("chart-overlay");
-  if (box) box.hidden = true;
+  closeOverlay($("chart-overlay"), { restoreFocus: false });
   chartFocusRow = -1;
   chartDraft = null;
   clearTimeout(chartPersistTimer);
@@ -6735,7 +6681,7 @@ function openChartOverlay(el) {
     table.append(tail);
   };
   paint();
-  box.hidden = false;
+  openModalDialog(box, { onRequestClose: () => void closeChartOverlay() });
   box.onpaste = (ev) => {
     const text = ev.clipboardData?.getData("text");
     if (!text || !text.includes("\n") && !text.includes("\t")) return;
@@ -7535,8 +7481,8 @@ function handleArrowKeydown(ev) {
 
 window.addEventListener("keydown", (ev) => {
   if (ev.defaultPrevented) return;
-  if (handleOpenDialogKeydown(ev)) return;
   if (ev.isComposing || ev.keyCode === 229) return;
+  if (handleOpenDialogKeydown(ev)) return;
   if (model?.presenting) {
     handlePresentingKeydown(ev);
     return;
@@ -8346,12 +8292,7 @@ function bindGenerationProcessScroll() {
   button.addEventListener("click", () => generationScroll.toLatest());
 }
 
-/**
- * A DOM move is a remove plus an insert, and removing a node that holds the
- * selection's anchor collapses the selection — so a repaint that reorders rows
- * would silently destroy what the user selected. Capture the range before the
- * reorder and put it back afterwards.
- */
+/** Reordering rows removes the selection's anchor node and collapses it: capture the range, then put it back. */
 function captureSelectionInside(root) {
   const selection = document.getSelection?.();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
@@ -8740,9 +8681,7 @@ function paintEditorGeneration(activity) {
   const activeStageName = activeStage ? t(STAGE_LABELS[activeStage.id] || "") : "";
   const activeStageLabel = activeStage ? [activeStageName, activeStage.detail].filter(Boolean).join(" · ") : "";
   const pages = Array.isArray(current.inspection?.pages) ? current.inspection.pages : [];
-  // Never mistake an already-opened fixture or stale local deck for output of
-  // the requested session. Until the durable session record is present, the
-  // only truthful output is “not written yet”.
+  // Until the durable session record exists, a stale local deck must not pass for this session's output.
   const pageCount = current.sessionId ? Number(current.project?.pageCount) || pages.length : 0;
   let processRows = projectGenerationProcess(events, {
     active,
@@ -8891,10 +8830,8 @@ function paintEditorGeneration(activity) {
     }),
     showThinkStatus,
   );
-  // better-display protocol: while the turn is open, the LATEST thought stays
-  // expanded and following; it collapses when a newer one arrives or the
-  // session settles. Open state is therefore computed per paint, above the
-  // per-row updates, so the latest card is open when its first real prefix arrives.
+  // While the turn is open only the latest thought is expanded. Computed per paint, before the row updates,
+  // so its card is open when its first real prefix arrives.
   const liveNow = !offline && (locked || active);
   generationLiveThoughtKey = liveNow
     ? [...processRows].reverse().find((row) => row.kind === "thought" || row.kind === "reasoning")?.key ?? null
@@ -9200,9 +9137,7 @@ function scheduleNextGenerationPoll(activity) {
   if (generationIsActive(activity) || assistantTurnPending || readPendingWorkspaceEdit() || hasActiveRateLimitWait(activity)) {
     generationPollTimer = window.setTimeout(pollGenerationActivity, generationLiveOpen() ? 4000 : 260);
   } else if (shouldObserveGenerationSlowPoll(activity)) {
-    // A busy external turn (including paused + wait-or-stop) or unsettled
-    // resumable run may become resumable once Host reaches idle; keep observing
-    // without holding the editor lock.
+    // This run may become resumable once Host is idle: keep observing without holding the editor lock.
     generationPollTimer = window.setTimeout(pollGenerationActivity, 4000);
   }
 }
@@ -9876,9 +9811,7 @@ async function waitForAiReviewTurn(sessionId, before, target, updateStage, contr
       throw aiReviewError("AI_TURN_PAUSED", snap.phase?.detail || t("AI 修改已暂停"));
     }
     const afterPages = pageRevisionSnapshot(snap);
-    // A structural turn is proven by new pageIds appearing plus, for compound
-    // turns, revision moves on whitelisted pages, authorized removals, and
-    // (for reorder turns) a manifest order change that moves no content at all.
+    // Proven by new pageIds, whitelisted revision moves, authorized removals, or a content-free manifest reorder.
     const pageOrderOf = (state) => state?.inspection?.pageOrder || (state?.inspection?.pages || []).map((p) => p.pageId);
     const reorderApplied = Boolean(target?.reorderPageIds?.length) &&
       JSON.stringify(pageOrderOf(snap)) !== JSON.stringify(pageOrderOf(before));
@@ -9890,9 +9823,7 @@ async function waitForAiReviewTurn(sessionId, before, target, updateStage, contr
           ...(reorderApplied ? target.reorderPageIds.filter((pageId) => afterPages.has(pageId)) : []),
         ]
       : target?.rewrite
-        // Any visible delta — added, changed, removed or reordered pages —
-        // counts as progress on a rewrite; the verify step pins the result to
-        // the committed plan.
+        // Any visible delta is progress on a rewrite; the verify step pins the result to the committed plan.
         ? [
             ...[...afterPages.keys()].filter((pageId) => !beforePages.has(pageId)),
             ...[...afterPages.keys()].filter((pageId) => pageRevisionChanged(beforePages, afterPages, pageId)),
@@ -9929,9 +9860,7 @@ async function waitForAiReviewTurn(sessionId, before, target, updateStage, contr
       targetPageIds.forEach((pageId) => unrelated.delete(pageId));
       // A rewrite lock authorizes every page — there is no "outside target".
       const changedOutsideTarget = target?.rewrite ? [] : target?.structureOnly
-        // Under a structural lock every baseline page outside the whitelists
-        // must stay identical: deletablePageIds are expected to disappear,
-        // editablePageIds may change, anything else is a violation.
+        // Outside deletablePageIds and editablePageIds, every baseline page must stay identical.
         ? [...beforePages.keys()].filter((pageId) => {
             if (target.editablePageIds?.includes(pageId)) return false;
             const previous = beforePages.get(pageId);
@@ -10459,8 +10388,7 @@ async function stopLiveGeneration() {
     const state = await waitForGenerationIdle(sessionId);
     generationStopPending = false;
     lastGenerationState = state;
-    // Repaint from the settled session at once: the cached activity still says
-    // "generating", and waiting for the next poll left ■ and 正在思考 on screen.
+    // The cached activity still says "generating": repaint now instead of waiting for the next poll.
     await pollGenerationActivity();
     paintEditorGeneration(generationActivity);
     showToast(t("已停止并确认空闲，可以继续或换模型。"), 4000);
@@ -10580,9 +10508,7 @@ async function executeWorkAgentEdit(
   recovery = null,
 ) {
   const target = requestedTarget;
-  // Deletion is the destructive capability: before the snapshot even runs the
-  // user sees exactly which pages will disappear and can still back out. A
-  // recovery pass never re-asks — the answer was already given.
+  // Deletion is confirmed against the exact pages before the snapshot runs. A recovery pass never re-asks.
   if (!recovery && target.deletablePageIds?.length) {
     const ok = window.confirm(t(`{p0}：将删除页面 {p1}。删除后可通过版本历史找回，确定继续吗？`, { p0: target.label, p1: target.deletablePageIds.join("、") }));
     if (!ok) throw aiReviewError("AI_USER_CANCELLED", t("已取消删除页面"));
@@ -11262,13 +11188,7 @@ function bootEditor() {
     });
 }
 
-/**
- * Launch mode (?launch=<id>): the Hub navigated here the moment Send was
- * pressed. The workspace cover shows the request and real progress while the
- * model reads it and the session is created; the page then binds to the live
- * session in place and boots normally, and the cover lifts once the layout
- * is stable.
- */
+/** Launch mode (?launch=<id>): the cover shows progress, then the page binds to the live session and boots in place. */
 async function runEditorLaunch(launchId) {
   const record = readLaunch(launchId);
   if (!record) {

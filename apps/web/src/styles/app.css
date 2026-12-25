@@ -18,9 +18,9 @@
   --radius-lg: 18px;
   --shadow-float: 0 8px 30px rgba(0, 0, 0, 0.12);
   --shadow-card: 0 10px 28px rgba(0, 0, 0, 0.08);
-  --font-ui: Inter, "Helvetica Neue", system-ui, -apple-system, "Segoe UI",
-    "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei",
-    sans-serif;
+  --font-ui:
+    Inter, "Helvetica Neue", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--selected);
   --chrome-h: 48px;
@@ -131,7 +131,9 @@ a {
   color: #fff;
   font-weight: 500;
   font-size: 13px;
-  transition: transform 120ms ease-out, opacity 120ms ease-out;
+  transition:
+    transform 120ms ease-out,
+    opacity 120ms ease-out;
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -311,7 +313,9 @@ a {
   border-radius: 16px;
   box-shadow: var(--shadow-card);
   padding: 16px 16px 12px;
-  transition: border-color 160ms ease-out, box-shadow 160ms ease-out;
+  transition:
+    border-color 160ms ease-out,
+    box-shadow 160ms ease-out;
 }
 
 .prompt-card:focus-within {
@@ -388,7 +392,9 @@ a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease-out, opacity 120ms ease-out;
+  transition:
+    transform 120ms ease-out,
+    opacity 120ms ease-out;
 }
 
 .submit-fab:hover:not(:disabled) {
@@ -535,15 +541,35 @@ a {
   max-height: min(80vh, 640px);
   overflow: auto;
   background: var(--surface);
+  color: inherit;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-float);
   border: 1px solid var(--hairline);
+  padding: 0;
+  margin: auto;
   display: flex;
   flex-direction: column;
 }
 
+dialog.modal-panel {
+  width: min(520px, calc(100vw - 48px));
+  animation: fade-up 180ms var(--ease-out);
+}
+
+dialog.modal-panel:not([open]) {
+  display: none;
+}
+
+dialog.modal-panel::backdrop {
+  background: rgba(0, 0, 0, 0.36);
+}
+
 .modal-panel--wide {
   width: min(560px, 100%);
+}
+
+dialog.modal-panel--wide {
+  width: min(560px, calc(100vw - 48px));
 }
 
 .modal-header {
@@ -574,7 +600,9 @@ a {
   padding: 36px 20px;
   text-align: center;
   color: var(--muted);
-  transition: border-color 140ms ease-out, background 140ms ease-out;
+  transition:
+    border-color 140ms ease-out,
+    background 140ms ease-out;
 }
 
 .dropzone[data-active="true"] {

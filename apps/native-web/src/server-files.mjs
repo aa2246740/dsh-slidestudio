@@ -66,3 +66,80 @@ export function waitForTestBarrier(envName, marker, label) {
 export function waitForRestoreBarrier() {
   waitForTestBarrier("NATIVE_WEB_RESTORE_BARRIER_DIR", "pre-snapshot", "restore");
 }
+
+/** @param {string} root @param {string} candidate */
+function isInside(root, candidate) {
+  return candidate.startsWith(root.endsWith(path.sep) ? root : `${root}${path.sep}`);
+}
+
+/**
+ * Resolve a project directory strictly inside `<root>/output` using canonical realpaths.
+ * @param {string} root
+ * @param {string} raw
+ * @returns {string}
+ */
+export function resolveOutputProject(root, raw) {
+  const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(root, raw);
+  const output = path.resolve(root, "output");
+  if (!isInside(output, abs)) throw new Error("resume path must be under output/");
+  let realOutput;
+  let realAbs;
+  try {
+    realOutput = fs.realpathSync(output);
+    realAbs = fs.realpathSync(abs);
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code === "ENOENT") throw new Error("没有可继续的生成进度", { cause: error });
+    throw new Error("resume path must be under output/", { cause: error });
+  }
+  if (!isInside(realOutput, realAbs)) throw new Error("resume path must be under output/");
+  return abs;
+}
+
+/**
+ * Canonical path of `file` when it is a regular file inside `root`, otherwise `null`.
+ * @param {string} root
+ * @param {string} file
+ * @returns {string | null}
+ */
+export function containedFile(root, file) {
+  try {
+    const realFile = fs.realpathSync(file);
+    return isInside(fs.realpathSync(root), realFile) && fs.statSync(realFile).isFile() ? realFile : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {string} file */
+function isSymlink(file) {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve a static asset path strictly within `publicDir` using canonical realpaths.
+ * Missing files and directories resolve to `index.html` (SPA fallback). Returns `null` if the
+ * request escapes `publicDir` via traversal, sibling prefix, or symlinks.
+ * @param {string} pathname
+ * @param {boolean} hubPath
+ * @param {string} publicDir
+ * @returns {string | null}
+ */
+export function resolveStaticPublicFile(pathname, hubPath, publicDir) {
+  const root = path.resolve(publicDir);
+  const candidate = path.join(root, hubPath ? "hub.html" : pathname);
+  if (candidate !== root && !isInside(root, candidate)) return null;
+  try {
+    const realRoot = fs.realpathSync(root);
+    const realCandidate = fs.realpathSync(candidate);
+    if (realCandidate !== realRoot && !isInside(realRoot, realCandidate)) return null;
+    if (fs.statSync(realCandidate).isFile()) return realCandidate;
+  } catch {
+    if (isSymlink(candidate)) return null;
+  }
+  return containedFile(root, path.join(root, "index.html"));
+}

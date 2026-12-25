@@ -12,6 +12,7 @@ import {
   restoreVersion,
   loadVersion,
   loadProject,
+  projectDiskRevision,
   save,
   versionDir,
 } from "./index.js";
@@ -21,11 +22,7 @@ function tmp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "pstore-"));
 }
 
-function holdProjectWriter(
-  root: string,
-  text: string,
-  holdMs = 300,
-): { locked: Promise<void>; done: Promise<void> } {
+function holdProjectWriter(root: string, text: string, holdMs = 300): { locked: Promise<void>; done: Promise<void> } {
   const child = spawn(
     process.execPath,
     [
@@ -49,7 +46,9 @@ function holdProjectWriter(
     { cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] },
   );
   let stderr = "";
-  child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
   const locked = new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error(`writer did not lock: ${stderr}`)), 5_000);
     child.stdout.on("data", (chunk: Buffer) => {
@@ -66,7 +65,7 @@ function holdProjectWriter(
   });
   const done = new Promise<void>((resolve, reject) => {
     child.once("error", reject);
-    child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`writer failed (${code}): ${stderr}`)));
+    child.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`writer failed (${code}): ${stderr}`))));
   });
   return { locked, done };
 }
@@ -203,7 +202,6 @@ describe("project-store versions", () => {
   });
 });
 
-
 it("persists a turn artifact only when the edit transaction is closed", () => {
   const dir = tmp();
   try {
@@ -215,6 +213,79 @@ it("persists a turn artifact only when the edit transaction is closed", () => {
     recordAssistantVersionOutcome(dir, snapshot.id, "applied");
     assert.equal(listVersions(dir)[0]?.assistantOutcome, "applied");
     restoreVersion(dir, snapshot.id);
-    assert.equal(listVersions(dir)[0]?.assistantOutcome, "applied", "restoring slide contents keeps the artifact relationship");
-  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+    assert.equal(
+      listVersions(dir)[0]?.assistantOutcome,
+      "applied",
+      "restoring slide contents keeps the artifact relationship",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("project-store persisted snapshot revisions", () => {
+  it("persists a SHA-256 revision on snapshotVersion matching projectDiskRevision", () => {
+    const dir = tmp();
+    try {
+      const p = openOrCreateProject(dir, { title: "Rev Deck" });
+      listComposedPage(p, "pages/cover.page", titleOnlyCoverPage("Rev V1"));
+      save(p);
+
+      const liveRev1 = projectDiskRevision(dir);
+      const v1 = snapshotVersion(dir, { label: "V1" });
+      assert.match(v1.revision ?? "", /^[a-f0-9]{64}$/);
+      assert.equal(v1.revision, liveRev1);
+      assert.equal(v1.revision, projectDiskRevision(versionDir(dir, "v1")));
+
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, ".versions", "manifest.json"), "utf8")) as Array<{
+        id: string;
+        revision?: string;
+      }>;
+      assert.equal(manifest[0]?.revision, liveRev1);
+      assert.equal(listVersions(dir)[0]?.revision, liveRev1);
+
+      const el = p.pages[0]!.page.elements[0] as { content: { text: string } };
+      el.content.text = "Rev V2";
+      save(p);
+      const liveRev2 = projectDiskRevision(dir);
+      assert.notEqual(liveRev2, liveRev1);
+
+      const v2 = snapshotVersion(dir, { label: "V2" });
+      assert.equal(v2.revision, liveRev2);
+      assert.equal(listVersions(dir)[1]?.revision, liveRev2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("readManifest stays backward-compatible with legacy manifests that omit revision", () => {
+    const dir = tmp();
+    try {
+      const p = openOrCreateProject(dir, { title: "Legacy Deck" });
+      listComposedPage(p, "pages/cover.page", titleOnlyCoverPage("Legacy V1"));
+      save(p);
+      const v1 = snapshotVersion(dir, { label: "V1" });
+      assert.ok(v1.revision);
+
+      // Strip revision to simulate a legacy .versions/manifest.json.
+      const manifestPath = path.join(dir, ".versions", "manifest.json");
+      const raw = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as Array<Record<string, unknown>>;
+      delete raw[0]!.revision;
+      fs.writeFileSync(manifestPath, JSON.stringify(raw, null, 2), "utf8");
+
+      const loaded = listVersions(dir);
+      assert.equal(loaded.length, 1);
+      assert.equal(loaded[0]?.id, "v1");
+      assert.equal(loaded[0]?.revision, undefined);
+
+      // Subsequent snapshots still persist their revision alongside legacy entries.
+      const v2 = snapshotVersion(dir, { label: "V2" });
+      assert.match(v2.revision ?? "", /^[a-f0-9]{64}$/);
+      const updated = listVersions(dir);
+      assert.equal(updated[0]?.revision, undefined);
+      assert.equal(updated[1]?.revision, v2.revision);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -13,7 +13,8 @@
     sans-serif;
   letter-spacing: 0;
   text-align: center;
-  white-space: nowrap;
+  width: max-content;
+  overflow-wrap: anywhere;
   pointer-events: none;
   animation: tooltip-in 110ms ease-out both;
 }

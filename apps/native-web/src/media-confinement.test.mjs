@@ -7,6 +7,8 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
+import { resolveOutputProject, resolveStaticPublicFile } from "./server-files.mjs";
+
 const ROOT = path.resolve(fileURLToPath(new URL(".", import.meta.url)), "../../..");
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -208,6 +210,219 @@ test("native-web enforces canonical media confinement across /media/*, insert, s
     );
   } finally {
     server.kill("SIGTERM");
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("native-web blocks versioned snapshot files, media symlinks, and output/ project symlinks", async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "openslides-output-confinement-"));
+  const dataDir = path.join(scratch, "data");
+  const demoProj = path.join(dataDir, "output", "demo-proj");
+  const outsideFile = path.join(scratch, "canary-secret.txt");
+  const outsideProj = path.join(scratch, "outside-proj");
+  const outsideParent = path.join(scratch, "outside-parent");
+  const outsideNested = path.join(outsideParent, "nested-proj");
+
+  fs.mkdirSync(path.join(demoProj, "pages"), { recursive: true });
+  fs.mkdirSync(path.join(demoProj, "media"), { recursive: true });
+  fs.mkdirSync(path.join(demoProj, ".versions", "v1", "media"), { recursive: true });
+  fs.mkdirSync(path.join(demoProj, "_agent", "rasters"), { recursive: true });
+  fs.mkdirSync(path.join(outsideProj, "_agent", "rasters"), { recursive: true });
+  fs.mkdirSync(outsideNested, { recursive: true });
+
+  const deckJson = JSON.stringify({
+    version: "v2",
+    title: "Demo",
+    size: [960, 540],
+    theme: {},
+    pages: ["pages/01.page"],
+  });
+  const pageJson = JSON.stringify({
+    pageType: "content",
+    background: { type: "solid", color: "#FFFFFF" },
+    elements: [],
+  });
+  fs.writeFileSync(path.join(demoProj, "deck.pptd"), deckJson);
+  fs.writeFileSync(path.join(demoProj, "pages", "01.page"), pageJson);
+  fs.writeFileSync(path.join(demoProj, ".versions", "v1", "deck.pptd"), deckJson);
+  fs.writeFileSync(path.join(demoProj, ".versions", "v1", "media", "ok.png"), TINY_PNG);
+  fs.writeFileSync(path.join(demoProj, "media", "ok.png"), TINY_PNG);
+  fs.writeFileSync(path.join(demoProj, "_agent", "rasters", "cover.png"), TINY_PNG);
+  fs.writeFileSync(outsideFile, "TOP_SECRET_CANARY");
+  fs.symlinkSync(outsideFile, path.join(demoProj, "media", "canary.txt"));
+
+  fs.writeFileSync(path.join(outsideProj, "deck.pptd"), deckJson);
+  fs.writeFileSync(path.join(outsideProj, "_agent", "rasters", "cover.png"), TINY_PNG);
+  fs.symlinkSync(outsideProj, path.join(dataDir, "output", "link-proj"), "dir");
+
+  fs.writeFileSync(path.join(outsideNested, "deck.pptd"), deckJson);
+  fs.symlinkSync(outsideParent, path.join(dataDir, "output", "link-dir"), "dir");
+
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const server = spawn(process.execPath, ["apps/native-web/src/server.mjs"], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      SLIDESTUDIO_DATA_DIR: dataDir,
+      OPEN_SLIDESTUDIO_PROJECT: demoProj,
+      SLIDESTUDIO_RETENTION_DAYS: "0",
+    },
+    stdio: "ignore",
+  });
+
+  try {
+    for (let i = 0; i < 80; i++) {
+      try {
+        if ((await fetch(`${base}/api/health`)).ok) break;
+      } catch {
+        if (i === 79) throw new Error("server did not start");
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    const versionDeck = await fetch(`${base}/media/deck.pptd?project=output/demo-proj&version=v1`);
+    assert.equal(versionDeck.status, 404, "versioned deck.pptd must not be served via /media/*");
+
+    const versionMedia = await fetch(`${base}/media/ok.png?project=output/demo-proj&version=v1`);
+    assert.equal(versionMedia.status, 200, "versioned media/ok.png must still be served");
+
+    const canaryMedia = await fetch(`${base}/media/canary.txt?project=output/demo-proj`);
+    assert.equal(canaryMedia.status, 404, "symlinked media/canary.txt must be blocked");
+
+    const linkCover = await fetch(`${base}/api/cover-raster?path=output/link-proj`);
+    assert.equal(linkCover.status, 400, "symlinked output/link-proj cover raster must be rejected");
+
+    const realCover = await fetch(`${base}/api/cover-raster?path=output/demo-proj`);
+    assert.equal(realCover.status, 200, "real output/demo-proj cover raster must still be served");
+
+    const unreadable = path.join(demoProj, "_agent", "rasters", "cover.png");
+    fs.chmodSync(unreadable, 0o000);
+    await fetch(`${base}/api/cover-raster?path=output/demo-proj`)
+      .then((response) => response.arrayBuffer())
+      .catch(() => {});
+    fs.chmodSync(unreadable, 0o600);
+    assert.equal((await fetch(`${base}/api/health`)).status, 200, "a failed cover read must not stop the server");
+
+    const delDirect = await fetch(`${base}/api/projects`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "output/link-proj" }),
+    });
+    assert.equal(delDirect.status, 400, "DELETE /api/projects must reject symlinked output/link-proj");
+    assert.equal(fs.existsSync(outsideProj), true, "outside project must remain intact");
+
+    const delNested = await fetch(`${base}/api/projects`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "output/link-dir/nested-proj" }),
+    });
+    assert.equal(delNested.status, 400, "DELETE /api/projects must reject nested path through symlink");
+    assert.equal(fs.existsSync(outsideNested), true, "outside nested project must remain intact");
+
+    const { deleteProject } = await import("./server.mjs");
+    assert.throws(() => deleteProject(dataDir, "output/link-proj"), /output\//);
+    assert.throws(() => deleteProject(dataDir, "output/link-dir/nested-proj"), /output\//);
+  } finally {
+    server.kill("SIGTERM");
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("resolveStaticPublicFile rejects sibling prefix collisions and symlink escapes", () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "openslides-public-confinement-"));
+  const pubDir = path.join(scratch, "public");
+  const siblingDir = path.join(scratch, "public-secret");
+  const outsideFile = path.join(scratch, "outside.txt");
+
+  fs.mkdirSync(pubDir, { recursive: true });
+  fs.mkdirSync(siblingDir, { recursive: true });
+  fs.writeFileSync(path.join(pubDir, "index.html"), "<html></html>");
+  fs.writeFileSync(path.join(pubDir, "app.js"), "console.log('ok');");
+  fs.writeFileSync(path.join(siblingDir, "leak.txt"), "LEAK");
+  fs.writeFileSync(outsideFile, "OUTSIDE");
+  fs.symlinkSync(outsideFile, path.join(pubDir, "escape.txt"));
+  fs.symlinkSync(path.join(scratch, "missing.txt"), path.join(pubDir, "dangling.txt"));
+
+  try {
+    const realPub = fs.realpathSync(pubDir);
+    assert.equal(resolveStaticPublicFile("/app.js", false, pubDir), path.join(realPub, "app.js"));
+    assert.equal(resolveStaticPublicFile("/spa-route", false, pubDir), path.join(realPub, "index.html"));
+    assert.equal(resolveStaticPublicFile("/../public-secret/leak.txt", false, pubDir), null);
+    assert.equal(resolveStaticPublicFile("/escape.txt", false, pubDir), null);
+    assert.equal(resolveStaticPublicFile("/dangling.txt", false, pubDir), null);
+
+    fs.mkdirSync(path.join(pubDir, "fonts"));
+    fs.symlinkSync(siblingDir, path.join(pubDir, "linked"), "dir");
+    fs.symlinkSync("app.js", path.join(pubDir, "alias.js"));
+    fs.symlinkSync(pubDir, path.join(scratch, "public-link"), "dir");
+    assert.equal(resolveStaticPublicFile("/linked/leak.txt", false, pubDir), null);
+    assert.equal(resolveStaticPublicFile("/linked", false, pubDir), null);
+    assert.equal(resolveStaticPublicFile("/alias.js", false, pubDir), path.join(realPub, "app.js"));
+    assert.equal(
+      resolveStaticPublicFile("/app.js", false, path.join(scratch, "public-link")),
+      path.join(realPub, "app.js"),
+    );
+    for (const route of ["/", "/fonts", "/app.js/child", `/${"a".repeat(300)}`]) {
+      assert.equal(resolveStaticPublicFile(route, false, pubDir), path.join(realPub, "index.html"), route);
+    }
+
+    fs.rmSync(path.join(pubDir, "index.html"));
+    fs.symlinkSync(outsideFile, path.join(pubDir, "index.html"));
+    for (const route of ["/", "/spa-route", "/fonts"]) {
+      assert.equal(resolveStaticPublicFile(route, false, pubDir), null, "fallback must stay inside public/");
+    }
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("output projects and covers stay inside output/ without rejecting legitimate layouts", async () => {
+  const { coverRasterFile } = await import("./server.mjs");
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "openslides-output-paths-"));
+  const real = path.join(scratch, "real");
+  const alias = path.join(scratch, "alias");
+  const output = path.join(real, "output");
+  const rasters = path.join(output, "deck", "_agent", "rasters");
+  const outside = path.join(scratch, "outside.png");
+  fs.mkdirSync(rasters, { recursive: true });
+  fs.mkdirSync(path.join(real, "output-evil", "deck"), { recursive: true });
+  fs.symlinkSync(real, alias, "dir");
+  fs.writeFileSync(outside, TINY_PNG);
+  fs.symlinkSync(path.join(scratch, "missing"), path.join(output, "dangling"));
+  fs.symlinkSync("loop", path.join(output, "loop"));
+
+  try {
+    // A data directory reached through an alias (macOS /var, a linked disk) keeps the caller's spelling.
+    assert.equal(resolveOutputProject(alias, "output/deck"), path.join(alias, "output", "deck"));
+    assert.equal(resolveOutputProject(alias, path.join(alias, "output", "deck")), path.join(alias, "output", "deck"));
+    for (const raw of ["output", "output/../output-evil/deck", "output-evil/deck", "output/loop", "output/a\0b"]) {
+      assert.throws(() => resolveOutputProject(real, raw), /under output\//, raw);
+    }
+    for (const raw of ["output/dangling", "output/not-created-yet"]) {
+      assert.throws(() => resolveOutputProject(real, raw), /没有可继续的生成进度/, raw);
+    }
+
+    const deck = path.join(output, "deck");
+    const cover = path.join(rasters, "cover.png");
+    assert.equal(coverRasterFile(deck), null, "no raster yet");
+    fs.writeFileSync(path.join(rasters, "p1.png"), TINY_PNG);
+    assert.equal(coverRasterFile(deck), fs.realpathSync(path.join(rasters, "p1.png")));
+    fs.symlinkSync("p1.png", cover);
+    assert.equal(coverRasterFile(deck), fs.realpathSync(path.join(rasters, "p1.png")));
+    for (const target of [outside, path.join(scratch, "missing.png")]) {
+      fs.rmSync(cover);
+      fs.symlinkSync(target, cover);
+      assert.equal(coverRasterFile(deck), null, target);
+    }
+    fs.rmSync(rasters, { recursive: true });
+    fs.symlinkSync(scratch, rasters, "dir");
+    assert.equal(coverRasterFile(deck), null, "a linked rasters directory must not expose outside images");
+    fs.rmSync(rasters);
+    fs.writeFileSync(rasters, "not a directory");
+    assert.equal(coverRasterFile(deck), null);
+  } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });

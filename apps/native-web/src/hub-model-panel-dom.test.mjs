@@ -219,6 +219,24 @@ test("Hub keeps an opened model panel, groups usable models and preserves exact 
       ["test", "vendor/vision"],
     );
     await page.locator("#capability-row li").first().focus();
+    await page.waitForSelector("#ui-tooltip:not([hidden])");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#ui-tooltip").isHidden(), true);
+    assert.equal(await page.locator("#pi-panel").isVisible(), true);
+    assert.equal(await page.locator("#capability-row li:focus").count(), 1);
+    assert.equal(
+      await page.evaluate(() => {
+        const chip = document.querySelector("#capability-row li:focus-visible");
+        if (!chip) return false;
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.color = "var(--focus-outline)";
+        const expected = getComputedStyle(probe).color;
+        probe.remove();
+        return getComputedStyle(chip).outlineColor === expected;
+      }),
+      true,
+      "capability hints use the same keyboard focus ring as the other controls",
+    );
     await page.waitForFunction(() => document.querySelector("#capability-row li")?.getAttribute("data-tip"));
     const firstChip = page.locator("#capability-row li").first();
     // The name comes from the visible label; the reason rides the tooltip (title), not a prohibited aria-label.
