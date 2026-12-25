@@ -395,10 +395,14 @@ const HUB_DISCLOSURE_TRIGGERS = {
   "style-pop": "style-chip",
 };
 
+function closeMenu(id, restoreFocus = false) {
+  closeDisclosureSurface(document.getElementById(id), document.getElementById(HUB_DISCLOSURE_TRIGGERS[id] || ""), {
+    restoreFocus,
+  });
+}
+
 function hideMenus({ restoreFocus = false } = {}) {
-  for (const [id, triggerId] of Object.entries(HUB_DISCLOSURE_TRIGGERS)) {
-    closeDisclosureSurface(document.getElementById(id), document.getElementById(triggerId), { restoreFocus });
-  }
+  for (const id of Object.keys(HUB_DISCLOSURE_TRIGGERS)) closeMenu(id, restoreFocus);
   showPiPanel(false);
 }
 
@@ -549,9 +553,7 @@ function paintGrid() {
       designSystemId = style.system;
       paintChip();
       paintGrid();
-      closeDisclosureSurface(document.getElementById("style-pop"), document.getElementById("style-chip"), {
-        restoreFocus: true,
-      });
+      closeMenu("style-pop", true);
     });
     grid.append(b);
   }
@@ -679,9 +681,7 @@ document.getElementById("kind-menu").addEventListener("click", (ev) => {
   if (!v) return;
   kind = v;
   document.getElementById("kind-label").textContent = t(KIND_LABELS[v] || v);
-  closeDisclosureSurface(document.getElementById("kind-menu"), document.getElementById("btn-kind"), {
-    restoreFocus: true,
-  });
+  closeMenu("kind-menu", true);
 });
 document.getElementById("layout-menu").addEventListener("click", (ev) => {
   const btn = ev.target.closest("button");
@@ -690,9 +690,7 @@ document.getElementById("layout-menu").addEventListener("click", (ev) => {
   if (!v) return;
   layout = v;
   document.getElementById("layout-label").textContent = t(LAYOUT_LABELS[v] || v);
-  closeDisclosureSurface(document.getElementById("layout-menu"), document.getElementById("btn-layout"), {
-    restoreFocus: true,
-  });
+  closeMenu("layout-menu", true);
 });
 document.getElementById("pi-model")?.addEventListener("click", (ev) => {
   const option = ev.target.closest('[role="option"]');
@@ -785,9 +783,7 @@ document.getElementById("style-chip")?.addEventListener("keydown", (ev) => {
 
 document.getElementById("btn-style-pop-close")?.addEventListener("click", (ev) => {
   ev.stopPropagation();
-  closeDisclosureSurface(document.getElementById("style-pop"), document.getElementById("style-chip"), {
-    restoreFocus: true,
-  });
+  closeMenu("style-pop", true);
 });
 
 document.getElementById("style-pop")?.addEventListener("click", (ev) => {
