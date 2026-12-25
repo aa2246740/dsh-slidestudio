@@ -145,19 +145,36 @@ export function projectChangedSince(projectRoot, cutoffMs) {
 }
 
 /**
- * Safely stat a file without following symlinks on either parent or target.
+ * Incremental saves leave the manifest untouched. Reuse page names, never their mtimes.
  * @param {string} projectRoot
- * @param {<T>(task: () => Promise<T>) => Promise<T>} limiter
+ * @param {unknown[]} pages
+ * @param {{ concurrency: number, limiter: <T>(task: () => Promise<T>) => Promise<T> }} ctx
  * @returns {Promise<number>}
  */
-async function readConversationMtimeMs(projectRoot, limiter) {
-  const agentDir = path.join(projectRoot, "_agent");
+async function latestDeckWriteMs(projectRoot, pages, ctx) {
+  const paths = [path.join(".versions", "manifest.json"), ...pages];
+  const times = await mapBounded(paths, ctx.concurrency, (rel) => readProjectMtimeMs(projectRoot, rel, ctx.limiter));
+  return times.reduce((latest, time) => Math.max(latest, time), 0);
+}
+
+/**
+ * @param {string} projectRoot
+ * @param {unknown} rel
+ * @param {<T>(task: () => Promise<T>) => Promise<T>} limiter
+ */
+async function readProjectMtimeMs(projectRoot, rel, limiter) {
+  if (typeof rel !== "string") return 0;
+  const file = path.resolve(projectRoot, rel);
+  const root = path.resolve(projectRoot);
+  if (!file.startsWith(root + path.sep)) return 0;
   try {
-    const agentStat = await limiter(() => fsp.lstat(agentDir));
-    if (!agentStat.isDirectory() || agentStat.isSymbolicLink()) return 0;
-    const convPath = path.join(agentDir, "assistant-conversation.v1.json");
-    const convStat = await limiter(() => fsp.lstat(convPath));
-    return convStat.isFile() && !convStat.isSymbolicLink() ? convStat.mtimeMs : 0;
+    let parent = root;
+    for (const segment of path.relative(root, file).split(path.sep).slice(0, -1)) {
+      parent = path.join(parent, segment);
+      if (!(await limiter(() => fsp.lstat(parent))).isDirectory()) return 0;
+    }
+    const stat = await limiter(() => fsp.lstat(file));
+    return stat.isFile() ? stat.mtimeMs : 0;
   } catch {
     return 0;
   }
@@ -197,7 +214,7 @@ async function statManifests(projectRoot, manifests, limiter) {
 }
 
 /**
- * Parse title and pageCount from a project's primary `.pptd` manifest.
+ * Parse title and page paths from a project's primary `.pptd` manifest.
  * A malformed manifest remains visible so it can be recovered; `readable` is false when the file
  * could not be read at all, which says nothing about its content.
  * @param {string} projectRoot
@@ -209,17 +226,17 @@ async function readManifestMetadata(projectRoot, primaryName, limiter) {
   try {
     raw = await limiter(() => fsp.readFile(path.join(projectRoot, primaryName), "utf8"));
   } catch {
-    return { title: "", pageCount: 0, readable: false };
+    return { title: "", pages: [], readable: false };
   }
   try {
     const deck = parseYaml(raw);
     return {
       title: typeof deck?.title === "string" ? deck.title : "",
-      pageCount: Array.isArray(deck?.pages) ? deck.pages.length : 0,
+      pages: Array.isArray(deck?.pages) ? deck.pages : [],
       readable: true,
     };
   } catch {
-    return { title: "", pageCount: 0, readable: true };
+    return { title: "", pages: [], readable: true };
   }
 }
 
@@ -232,7 +249,7 @@ async function readManifestMetadata(projectRoot, primaryName, limiter) {
  *   conversationMtimeMs: number,
  *   hasManifestMetadata: boolean,
  *   title: string,
- *   pageCount: number,
+ *   pages: unknown[],
  *   hasSize: boolean,
  *   sizeBytes: number,
  *   sizeComputedAt: number,
@@ -288,13 +305,13 @@ export function createProjectDiscovery(config) {
       manifestInfo.primarySignature &&
       cached.primaryManifestSignature === manifestInfo.primarySignature
     ) {
-      return { title: cached.title, pageCount: cached.pageCount, hasManifestMetadata: true };
+      return { title: cached.title, pages: cached.pages, hasManifestMetadata: true };
     }
     if (!ctx.includeManifestMetadata) {
-      return { title: "", pageCount: 0, hasManifestMetadata: false };
+      return { title: "", pages: [], hasManifestMetadata: false };
     }
     const meta = await readManifestMetadata(projectRoot, manifestInfo.primaryName, ctx.limiter);
-    return { title: meta.title, pageCount: meta.pageCount, hasManifestMetadata: meta.readable };
+    return { title: meta.title, pages: meta.pages, hasManifestMetadata: meta.readable };
   }
 
   /**
@@ -353,11 +370,10 @@ export function createProjectDiscovery(config) {
 
     const [manifestInfo, conversationMtimeMs] = await Promise.all([
       statManifests(projectRoot, manifests, ctx.limiter),
-      readConversationMtimeMs(projectRoot, ctx.limiter),
+      readProjectMtimeMs(projectRoot, "_agent/assistant-conversation.v1.json", ctx.limiter),
     ]);
 
     const dirMtimeMs = dirStat.mtimeMs || 0;
-    const updatedAt = Math.max(manifestInfo.maxMtimeMs || dirMtimeMs, conversationMtimeMs);
     const cached = projectCache.get(cacheKey);
 
     const [meta, size] = await Promise.all([
@@ -365,6 +381,7 @@ export function createProjectDiscovery(config) {
       resolveProjectSize(projectRoot, cached, dirMtimeMs, manifestInfo.maxMtimeMs, conversationMtimeMs, ctx),
     ]);
 
+    const deckWriteMs = await latestDeckWriteMs(projectRoot, meta.pages, ctx);
     projectCache.set(cacheKey, {
       dirMtimeMs,
       manifestMtimeMs: manifestInfo.maxMtimeMs,
@@ -373,7 +390,7 @@ export function createProjectDiscovery(config) {
       conversationMtimeMs,
       hasManifestMetadata: meta.hasManifestMetadata,
       title: meta.title,
-      pageCount: meta.pageCount,
+      pages: meta.pages,
       hasSize: size.hasSize,
       sizeBytes: size.sizeBytes,
       sizeComputedAt: size.sizeComputedAt,
@@ -382,10 +399,10 @@ export function createProjectDiscovery(config) {
     return {
       id: candidate.name,
       title: ctx.includeManifestMetadata ? meta.title : "",
-      pageCount: ctx.includeManifestMetadata ? meta.pageCount : 0,
+      pageCount: ctx.includeManifestMetadata ? meta.pages.length : 0,
       path: projectRoot,
       group: candidate.group,
-      updatedAt,
+      updatedAt: Math.max(manifestInfo.maxMtimeMs || dirMtimeMs, conversationMtimeMs, deckWriteMs),
       sizeBytes: ctx.includeSize ? size.sizeBytes : 0,
     };
   }

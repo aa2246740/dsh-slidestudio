@@ -148,6 +148,14 @@ export {
   PptdError,
 } from "./parse.js";
 export {
+  fileStamp,
+  invalidateProjectSaveCache,
+  stampProvesUnchanged,
+  type FileStamp,
+  type SavedFileRecord,
+  type SaveProjectResult,
+} from "./save-cache.js";
+export {
   inheritedBackground,
   materializeInheritance,
   ownPageBody,

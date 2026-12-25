@@ -45,6 +45,16 @@ ageAll(oldSlice.projectRoot, 30);
 ageAll(oldFixture.projectRoot, 60);
 ageAll(noManifest, 60);
 
+const editedGen = writeProject("output/edited-deck");
+fs.writeFileSync(editedGen.manifestPath, "version: v2\npages: [pages/01.page]\n");
+ageAll(editedGen.projectRoot, 30);
+fs.mkdirSync(path.join(editedGen.projectRoot, "pages"));
+fs.writeFileSync(path.join(editedGen.projectRoot, "pages", "01.page"), "elements: []\n");
+const versionedGen = writeProject("output/versioned-deck");
+ageAll(versionedGen.projectRoot, 30);
+fs.mkdirSync(path.join(versionedGen.projectRoot, ".versions"));
+fs.writeFileSync(path.join(versionedGen.projectRoot, ".versions", "manifest.json"), "[]");
+
 const outside = fs.mkdtempSync(path.join(os.tmpdir(), "openslides-retention-outside-"));
 fs.writeFileSync(path.join(outside, "deck.pptx"), "x");
 const linked = path.join(workspaceRoot, "output", "linked-dir");
@@ -97,6 +107,8 @@ describe("stale project retention", () => {
     assert.equal(fs.existsSync(oldGen.projectRoot), false);
     assert.equal(fs.existsSync(oldSlice.projectRoot), false);
     assert.equal(fs.existsSync(freshGen.projectRoot), true);
+    assert.equal(fs.existsSync(editedGen.projectRoot), true, "a page edit keeps the deck even if its manifest is old");
+    assert.equal(fs.existsSync(versionedGen.projectRoot), true, "a saved version keeps the deck");
     assert.equal(fs.existsSync(oldFixture.projectRoot), true);
     assert.equal(fs.existsSync(noManifest), true);
     assert.equal(fs.existsSync(linked), true);

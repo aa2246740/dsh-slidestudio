@@ -7,6 +7,12 @@ import { chartLayoutIssues } from "./chart-kind-rules.js";
 import { PptdError } from "./errors.js";
 import { materializeInheritance } from "./inheritance.js";
 import { assertLayoutSchema, assertPageOwnership } from "./layout-schema.js";
+import {
+  invalidateProjectSaveCache,
+  writeFileIfDirty,
+  type SavedFileRecord,
+  type SaveProjectResult,
+} from "./save-cache.js";
 import type { ChartElement, Page, PptdProject, Presentation } from "./types.js";
 
 export { PptdError };
@@ -335,39 +341,13 @@ export function loadProject(source: string): PptdProject {
   };
 }
 
-/**
- * Atomic single-file write: stage a sibling temp file, fsync, then rename
- * over the destination so readers never observe a partial file.
- */
-function writeFileAtomic(target: string, contents: string): void {
-  const dir = path.dirname(target);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
-  try {
-    const fd = fs.openSync(tmp, "w");
-    try {
-      fs.writeFileSync(fd, contents, "utf8");
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.renameSync(tmp, target);
-  } catch (error) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      // best-effort cleanup
-    }
-    throw error;
-  }
-}
-
-/** Write project back to disk (manifest + all page files). */
-export function saveProject(project: PptdProject): void {
+/** Write project back to disk (only dirty page files, then manifest last). */
+export function saveProject(project: PptdProject): SaveProjectResult {
   const { rootDir, presentation, pages } = project;
-  withProjectWriteLock(rootDir, () => {
+  const resolvedRoot = path.resolve(rootDir);
+  return withProjectWriteLock(resolvedRoot, () => {
     const manifestName = path.basename(project.manifestPath);
-    const manifestOut = path.join(rootDir, manifestName);
+    const manifestOut = path.join(resolvedRoot, manifestName);
     // Validate every destination before a single byte is written so a bad
     // page path cannot leave the manifest already replaced.
     const seen = new Set<string>();
@@ -378,7 +358,7 @@ export function saveProject(project: PptdProject): void {
       if (rel === manifestName) {
         throw new PptdError(`page path collides with manifest: ${rel}`);
       }
-      const out = safeJoin(rootDir, rel);
+      const out = safeJoin(resolvedRoot, rel);
       const key = path.normalize(out);
       if (seen.has(key)) {
         throw new PptdError(`duplicate page path: ${rel}`);
@@ -397,14 +377,29 @@ export function saveProject(project: PptdProject): void {
       version: "v2",
       pages: pages.map((p) => p.path),
     };
-    fs.mkdirSync(path.join(rootDir, "pages"), { recursive: true });
-    for (const { out, page } of targets) {
-      writeFileAtomic(out, YAML.stringify(page));
+    const serializedPages = targets.map(({ out, page }) => ({
+      out,
+      rel: path.relative(resolvedRoot, out),
+      content: YAML.stringify(page),
+    }));
+    const manifestRel = path.relative(resolvedRoot, manifestOut);
+    const manifestContent = YAML.stringify(manifestDoc);
+
+    const written: SavedFileRecord[] = [];
+    try {
+      fs.mkdirSync(path.join(resolvedRoot, "pages"), { recursive: true });
+      for (const { out, rel, content } of serializedPages) {
+        writeFileIfDirty(resolvedRoot, out, rel, content, written);
+      }
+      // The manifest names the page set, so it commits last: a lock-free reader
+      // either sees the old manifest with its old files, or the new manifest
+      // with every page already durable.
+      writeFileIfDirty(resolvedRoot, manifestOut, manifestRel, manifestContent, written);
+    } catch (error) {
+      invalidateProjectSaveCache(resolvedRoot);
+      throw error;
     }
-    // The manifest names the page set, so it commits last: a lock-free reader
-    // either sees the old manifest with its old files, or the new manifest
-    // with every page already durable.
-    writeFileAtomic(manifestOut, YAML.stringify(manifestDoc));
+    return { written };
   });
 }
 

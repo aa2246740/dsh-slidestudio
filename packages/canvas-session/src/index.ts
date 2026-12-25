@@ -7,6 +7,8 @@ import path from "node:path";
 import {
   loadProject,
   saveProject,
+  type SavedFileRecord,
+  type SaveProjectResult,
   canonicalFillIssues,
   chartEditData,
   chartKindIssues,
@@ -335,9 +337,11 @@ export function setSelectedBounds(
   retargetConnectors(session);
 }
 
-export function persist(session: CanvasSession): void {
-  saveProject(session.project);
+export function persist(session: CanvasSession): SaveProjectResult {
+  return saveProject(session.project);
 }
+
+export type { SavedFileRecord, SaveProjectResult };
 
 const ZOOM_MIN = 25;
 const ZOOM_MAX = 200;
