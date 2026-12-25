@@ -162,6 +162,11 @@ export type RenderElement = TemplateRenderStyles & {
   chartAxis?: ChartElement["axis"];
   gapWidth?: ChartRenderFields["gapWidth"];
   chartGrouping?: ChartRenderFields["chartGrouping"];
+  alt?: string;
+  decorative?: boolean;
+  description?: string;
+  caption?: string;
+  headerRow?: boolean;
 };
 
 /** The copy marker of a master or layout copy; undefined for the page's own element. */
@@ -215,6 +220,8 @@ function renderTableElement(
     fontFamily: fontCss(resolveTableFontPair(theme, pageElements)),
     columnWidths: tb.columnWidths,
     rowHeights: tb.rowHeights,
+    ...(tb.caption !== undefined ? { caption: tb.caption } : {}),
+    ...(tb.headerRow !== undefined ? { headerRow: tb.headerRow } : {}),
     tableRows: tb.rows.map((row) =>
       row.map((c) => ({
         text: c.text ?? "",
@@ -249,6 +256,30 @@ function renderChartElement(
   const chartTitleColor =
     typeof chart.title === "object" && chart.title?.color ? toCssColor(chart.title.color, theme) : undefined;
   return { ...base, ...fields, chartTitleColor, chartSeries };
+}
+
+function renderImageElement(base: RenderElement, im: ImageElement): RenderElement {
+  return {
+    ...base,
+    src: im.src,
+    fit: im.fit?.mode,
+    crop: im.crop,
+    cropShape: im.cropShape,
+    ...(im.alt !== undefined ? { alt: im.alt } : {}),
+    ...(im.decorative !== undefined ? { decorative: im.decorative } : {}),
+    ...pictureClipFields(im),
+  };
+}
+
+function renderIconElement(base: RenderElement, ic: IconElement, theme: Theme | undefined): RenderElement {
+  return {
+    ...base,
+    icon: true,
+    iconName: ic.iconName,
+    fillCss: fillCss(ic.fill, theme, "icon"),
+    ...(ic.alt !== undefined ? { alt: ic.alt } : {}),
+    ...(ic.decorative !== undefined ? { decorative: ic.decorative } : {}),
+  };
 }
 
 /** Snapshot for thumbnails / play / native DOM canvas: pure data, no DOM. */
@@ -318,15 +349,7 @@ export function renderModel(session: CanvasSession, styles?: TemplateRenderStyle
       };
     }
     if (e.elementType === "image") {
-      const im = e as ImageElement;
-      return {
-        ...base,
-        src: im.src,
-        fit: im.fit?.mode,
-        crop: im.crop,
-        cropShape: im.cropShape,
-        ...pictureClipFields(im),
-      };
+      return renderImageElement(base, e as ImageElement);
     }
     if (e.elementType === "table") {
       return renderTableElement(base, e as TableElement, theme, styles, page.elements);
@@ -348,13 +371,7 @@ export function renderModel(session: CanvasSession, styles?: TemplateRenderStyle
       };
     }
     if (e.elementType === "icon") {
-      const ic = e as IconElement;
-      return {
-        ...base,
-        icon: true,
-        iconName: ic.iconName,
-        fillCss: fillCss(ic.fill, theme, "icon"),
-      };
+      return renderIconElement(base, e as IconElement, theme);
     }
     return base;
   });

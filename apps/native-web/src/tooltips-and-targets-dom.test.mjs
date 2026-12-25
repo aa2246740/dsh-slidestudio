@@ -431,9 +431,9 @@ test("tooltips stay hoverable across the 10px gap and dismiss on Escape without 
     await page.waitForTimeout(200);
     assert.equal(await tip.textContent(), "4 × 3");
     await page.mouse.click(x, y);
-    await page.locator("#slide td").first().waitFor({ timeout: 5000 });
+    await page.locator("#slide th, #slide td").first().waitFor({ timeout: 5000 });
     assert.equal(await page.locator("#slide tr").count(), 5);
-    assert.equal(await page.locator("#slide td").count(), 15);
+    assert.equal(await page.locator("#slide th, #slide td").count(), 15);
     await page.keyboard.press("Escape");
 
     // 4. Verify at 200% zoom (720x450 CSS viewport) that table picker remains >= 24px with zero overlap/clipping.

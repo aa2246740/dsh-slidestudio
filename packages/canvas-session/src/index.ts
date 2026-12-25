@@ -1665,6 +1665,63 @@ export function setImageFit(session: CanvasSession, controlId: string, mode: "fi
   (el as ImageElement).fit = { mode };
 }
 
+export function setElementAlt(session: CanvasSession, controlId: string, alt: string | null): void {
+  assertControl(session, controlId);
+  const el = mutableElement(session);
+  if (el.elementType !== "image" && el.elementType !== "icon") {
+    throw new Error("selected element does not support alt text");
+  }
+  pushUndo(session);
+  const trimmed = typeof alt === "string" ? alt.trim() : "";
+  if (trimmed) (el as ImageElement | IconElement).alt = trimmed;
+  else delete (el as ImageElement | IconElement).alt;
+}
+
+export function setElementDecorative(session: CanvasSession, controlId: string, decorative: boolean): void {
+  assertControl(session, controlId);
+  const el = mutableElement(session);
+  if (el.elementType !== "image" && el.elementType !== "icon") {
+    throw new Error("selected element does not support decorative flag");
+  }
+  pushUndo(session);
+  const next = Boolean(decorative);
+  if (next) {
+    (el as ImageElement | IconElement).decorative = true;
+  } else if (el.elementType === "icon") {
+    (el as IconElement).decorative = false;
+  } else {
+    delete (el as ImageElement).decorative;
+  }
+}
+
+export function setChartDescription(session: CanvasSession, controlId: string, description: string | null): void {
+  assertControl(session, controlId);
+  const el = mutableElement(session);
+  if (el.elementType !== "chart") throw new Error("selected element is not chart");
+  pushUndo(session);
+  const trimmed = typeof description === "string" ? description.trim() : "";
+  if (trimmed) (el as ChartElement).description = trimmed;
+  else delete (el as ChartElement).description;
+}
+
+export function setTableCaption(session: CanvasSession, controlId: string, caption: string | null): void {
+  assertControl(session, controlId);
+  const el = mutableElement(session);
+  if (el.elementType !== "table") throw new Error("selected element is not table");
+  pushUndo(session);
+  const trimmed = typeof caption === "string" ? caption.trim() : "";
+  if (trimmed) (el as TableElement).caption = trimmed;
+  else delete (el as TableElement).caption;
+}
+
+export function setTableHeaderRow(session: CanvasSession, controlId: string, headerRow: boolean): void {
+  assertControl(session, controlId);
+  const el = mutableElement(session);
+  if (el.elementType !== "table") throw new Error("selected element is not table");
+  pushUndo(session);
+  (el as TableElement).headerRow = Boolean(headerRow);
+}
+
 export function setTableCellText(
   session: CanvasSession,
   controlId: string,

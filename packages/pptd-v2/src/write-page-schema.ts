@@ -289,6 +289,8 @@ export const PPTD_ELEMENT_PARAMETER_SPEC = oneOf(
     fit,
     crop: imageCrop,
     cropShape: imageCropShape,
+    alt: string(),
+    decorative: boolean(),
   }),
   object({
     ...baseProperties,
@@ -301,6 +303,8 @@ export const PPTD_ELEMENT_PARAMETER_SPEC = oneOf(
         'Rectangular grid: every row must match columnWidths length; keep { text: "" } placeholder cells for positions covered by rowSpan/colSpan.',
       ),
     ),
+    caption: string(),
+    headerRow: boolean(),
   }),
   object({
     ...baseProperties,
@@ -319,12 +323,15 @@ export const PPTD_ELEMENT_PARAMETER_SPEC = oneOf(
       enum: ["clustered", "stacked", "percentStacked"],
       description: "Bar grouping. Omit for clustered. stacked and percentStacked apply to bar charts only.",
     },
+    description: string(),
   }),
   object({
     ...baseProperties,
     elementType: required({ type: "string", const: "icon" }),
     iconName: required(string()),
     fill,
+    alt: string(),
+    decorative: boolean(),
   }),
   object({
     ...baseProperties,

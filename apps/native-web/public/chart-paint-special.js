@@ -77,7 +77,7 @@ export function paintWaterfallSvg(el, w, h, titleSvg, axisSvg, ink, gridColor) {
       return `${connector}<rect x="${x}" y="${yTop}" width="${barW}" height="${height}" rx="1" fill="${color}"/><text x="${centerX}" y="${labelY}" text-anchor="middle" font-size="${fonts.dataLabel}"${appearance.labelWeight} fill="${ink}">${escapeHtmlText(value)}</text><text x="${centerX}" y="${categoryY}" text-anchor="middle" font-size="${fonts.category}" fill="${ink}">${escapeHtmlText(bar.label)}</text>`;
     })
     .join("");
-  return chartSvgShell(w, h, `${titleSvg}${grid}${bars}${axisSvg}`);
+  return chartSvgShell(w, h, `${titleSvg}${grid}${bars}${axisSvg}`, el);
 }
 
 /** @param {RenderElement} el @param {number} w @param {number} h @param {string} titleSvg @param {string} ink @param {string} gridColor */
@@ -122,7 +122,7 @@ export function paintScatterSvg(el, w, h, titleSvg, ink, gridColor) {
     )
     .join("");
   const axes = `<text x="${plot.x + plot.w / 2}" y="${h - 3}" text-anchor="middle" font-size="${fonts.axisTitle}" fill="${ink}">${escapeHtmlText(el.chartAxis?.x || model.xName)}</text><text transform="translate(10 ${plot.y + plot.h / 2}) rotate(-90)" text-anchor="middle" font-size="${fonts.axisTitle}" fill="${ink}">${escapeHtmlText(el.chartAxis?.y || model.yName)}</text>`;
-  return chartSvgShell(w, h, `${titleSvg}${quadrants}${grid}${points}${axes}`);
+  return chartSvgShell(w, h, `${titleSvg}${quadrants}${grid}${points}${axes}`, el);
 }
 
 /**
@@ -322,6 +322,7 @@ export function paintComboChartSvg(el, w, h, titleSvg, categorical, swatch, ink,
     w,
     h,
     `${titleSvg}${grid}${axisLinesSvg(appearance, plot, yFor(0, "primary"))}${stackedBars}${bars}${lines}${labelsSvg}${categoryLabels}${legend}${axisTitles}`,
+    el,
   );
 }
 
@@ -349,7 +350,7 @@ export function paintRadarChartSvg(input) {
     formatTick: (tick) => formatChartValue(tick, categorical.scale.tickDecimals),
     valueText: input.valueText,
   });
-  return chartSvgShell(input.w, input.h, input.titleSvg + body + input.legend);
+  return chartSvgShell(input.w, input.h, input.titleSvg + body + input.legend, input.el);
 }
 
 /** @param {SpecialChartInput} input */
@@ -364,7 +365,7 @@ export function paintDoughnutChartSvg(input) {
     showLabels: input.showLabels,
     fonts: input.appearance.fonts,
   });
-  return chartSvgShell(input.w, input.h, input.titleSvg + body + input.legend);
+  return chartSvgShell(input.w, input.h, input.titleSvg + body + input.legend, input.el);
 }
 
 /** @param {SpecialChartInput} input @param {string} labelsSvg */
@@ -410,5 +411,5 @@ export function paintStackedChartSvg(input, labelsSvg) {
     // A one-series bar chart colours each category, as the clustered painter does.
     paint: (seriesIndex, categoryIndex) => (single ? input.swatch(categoryIndex) : input.swatch(seriesIndex)),
   });
-  return chartSvgShell(input.w, input.h, input.titleSvg + body + labelsSvg + input.legend + input.axisTitles);
+  return chartSvgShell(input.w, input.h, input.titleSvg + body + labelsSvg + input.legend + input.axisTitles, input.el);
 }

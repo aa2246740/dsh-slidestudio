@@ -1,0 +1,42 @@
+{
+  "id": "element.table.a11y.set",
+  "version": 1,
+  "status": "verified",
+  "surface": "element.table",
+  "title": "表格无障碍属性",
+  "kimiUi": {
+    "controlLabel": "表格无障碍属性",
+    "location": "右侧属性面板",
+    "appearsWhen": "editor"
+  },
+  "preconditions": {
+    "fixtureId": "syn-empty",
+    "pageIndex": 0,
+    "selection": {
+      "kind": "element",
+      "elementType": "table"
+    }
+  },
+  "action": {
+    "type": "input",
+    "steps": ["编辑表格说明文字或标题行开关"]
+  },
+  "evidence": {
+    "screenshots": {
+      "before": "shots/before.png",
+      "after": "shots/after.png"
+    },
+    "pptd": {
+      "summary": "native session mutates table caption and headerRow fields in PPTD"
+    }
+  },
+  "test": {
+    "id": "EO-ELEMENT-TABLE-A11Y-SET"
+  },
+  "oracle": {
+    "source": "native-a11y",
+    "capturedAt": "2026-12-25T00:00:00.000Z",
+    "agent": "a11y"
+  },
+  "updatedAt": "2026-12-25T00:00:00.000Z"
+}

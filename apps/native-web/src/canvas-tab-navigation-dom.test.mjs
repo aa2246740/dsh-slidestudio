@@ -321,21 +321,21 @@ test("Tab cycles slide elements inside #slide, exits at boundaries and empty sli
   // Table slide (page 3): Tab moves cells while editingCell is active; Escape returns focus to #slide;
   // Tab on toolbar outside #slide is still native even while a table is selected.
   await page.locator('#rail .thumb[data-page-index="2"]').click();
-  const cells = page.locator('#slide .el[data-id="tbl1"] table td');
+  const cells = page.locator('#slide .el[data-id="tbl1"] table th, #slide .el[data-id="tbl1"] table td');
   await cells.first().dblclick();
-  await page.locator("td.is-editing-cell").waitFor();
+  await page.locator("#slide .is-editing-cell").waitFor();
   await page.keyboard.insertText("Updated");
   await page.keyboard.press("Tab");
-  await page.waitForFunction(() => document.querySelector("#slide td.is-cell")?.textContent === "R0C1");
+  await page.waitForFunction(() => document.querySelector("#slide .is-cell")?.textContent === "R0C1");
   assert.equal(await activeId(), "slide");
   assert.equal(await cells.first().textContent(), "Updated");
   await page.keyboard.press("Enter");
-  await page.locator("td.is-editing-cell").waitFor();
+  await page.locator("#slide .is-editing-cell").waitFor();
   await page.keyboard.press("Shift+Tab");
-  await page.waitForFunction(() => document.querySelector("#slide td.is-cell")?.textContent === "Updated");
+  await page.waitForFunction(() => document.querySelector("#slide .is-cell")?.textContent === "Updated");
   assert.equal(await activeId(), "slide");
   await page.keyboard.press("Enter");
-  await page.locator("td.is-editing-cell").waitFor();
+  await page.locator("#slide .is-editing-cell").waitFor();
   await page.keyboard.insertText("Discard me");
   await page.keyboard.press("Escape");
   assert.equal(await cells.first().textContent(), "Updated");
@@ -350,7 +350,7 @@ test("Tab cycles slide elements inside #slide, exits at boundaries and empty sli
   assert.equal(await activeId(), "btn-notes-link");
 
   await cells.first().dblclick();
-  await page.locator("td.is-editing-cell").waitFor();
+  await page.locator("#slide .is-editing-cell").waitFor();
   await page.locator('#insert-toolbar [data-insert="text"]').focus();
   await page.keyboard.press("Tab");
   assert.equal(await activeId(), "shape");

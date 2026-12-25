@@ -160,6 +160,10 @@ export type ImageElement = ElementBase & {
   fit?: { mode: "fill" | "contain" | "cover" };
   crop?: ImageCrop;
   cropShape?: ShapeDef;
+  /** Accessible text alternative for informative images. */
+  alt?: string;
+  /** When true, assistive technology ignores this image as purely decorative. */
+  decorative?: boolean;
 };
 
 export type TableCell = {
@@ -177,6 +181,10 @@ export type TableElement = ElementBase & {
   columnWidths: number[];
   rowHeights?: number[];
   rows: TableCell[][];
+  /** Visually hidden accessible table caption announced by screen readers. */
+  caption?: string;
+  /** When not false, row 0 is rendered as column headers (`<thead>` / `<th scope="col">`). */
+  headerRow?: boolean;
 };
 
 /** Optional generic chart style overrides. Omitted fields keep defaults. */
@@ -298,12 +306,18 @@ export type ChartElement = ElementBase & {
     secondaryYMin?: number;
     secondaryYMax?: number;
   };
+  /** Accessible summary description for assistive technologies. */
+  description?: string;
 };
 
 export type IconElement = ElementBase & {
   elementType: "icon";
   iconName: string;
   fill?: Fill;
+  /** Accessible text alternative for informative icons. */
+  alt?: string;
+  /** When not false and alt is empty, assistive technology ignores this icon as decorative. */
+  decorative?: boolean;
 };
 
 export type ArrowType = "arrow" | "stealth" | "diamond" | "oval";

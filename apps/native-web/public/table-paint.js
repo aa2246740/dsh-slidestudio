@@ -1,3 +1,4 @@
+import { tableA11y } from "./canvas-a11y.js";
 /** @typedef {import("@open-slidestudio/canvas-session").RenderElement} RenderElement */
 /** @import { CellCoord, CellRange, TableBuildOpts, TableCell, TableDensity, TableRows } from "../types/app/table-paint.js" */
 
@@ -53,17 +54,18 @@ export function stepTableCell(rows, row, col, dr, dc) {
 export function findTableCell(table, row, col) {
   if (!table) return null;
   const direct = /** @type {HTMLTableCellElement | null} */ (
-    table.querySelector(`td[data-row="${row}"][data-col="${col}"]`)
+    table.querySelector(`th[data-row="${row}"][data-col="${col}"], td[data-row="${row}"][data-col="${col}"]`)
   );
   if (direct) return direct;
-  for (const td of table.querySelectorAll("td")) {
-    const r = Number(td.dataset.row);
-    const c = Number(td.dataset.col);
+  for (const td of table.querySelectorAll("th, td")) {
+    const cell = /** @type {HTMLTableCellElement} */ (td);
+    const r = Number(cell.dataset.row);
+    const c = Number(cell.dataset.col);
     if (!Number.isFinite(r) || !Number.isFinite(c)) continue;
-    const rs = Math.max(1, Number(td.rowSpan) || 1);
-    const cs = Math.max(1, Number(td.colSpan) || 1);
+    const rs = Math.max(1, Number(cell.rowSpan) || 1);
+    const cs = Math.max(1, Number(cell.colSpan) || 1);
     if (row >= r && row < r + rs && col >= c && col < c + cs) {
-      return td;
+      return cell;
     }
   }
   return null;
@@ -76,7 +78,8 @@ export function syncTableSelection(table, anchor, cell) {
   const r2 = Math.max(anchor.row, cell.row);
   const c1 = Math.min(anchor.col, cell.col);
   const c2 = Math.max(anchor.col, cell.col);
-  for (const td of table.querySelectorAll("td")) {
+  for (const node of table.querySelectorAll("th, td")) {
+    const td = /** @type {HTMLTableCellElement} */ (node);
     td.classList.remove("is-cell", "is-cell-range");
     const r = Number(td.dataset.row);
     const c = Number(td.dataset.col);
@@ -150,35 +153,91 @@ function attachCellInteraction(td, ri, ci, rs, cs, range, opts) {
   td.addEventListener("dblclick", (ev) => opts.onEditCell(ev, ri, ci));
 }
 
-/** @param {TableCell} cell @param {number} ri @param {number} ci @param {string} tableBorderColor @param {number} rowH @param {TableDensity} density @param {CellRange} range @param {TableBuildOpts} opts */
-function buildTableCell(cell, ri, ci, tableBorderColor, rowH, density, range, opts) {
-  const td = document.createElement("td");
-  applyCellDensity(td, rowH, density);
-  td.dataset.row = String(ri);
-  td.dataset.col = String(ci);
-  td.textContent = cell.text || "";
+/** @param {HTMLTableCellElement} td @param {TableCell} cell @param {string} tableBorderColor @param {boolean} isHeader */
+function applyCellPresentation(td, cell, tableBorderColor, isHeader) {
   if (cell.bold) td.style.fontWeight = "700";
   if (cell.color) td.style.color = cell.color;
   if (cell.fill) td.style.background = cell.fill;
   const cellLum = hexLuminance(cell.fill);
   const borderColor = tableBorderColor || (cellLum !== null && cellLum < 0.25 ? "#27303A" : "");
   if (borderColor) td.style.borderColor = borderColor;
+  if (cell.align?.[0]) td.style.textAlign = cell.align[0];
+  if (cell.align?.[1]) td.style.verticalAlign = cell.align[1];
+  if (isHeader) td.classList.add("is-header");
+}
+
+/** @param {TableCell} cell @param {number} ri @param {number} ci @param {string} tableBorderColor @param {number} rowH @param {TableDensity} density @param {CellRange} range @param {TableBuildOpts} opts @param {boolean} isHeader */
+function buildTableCell(cell, ri, ci, tableBorderColor, rowH, density, range, opts, isHeader) {
+  const td = document.createElement(isHeader ? "th" : "td");
+  if (isHeader) td.scope = "col";
+  applyCellDensity(td, rowH, density);
+  td.dataset.row = String(ri);
+  td.dataset.col = String(ci);
+  td.textContent = cell.text || "";
+  applyCellPresentation(td, cell, tableBorderColor, isHeader);
   const rs = cell.rowSpan && cell.rowSpan > 1 ? Math.floor(cell.rowSpan) : 1;
   const cs = cell.colSpan && cell.colSpan > 1 ? Math.floor(cell.colSpan) : 1;
   if (rs > 1) td.rowSpan = rs;
   if (cs > 1) td.colSpan = cs;
-  if (cell.align?.[0]) td.style.textAlign = cell.align[0];
-  if (cell.align?.[1]) td.style.verticalAlign = cell.align[1];
-  if (ri === 0) td.classList.add("is-header");
   if (opts.interactive) attachCellInteraction(td, ri, ci, rs, cs, range, opts);
   return td;
+}
+
+/** @param {HTMLTableElement} table @param {string} caption */
+function appendTableCaption(table, caption) {
+  if (!caption) return;
+  const captionEl = document.createElement("caption");
+  captionEl.className = "sr-only";
+  captionEl.textContent = caption;
+  table.append(captionEl);
+}
+
+/**
+ * @param {HTMLTableElement} table
+ * @param {TableRows} rows
+ * @param {boolean} hasHeaderRow
+ * @param {{ tableBorderColor: string; avgRowH: number; rowHeights: number[] | null; rowSum: number; tableH: number; density: TableDensity; range: CellRange; opts: TableBuildOpts; covered: Map<string, CellCoord> }} ctx
+ */
+function appendTableSections(table, rows, hasHeaderRow, ctx) {
+  const { tableBorderColor, avgRowH, rowHeights, rowSum, tableH, density, range, opts, covered } = ctx;
+  const rowCount = rows.length;
+  const row0SpansDown = Boolean(rows[0]?.some((cell) => Number(cell.rowSpan) > 1));
+  const thead = hasHeaderRow && rowCount > 0 && !row0SpansDown ? document.createElement("thead") : null;
+  const tbody = document.createElement("tbody");
+
+  rows.forEach((row, ri) => {
+    const tr = document.createElement("tr");
+    const isHeader = hasHeaderRow && ri === 0;
+    let rowH = avgRowH;
+    const rh = rowHeights && rowSum > 0 && tableH > 0 ? Number(rowHeights[ri]) : 0;
+    if (rh > 0) {
+      rowH = (rh / rowSum) * tableH;
+      // Percentage heights let the browser deduct the collapsed outer borders once.
+      tr.style.height = density.dense ? (rh / rowSum) * 100 + "%" : rowH + "px";
+    }
+    row.forEach((cell, ci) => {
+      if (covered.has(`${ri}:${ci}`)) return;
+      const bounded = {
+        ...cell,
+        rowSpan: Math.min(rowCount - ri, cell.rowSpan ?? 1),
+        colSpan: Math.min(row.length - ci, cell.colSpan ?? 1),
+      };
+      tr.append(buildTableCell(bounded, ri, ci, tableBorderColor, rowH, density, range, opts, isHeader));
+    });
+    if (thead && ri === 0) thead.append(tr);
+    else tbody.append(tr);
+  });
+  if (thead) table.append(thead);
+  table.append(tbody);
 }
 
 /** @param {RenderElement} el @param {TableBuildOpts} opts @returns {HTMLTableElement} */
 export function buildCanvasTable(el, opts) {
   const rows = el.tableRows || [];
+  const { hasHeaderRow, caption } = tableA11y(el);
   const table = document.createElement("table");
   table.className = "el-table";
+  appendTableCaption(table, caption);
 
   const cellLums = rows
     .flat()
@@ -217,28 +276,16 @@ export function buildCanvasTable(el, opts) {
     c1: Math.min(opts.anchor.col, opts.active.col),
     c2: Math.max(opts.anchor.col, opts.active.col),
   };
-  const tbody = document.createElement("tbody");
-
-  rows.forEach((row, ri) => {
-    const tr = document.createElement("tr");
-    let rowH = avgRowH;
-    const rh = rowHeights && rowSum > 0 && tableH > 0 ? Number(rowHeights[ri]) : 0;
-    if (rh > 0) {
-      rowH = (rh / rowSum) * tableH;
-      // Percentage heights let the browser deduct the collapsed outer borders once.
-      tr.style.height = dense ? (rh / rowSum) * 100 + "%" : rowH + "px";
-    }
-    row.forEach((cell, ci) => {
-      if (covered.has(`${ri}:${ci}`)) return;
-      const bounded = {
-        ...cell,
-        rowSpan: Math.min(rowCount - ri, cell.rowSpan ?? 1),
-        colSpan: Math.min(row.length - ci, cell.colSpan ?? 1),
-      };
-      tr.append(buildTableCell(bounded, ri, ci, tableBorderColor, rowH, density, range, opts));
-    });
-    tbody.append(tr);
+  appendTableSections(table, rows, hasHeaderRow, {
+    tableBorderColor,
+    avgRowH,
+    rowHeights,
+    rowSum,
+    tableH,
+    density,
+    range,
+    opts,
+    covered,
   });
-  table.append(tbody);
   return table;
 }

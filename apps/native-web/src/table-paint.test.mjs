@@ -54,9 +54,11 @@ test("table paint skips rowSpan/colSpan covered cells and keeps logical cell loo
     assert.equal(table.style.tableLayout, "fixed");
     const cols = [...table.querySelectorAll("colgroup col")].map((c) => /** @type {HTMLElement} */ (c).style.width);
     assert.deepEqual(cols, ["25%", "50%", "25%"]);
-    // Rows live in <tbody> so <colgroup> does not shift tr:nth-child(...) selectors.
-    assert.equal(table.querySelector("tr:nth-child(1) > td:nth-child(1)")?.textContent, "分类");
-    assert.equal(table.querySelector("tr:nth-child(2) > td:nth-child(1)")?.textContent, "一类");
+    // Row 0 lives in <thead> with <th scope="col"> when headerRow !== false; body rows live in <tbody>.
+    const firstHeader = table.querySelector("thead > tr:nth-child(1) > th:nth-child(1)");
+    assert.equal(firstHeader?.textContent, "分类");
+    assert.equal(firstHeader?.getAttribute("scope"), "col");
+    assert.equal(table.querySelector("tbody > tr:nth-child(1) > td:nth-child(1)")?.textContent, "一类");
     assert.equal(table.rows[0].cells.length, 3);
     assert.equal(table.rows[1].cells.length, 3);
     assert.equal(table.rows[1].cells[0].rowSpan, 2);

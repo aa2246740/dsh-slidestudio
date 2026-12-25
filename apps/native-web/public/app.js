@@ -12,6 +12,7 @@ import {
   syncTableSelection,
 } from "./table-paint.js";
 import { SHAPE_GROUP_LABELS, ELEMENT_TYPE_LABELS } from "./element-labels.js";
+import { appendA11yInspectorSection } from "./inspector-a11y.js";
 import { onLangChange, t } from "./i18n.js";
 import { syncDisclosureButton, syncPressedGroup, syncTabGroup } from "./aria-controls.js";
 import { createEditorLeaseClient, editorApiErrorMessage } from "./editor-lease.js";
@@ -1386,8 +1387,8 @@ function paintSlide(target, m, opts = {}) {
         dragClickClaimId = "";
         if (ev.target.classList?.contains("handle")) return;
         if (editingId === el.id) return;
-        const fromCell = Boolean(ev.target.closest?.("td"));
-        if (fromCell && (editingCell || ev.target.closest("td")?.isContentEditable)) return;
+        const fromCell = Boolean(ev.target.closest?.("td, th"));
+        if (fromCell && (editingCell || ev.target.closest("td, th")?.isContentEditable)) return;
         if (editingCell) {
           void commitTableEdit().catch((error) =>
             showToast(t(`保存表格失败：{p0}`, { p0: error instanceof Error ? error.message : String(error) })));
@@ -3317,6 +3318,7 @@ function renderCtxBar() {
     };
     const [key, title, description] = labels[el.type] || ["object", t("对象"), t("对象属性")];
     wrapPropertyChildren(bar, typeStart, key, title, description);
+    appendA11yInspectorSection(bar, el, { allowed, command, propertyInput, propertySwitch, propertyStateNote, appendPropertyDisclosure, disableForLockedSelection });
   }
 
   const anyLocked = Boolean(el.locked);
