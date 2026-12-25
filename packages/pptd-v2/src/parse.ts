@@ -291,12 +291,17 @@ function safeJoin(root: string, rel: string): string {
   return resolved;
 }
 
+export type LoadProjectOptions = {
+  /** Optional cap on the number of `.page` files parsed (e.g. `1` for cover-only previews). A capped project is read-only. */
+  maxPages?: number;
+};
+
 /**
  * Load a .pptd file or project directory without locking. Atomic replacement
  * protects individual files. Use withProjectWriteLock for a read-modify-write
  * transaction.
  */
-export function loadProject(source: string): PptdProject {
+export function loadProject(source: string, opts?: LoadProjectOptions): PptdProject {
   const abs = path.resolve(source);
   let manifestPath: string;
   let rootDir: string;
@@ -324,7 +329,9 @@ export function loadProject(source: string): PptdProject {
   const presentation = assertPresentation(readYamlFileCached(manifestPath), manifestPath);
   assertLayoutSchema(presentation, manifestPath);
 
-  const pages = presentation.pages.map((rel) => {
+  const pagePaths =
+    opts?.maxPages !== undefined ? presentation.pages.slice(0, Math.max(0, opts.maxPages)) : presentation.pages;
+  const pages = pagePaths.map((rel) => {
     const pagePath = safeJoin(rootDir, rel);
     if (!fs.existsSync(pagePath)) {
       throw new PptdError(`missing page file: ${rel}`);
@@ -338,12 +345,20 @@ export function loadProject(source: string): PptdProject {
     manifestPath,
     presentation,
     pages,
+    ...(pages.length < presentation.pages.length ? { partial: true as const } : {}),
   };
+}
+
+/** Validate the .pptd manifest and parse only page 0 (the cover) if present. */
+export function loadProjectCover(source: string): PptdProject {
+  return loadProject(source, { maxPages: 1 });
 }
 
 /** Write project back to disk (only dirty page files, then manifest last). */
 export function saveProject(project: PptdProject): SaveProjectResult {
   const { rootDir, presentation, pages } = project;
+  // The manifest is rebuilt from the loaded pages, so saving would drop every page that was not.
+  if (project.partial) throw new PptdError("a partially loaded project cannot be saved");
   const resolvedRoot = path.resolve(rootDir);
   return withProjectWriteLock(resolvedRoot, () => {
     const manifestName = path.basename(project.manifestPath);

@@ -36,6 +36,7 @@ import {
 } from "./project-disk-revision.mjs";
 import { advanceProjectCommitSeq, projectCommitStamp as commitStamp, syncProjectCommitSeq } from "./project-commit-clock.mjs";
 import { createProjectDiscovery, projectChangedSince } from "./project-discovery.mjs";
+import { buildVersionSummaries, createVersionCoverCache } from "./version-summaries.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -2320,6 +2321,7 @@ async function readBodyOnce(req) {
 }
 
 const nativePromise = loadNative();
+const versionCoverCache = createVersionCoverCache();
 
 function harnessLlmConfig() {
   const baseUrl = process.env.SLIDESTUDIO_LLM_BASE_URL?.trim();
@@ -3221,25 +3223,17 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       const projectRoot = projectForRequest(url, null);
       await ensureSession(native, projectRoot);
       const liveRevision = projectDiskRevision(projectRoot);
-      const versionList = native.store.listVersions(projectRoot);
-      const versions = versionList.map((v) => {
-        try {
-          const versionRoot = native.store.versionDir(projectRoot, v.id);
-          const preview = native.canvas.openSession(versionRoot, {
-            allowedControlIds: [],
-          });
-          return {
-            ...v,
-            thumbs: native.canvas.renderAllPages(preview),
-            revision: projectDiskRevision(versionRoot),
-          };
-        } catch {
-          return v;
-        }
-      });
-      const latest = versions.at(-1);
-      const currentVersionId = latest?.revision === liveRevision ? latest.id : undefined;
-      return json(res, 200, { versions, currentVersionId });
+      return json(
+        res,
+        200,
+        buildVersionSummaries({
+          native,
+          projectRoot,
+          liveRevision,
+          coverCache: versionCoverCache,
+          computeDiskRevision: projectDiskRevision,
+        }),
+      );
     }
 
     const versionPreview = url.pathname.match(/^\/api\/versions\/([^/]+)$/);
