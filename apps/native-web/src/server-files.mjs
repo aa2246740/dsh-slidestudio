@@ -67,6 +67,11 @@ export function waitForRestoreBarrier() {
   waitForTestBarrier("NATIVE_WEB_RESTORE_BARRIER_DIR", "pre-snapshot", "restore");
 }
 
+/** @param {string} root @param {string} candidate */
+function isInside(root, candidate) {
+  return candidate.startsWith(root.endsWith(path.sep) ? root : `${root}${path.sep}`);
+}
+
 /**
  * Resolve a project directory strictly inside `<root>/output` using canonical realpaths.
  * @param {string} root
@@ -76,10 +81,7 @@ export function waitForRestoreBarrier() {
 export function resolveOutputProject(root, raw) {
   const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(root, raw);
   const output = path.resolve(root, "output");
-  const rel = path.relative(output, abs);
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
-    throw new Error("resume path must be under output/");
-  }
+  if (!isInside(output, abs)) throw new Error("resume path must be under output/");
   let realOutput;
   let realAbs;
   try {
@@ -90,16 +92,38 @@ export function resolveOutputProject(root, raw) {
     if (code === "ENOENT") throw new Error("没有可继续的生成进度", { cause: error });
     throw new Error("resume path must be under output/", { cause: error });
   }
-  const outputPrefix = realOutput.endsWith(path.sep) ? realOutput : `${realOutput}${path.sep}`;
-  if (!realAbs.startsWith(outputPrefix)) {
-    throw new Error("resume path must be under output/");
-  }
+  if (!isInside(realOutput, realAbs)) throw new Error("resume path must be under output/");
   return abs;
 }
 
 /**
+ * Canonical path of `file` when it is a regular file inside `root`, otherwise `null`.
+ * @param {string} root
+ * @param {string} file
+ * @returns {string | null}
+ */
+export function containedFile(root, file) {
+  try {
+    const realFile = fs.realpathSync(file);
+    return isInside(fs.realpathSync(root), realFile) && fs.statSync(realFile).isFile() ? realFile : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {string} file */
+function isSymlink(file) {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Resolve a static asset path strictly within `publicDir` using canonical realpaths.
- * Returns `null` if the request escapes `publicDir` via traversal, sibling prefix, or symlinks.
+ * Missing files and directories resolve to `index.html` (SPA fallback). Returns `null` if the
+ * request escapes `publicDir` via traversal, sibling prefix, or symlinks.
  * @param {string} pathname
  * @param {boolean} hubPath
  * @param {string} publicDir
@@ -107,29 +131,15 @@ export function resolveOutputProject(root, raw) {
  */
 export function resolveStaticPublicFile(pathname, hubPath, publicDir) {
   const root = path.resolve(publicDir);
-  const target = hubPath ? "hub.html" : pathname === "/" ? "index.html" : pathname;
-  const candidate = path.join(root, target);
-  const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
-  if (candidate !== root && !candidate.startsWith(rootPrefix)) return null;
-  let realPublic;
+  const candidate = path.join(root, hubPath ? "hub.html" : pathname);
+  if (candidate !== root && !isInside(root, candidate)) return null;
   try {
-    realPublic = fs.realpathSync(root);
-  } catch {
-    return null;
-  }
-  const realPrefix = realPublic.endsWith(path.sep) ? realPublic : `${realPublic}${path.sep}`;
-  try {
+    const realRoot = fs.realpathSync(root);
     const realCandidate = fs.realpathSync(candidate);
-    if (realCandidate !== realPublic && !realCandidate.startsWith(realPrefix)) return null;
-    if (!fs.statSync(realCandidate).isDirectory()) return realCandidate;
-  } catch (error) {
-    const code = error instanceof Error && "code" in error ? error.code : undefined;
-    if (code !== "ENOENT") return null;
-    try {
-      if (fs.lstatSync(candidate).isSymbolicLink()) return null;
-    } catch {
-      // Missing file falls through to the SPA index.html fallback below.
-    }
+    if (realCandidate !== realRoot && !isInside(realRoot, realCandidate)) return null;
+    if (fs.statSync(realCandidate).isFile()) return realCandidate;
+  } catch {
+    if (isSymlink(candidate)) return null;
   }
-  return path.join(realPublic, "index.html");
+  return containedFile(root, path.join(root, "index.html"));
 }

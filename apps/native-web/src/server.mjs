@@ -39,7 +39,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 import { readProjectSessionTrace } from "./session-trace-journal.mjs";
-import { resolveOutputProject, resolveStaticPublicFile } from "./server-files.mjs";
+import { containedFile, resolveOutputProject, resolveStaticPublicFile } from "./server-files.mjs";
 import { buildPdfFromPngs } from "./png-pdf.mjs";
 import { AttachmentStore, decodeAttachmentUpload as decodeDataUrl } from "./attachments.mjs";
 import { guardEditorWrite } from "./editor-lease.mjs";
@@ -2043,20 +2043,14 @@ function contentType(file) {
 
 function coverRasterFile(root) {
   const dir = path.join(root, "_agent", "rasters");
-  if (!fs.existsSync(dir)) return null;
-  const names = fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith(".png"));
-  const prefer = names.find((name) => /^(cover|page-0*1)\.png$/i.test(name));
-  const pick = prefer || names.sort()[0];
-  if (!pick) return null;
+  let names;
   try {
-    const realRoot = fs.realpathSync(root);
-    const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
-    const realFile = fs.realpathSync(path.join(dir, pick));
-    if (!realFile.startsWith(rootPrefix) || !fs.statSync(realFile).isFile()) return null;
-    return realFile;
+    names = fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith(".png"));
   } catch {
     return null;
   }
+  const pick = names.find((name) => /^(cover|page-0*1)\.png$/i.test(name)) || names.sort()[0];
+  return pick ? containedFile(root, path.join(dir, pick)) : null;
 }
 
 /** Project dirs may live under the workspace or the OS temp dir (tests). */
@@ -3661,7 +3655,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         "Content-Type": "image/png",
         "Cache-Control": "no-store",
       });
-      fs.createReadStream(file).pipe(res);
+      fs.createReadStream(file).on("error", (error) => res.destroy(error)).pipe(res);
       return;
     }
 
@@ -4505,7 +4499,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
       });
-      return fs.createReadStream(runtimeFile).pipe(res);
+      return fs.createReadStream(runtimeFile).on("error", (error) => res.destroy(error)).pipe(res);
     }
 
     // static — bare `/` is Create Hub; `/?project=` / `/?workspace=` / `/?generate=` stay the editor
@@ -4535,7 +4529,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         "object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
     }
     res.writeHead(200, headers);
-    fs.createReadStream(filePath).pipe(res);
+    fs.createReadStream(filePath).on("error", (error) => res.destroy(error)).pipe(res);
   } catch (e) {
     diagnostics.error(e, { requestId: req.headers["x-request-id"] });
     const status = Number(e?.statusCode);
@@ -4564,12 +4558,12 @@ export {
   finishReviewBatch,
   normalizeReviewBatchItems,
   captureWorkspaceEditScope,
+  coverRasterFile,
   deleteProject,
   discoverProjects,
   generationActivityForRequest,
   readReviewThreads,
   resolveProjectPath,
-  resolveStaticPublicFile,
   releaseReviewAiLock,
   retentionDaysFromEnv,
   reviewAiLockByToken,
