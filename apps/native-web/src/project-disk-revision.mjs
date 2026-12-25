@@ -115,22 +115,3 @@ export function updateDiskRevisionCacheAfterSave(root, saveResult) {
   rememberEntries(resolved, entries);
   return hashDiskRevisionEntries(entries);
 }
-
-/**
- * Newest write to a deck's pages or version list. Saves leave an unchanged manifest alone, so its mtime does not
- * show that the deck is in use.
- * @param {string} root
- * @param {unknown} pages page paths as listed by the manifest
- */
-export function latestDeckWriteMs(root, pages) {
-  const resolved = path.resolve(root);
-  let latest = 0;
-  for (const rel of [path.join(".versions", "manifest.json"), ...(Array.isArray(pages) ? pages : [])]) {
-    if (typeof rel !== "string") continue;
-    const file = path.resolve(resolved, rel);
-    if (!file.startsWith(resolved + path.sep)) continue;
-    const st = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (st?.isFile()) latest = Math.max(latest, st.mtimeMs);
-  }
-  return latest;
-}

@@ -78,6 +78,12 @@ test("external data directory supports project discovery, relative open, PPTX ex
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: project }),
     });
+  // Prime warm cache before testing locked/unlocked DELETE /api/projects.
+  const warmList = await (await fetch(`${base}/api/projects`)).json();
+  assert.equal(
+    warmList.projects.some((p) => p.id === "persistent-deck"),
+    true,
+  );
   // A deck under a held comment-review guard is never deleted.
   const guard = path.join(project, "_agent", "ai-review-lock.v1.json");
   fs.mkdirSync(path.dirname(guard), { recursive: true });
@@ -92,5 +98,11 @@ test("external data directory supports project discovery, relative open, PPTX ex
   fs.rmSync(guard);
   const deleted = await deleteProject();
   assert.equal(deleted.status, 200);
+  const deletedBody = await deleted.json();
+  assert.equal(deletedBody.ok, true);
+  assert.equal(
+    deletedBody.projects.some((p) => p.id === "persistent-deck"),
+    false,
+  );
   assert.equal(fs.existsSync(project), false);
 });
