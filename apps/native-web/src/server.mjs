@@ -39,6 +39,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 import { readProjectSessionTrace } from "./session-trace-journal.mjs";
+import { containedFile, resolveOutputProject, resolveStaticPublicFile } from "./server-files.mjs";
 import { buildPdfFromPngs } from "./png-pdf.mjs";
 import { AttachmentStore, decodeAttachmentUpload as decodeDataUrl } from "./attachments.mjs";
 import { guardEditorWrite } from "./editor-lease.mjs";
@@ -2042,22 +2043,14 @@ function contentType(file) {
 
 function coverRasterFile(root) {
   const dir = path.join(root, "_agent", "rasters");
-  if (!fs.existsSync(dir)) return null;
-  const names = fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith(".png"));
-  const prefer = names.find((name) => /^(cover|page-0*1)\.png$/i.test(name));
-  const pick = prefer || names.sort()[0];
-  return pick ? path.join(dir, pick) : null;
-}
-
-function resolveOutputProject(root, raw) {
-  const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(root, raw);
-  const output = path.resolve(root, "output");
-  const rel = path.relative(output, abs);
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
-    throw new Error("resume path must be under output/");
+  let names;
+  try {
+    names = fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith(".png"));
+  } catch {
+    return null;
   }
-  if (!fs.existsSync(abs)) throw new Error("没有可继续的生成进度");
-  return abs;
+  const pick = names.find((name) => /^(cover|page-0*1)\.png$/i.test(name)) || names.sort()[0];
+  return pick ? containedFile(root, path.join(dir, pick)) : null;
 }
 
 /** Project dirs may live under the workspace or the OS temp dir (tests). */
@@ -3662,7 +3655,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         "Content-Type": "image/png",
         "Cache-Control": "no-store",
       });
-      fs.createReadStream(file).pipe(res);
+      fs.createReadStream(file).on("error", (error) => res.destroy(error)).pipe(res);
       return;
     }
 
@@ -4506,7 +4499,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
       });
-      return fs.createReadStream(runtimeFile).pipe(res);
+      return fs.createReadStream(runtimeFile).on("error", (error) => res.destroy(error)).pipe(res);
     }
 
     // static — bare `/` is Create Hub; `/?project=` / `/?workspace=` / `/?generate=` stay the editor
@@ -4516,13 +4509,10 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       url.searchParams.has("generate");
     const hubPath =
       url.pathname === "/hub" || (url.pathname === "/" && !editorQuery);
-    let filePath = path.join(PUBLIC, hubPath ? "hub.html" : url.pathname === "/" ? "index.html" : url.pathname);
-    if (!filePath.startsWith(PUBLIC)) {
+    const filePath = resolveStaticPublicFile(url.pathname, hubPath, PUBLIC);
+    if (!filePath) {
       res.writeHead(403);
       return res.end("forbidden");
-    }
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      filePath = path.join(PUBLIC, "index.html");
     }
     const headers = {
       "Content-Type": contentType(filePath),
@@ -4539,7 +4529,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         "object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
     }
     res.writeHead(200, headers);
-    fs.createReadStream(filePath).pipe(res);
+    fs.createReadStream(filePath).on("error", (error) => res.destroy(error)).pipe(res);
   } catch (e) {
     diagnostics.error(e, { requestId: req.headers["x-request-id"] });
     const status = Number(e?.statusCode);
@@ -4568,6 +4558,7 @@ export {
   finishReviewBatch,
   normalizeReviewBatchItems,
   captureWorkspaceEditScope,
+  coverRasterFile,
   deleteProject,
   discoverProjects,
   generationActivityForRequest,
