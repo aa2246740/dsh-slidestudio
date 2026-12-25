@@ -45,14 +45,10 @@ import { paletteSourceIds } from "./domain/design-aspects.js";
 import { writeJsonAtomic } from "./domain/atomic-file.js";
 import { parseCanonicalPagePlan, type CanonicalPlanPage } from "./domain/page-plan.js";
 import { forwardPlanFeedback } from "./domain/material-use.js";
-import {
-  currentVisualReviewsMissing,
-  ensureRunLedgerExecutionPolicy,
-  inspectRunLedger,
-  readRunLedger,
-} from "./domain/run-ledger.js";
+import { currentVisualReviewsMissing, ensureRunLedgerExecutionPolicy, readRunLedger } from "./domain/run-ledger.js";
 import { inspectGenerationActivity } from "./generation-activity.js";
 import { inspectProjectExecution } from "./execution-observation.js";
+import { observeProjectSnapshot, type ProjectObservationSnapshot } from "./observation-snapshot.js";
 import { composeGateFailure } from "./domain/compose-gate-failure.js";
 import {
   canonicalizeAdoptedSourceIds,
@@ -535,23 +531,20 @@ export function createPresentationRun(deps: PresentationRunDeps = {}): Presentat
       };
     },
 
-    async inspect(runId: RunId): Promise<RunInspection> {
+    async inspect(runId: RunId, observation?: ProjectObservationSnapshot): Promise<RunInspection> {
       const binding = lookup(runId);
       const catalog = loadReferenceCatalog(repoRoot);
-      let pageCount = 0;
-      let title = "";
-      let pageOrder: string[] = [];
-      try {
-        const project = loadProject(binding.projectRoot);
-        pageCount = project.pages.length;
-        title = project.presentation.title ?? "";
-        pageOrder = project.pages.map((loaded) => path.basename(loaded.path).replace(/\.page$/i, ""));
-      } catch {
-        pageCount = 0;
-      }
-      const ledger = inspectRunLedger(binding.projectRoot);
+      const obs = observation ?? observeProjectSnapshot(binding.projectRoot);
+      const project = obs.project;
+      const pageCount = project ? project.pages.length : 0;
+      const title = project ? (project.presentation.title ?? "") : "";
+      const pageOrder = project
+        ? project.pages.map((loaded) => path.basename(loaded.path).replace(/\.page$/i, ""))
+        : [];
+      const ledger = obs.inspection;
       const composed = ledger.composed;
-      const exported = Boolean(readVerifiedDelivery(binding.projectRoot));
+      const verifiedDelivery = readVerifiedDelivery(binding.projectRoot);
+      const exported = Boolean(verifiedDelivery);
       const authorityReading = readDesignAuthority(binding.projectRoot);
       const designAuthority = authorityReading.kind === "valid" ? authorityReading.authority : undefined;
       const designSystemId = effectiveCatalogPackId(
@@ -573,10 +566,10 @@ export function createPresentationRun(deps: PresentationRunDeps = {}): Presentat
         ...(designAuthority ? { designAuthority } : {}),
         receipts: listSourceReceipts(binding.projectRoot),
         catalog: { sourceFiles: catalog.sourceFiles, visualFiles: catalog.visualFiles },
-        capabilities: inspectProjectCapabilities(binding.projectRoot),
+        capabilities: obs.capability,
         composed,
         exported,
-        visualReviewMissing: currentVisualReviewsMissing(binding.projectRoot, pageCount),
+        visualReviewMissing: currentVisualReviewsMissing(binding.projectRoot, pageCount, process.env, obs),
         ledger,
         // inspection.pages tracks pages that exist now: a structurally deleted
         // page keeps its historical revision facts but must not look alive.
@@ -585,11 +578,12 @@ export function createPresentationRun(deps: PresentationRunDeps = {}): Presentat
         structuralReview: ledger.structuralReview,
         composeReady: ledger.composeReady,
         composeBlockers: ledger.composeBlockers,
-        activity: inspectGenerationActivity(binding.projectRoot),
+        activity: inspectGenerationActivity(binding.projectRoot, obs),
         execution: inspectProjectExecution({
           root: binding.projectRoot,
-          capability: inspectProjectCapabilities(binding.projectRoot),
-          verifiedDelivery: readVerifiedDelivery(binding.projectRoot),
+          capability: obs.capability,
+          verifiedDelivery,
+          observation: obs,
           binding: {
             provider: binding.provider,
             design:

@@ -21,6 +21,12 @@ export type {
 } from "./types.js";
 export { projectExecution, type ProjectExecutionInput } from "./execution.js";
 export { inspectProjectExecution, type ProjectExecutionObservationInput } from "./execution-observation.js";
+export {
+  observeProjectSnapshot,
+  type ObserveProjectSnapshotOptions,
+  type ProjectObservationSnapshot,
+} from "./observation-snapshot.js";
+export { loadProjectSnapshot, type LoadedProjectSnapshot } from "./domain/project-snapshot.js";
 export { parseCanonicalPagePlan, TODO_EXHIBIT_KINDS, type CanonicalPlanPage } from "./domain/page-plan.js";
 export {
   canonicalPageId,
@@ -259,6 +265,7 @@ export {
   stableSha256,
   readRunLedger,
   inspectRunLedger,
+  type InspectRunLedgerOptions,
   currentPageRevision,
   recordPageRevision,
   authorizePageEdit,

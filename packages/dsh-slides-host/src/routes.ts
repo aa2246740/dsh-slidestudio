@@ -21,8 +21,10 @@ import { userTurnMessage, type SlidesSessionHandle } from "./session-handle.js";
 import {
   inspectProjectCapabilities,
   inspectProjectExecution,
+  observeProjectSnapshot,
   readVerifiedDelivery,
   type PresentationRun,
+  type ProjectObservationSnapshot,
 } from "@open-slidestudio/presentation-run";
 import { attachmentsStoreDir, MaterialVerificationError, verifySessionMaterials } from "@open-slidestudio/slides-tools";
 import { pickRequestedRasterFile, SliceSessionStore } from "./slice-session.js";
@@ -120,6 +122,7 @@ function currentExecution(
   runtime: SlidesHostRuntime,
   binding: NonNullable<ReturnType<SliceSessionStore["bindingFor"]>>,
   phase: string,
+  observation?: ProjectObservationSnapshot,
 ) {
   const root = runtime.store.resolveRoot(binding);
   const wait = readRateLimitWait(root);
@@ -128,9 +131,10 @@ function currentExecution(
     root,
     agentBusy: runtime.agentBusy(binding.dshSessionId) || hasActiveLiveTurn(root, binding.dshSessionId),
     retryScheduled: Boolean(wait && wait.nextRetryAt > Date.now()),
-    capability: inspectProjectCapabilities(root),
+    capability: observation?.capability ?? inspectProjectCapabilities(root),
     verifiedDelivery: readVerifiedDelivery(root),
     currentAttemptId: readAttempt(root)?.attemptId ?? null,
+    observation,
     terminalFault: fault
       ? {
           attemptId: fault.attemptId,
@@ -141,6 +145,38 @@ function currentExecution(
         }
       : undefined,
     binding: { provider: binding.provider, design: binding.design },
+  });
+}
+
+async function handleStatePoll(runtime: SlidesHostRuntime, sessionId: string, res: ServerResponse): Promise<void> {
+  const binding = runtime.store.bindingFor(sessionId);
+  // A dead turn outlives its agent only on disk: when nothing is busy, a
+  // trace turn still open means the process that owned it is gone. Mark it
+  // interrupted before projecting so the reader sees paused, not thinking.
+  const boundRoot = binding ? runtime.store.resolveRoot(binding) : undefined;
+  const liveBusy = runtime.agentBusy(sessionId) || Boolean(boundRoot && hasActiveLiveTurn(boundRoot, sessionId));
+  if (boundRoot && !liveBusy) {
+    try {
+      markInterruptedTurn(boundRoot);
+    } catch {
+      /* best-effort: observation must never fail on a trace write */
+    }
+  }
+  if (binding) runtime.presentation.hydrate(boundRoot!);
+  const observation = boundRoot ? observeProjectSnapshot(boundRoot) : undefined;
+  const snap = runtime.store.inspect(sessionId, observation);
+  const inspection = binding ? await runtime.presentation.inspect(sessionId, observation) : undefined;
+  const attempt = boundRoot ? readAttempt(boundRoot) : undefined;
+  const execution = boundRoot && binding ? currentExecution(runtime, binding, snap.phase.kind, observation) : undefined;
+  sendJson(res, 200, {
+    ...snap,
+    questions: binding ? (runtime.questions?.list(sessionId) ?? []) : [],
+    agentStatus: liveBusy ? "busy" : "idle",
+    kernel: "dsh",
+    hostDirected: false,
+    inspection,
+    execution,
+    attemptId: attempt?.attemptId ?? null,
   });
 }
 
@@ -610,41 +646,7 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
     }
     const stateParams = match(pathname, "/slides/state/:sessionId");
     if (req.method === "GET" && stateParams) {
-      const sessionId = stateParams.sessionId!;
-      const binding = runtime.store.bindingFor(sessionId);
-      // A dead turn outlives its agent only on disk: when nothing is busy, a
-      // trace turn still open means the process that owned it is gone. Mark it
-      // interrupted before projecting so the reader sees paused, not thinking.
-      const boundRoot = binding ? runtime.store.resolveRoot(binding) : undefined;
-      const liveBusy = runtime.agentBusy(sessionId) || Boolean(boundRoot && hasActiveLiveTurn(boundRoot, sessionId));
-      if (boundRoot && !liveBusy) {
-        try {
-          markInterruptedTurn(boundRoot);
-        } catch {
-          /* best-effort: observation must never fail on a trace write */
-        }
-      }
-      const snap = runtime.store.inspect(sessionId);
-      let inspection = undefined;
-      if (binding) {
-        runtime.presentation.hydrate(boundRoot!);
-        inspection = await runtime.presentation.inspect(sessionId);
-      }
-      const root = boundRoot;
-      const wait = root ? readRateLimitWait(root) : undefined;
-      const fault = root ? readAgentError(root) : undefined;
-      const attempt = root ? readAttempt(root) : undefined;
-      const execution = root && binding ? currentExecution(runtime, binding, snap.phase.kind) : undefined;
-      sendJson(res, 200, {
-        ...snap,
-        questions: binding ? (runtime.questions?.list(sessionId) ?? []) : [],
-        agentStatus: liveBusy ? "busy" : "idle",
-        kernel: "dsh",
-        hostDirected: false,
-        inspection,
-        execution,
-        attemptId: attempt?.attemptId ?? null,
-      });
+      await handleStatePoll(runtime, stateParams.sessionId!, res);
       return;
     }
     const rasterParams = match(pathname, "/slides/raster/:sessionId/:pageId");
