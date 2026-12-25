@@ -90,10 +90,6 @@
   --accent-soft-2: var(--a-100);
   --accent-line: var(--a-200);
   --focus-outline: var(--a-600);
-  --focus-gap-color: var(--surface);
-  --focus-outline-width: 2px;
-  --focus-outline-offset: 2px;
-  --focus-ring: 0 0 0 2px var(--focus-gap-color);
   --primary-bg: var(--n-950);
   --primary-bg-hover: var(--n-800);
   --primary-text: var(--n-0);
@@ -215,8 +211,6 @@
   --accent-soft-2: var(--n-150);
   --accent-line: var(--n-400);
   --focus-outline: var(--n-950);
-  --focus-gap-color: var(--surface);
-  --focus-ring: 0 0 0 2px var(--focus-gap-color);
   --primary-bg: #11110f;
   --primary-bg-hover: #2a2924;
   --primary-text: #f8f5ed;
@@ -240,23 +234,16 @@
   --font-display: var(--font-ui);
 }
 
-/* Shared dual-color keyboard focus ring (WCAG 2.2 SC 2.4.7, G195, C40). */
-:focus-visible {
-  outline: var(--focus-outline-width) solid var(--focus-outline);
-  outline-offset: var(--focus-outline-offset);
-  box-shadow: var(--focus-ring);
+/* Dual-colour focus ring: surface gap + contrast outline. `:root` lifts it over
+   component shadows. The slide document paints its own editing outlines. */
+:root :focus-visible:not(:where(.slide *)) {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--surface);
 }
-
-/* Preserve visible focus outlines in Windows High Contrast / Forced Colors mode. */
 @media (forced-colors: active) {
   :root,
   :root[data-theme="ink"] {
     --focus-outline: Highlight;
-    --focus-gap-color: Canvas;
-  }
-
-  :focus-visible {
-    outline: var(--focus-outline-width) solid Highlight;
-    outline-offset: var(--focus-outline-offset);
   }
 }

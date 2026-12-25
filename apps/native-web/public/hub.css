@@ -30,11 +30,6 @@ button {
   color: inherit;
   cursor: pointer;
 }
-button:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--a-300);
-  outline-offset: 2px;
-}
 button:disabled {
   cursor: not-allowed;
 }
@@ -189,7 +184,7 @@ img {
   align-items: center;
   gap: 8px;
   padding: 12px 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-soft);
   flex-wrap: wrap;
 }
 .byok-name {
@@ -261,7 +256,7 @@ img {
   flex-direction: column;
   gap: 10px;
   padding-top: 12px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-soft);
 }
 .byok-form[hidden] {
   display: none !important;
@@ -435,8 +430,6 @@ img {
 .prompt-card {
   width: min(768px, 92vw);
   min-height: 174px;
-  border: 1px solid var(--n-200);
-  border-radius: 20px;
   background: var(--n-0);
   box-shadow: var(--shadow-card);
   padding: 16px 18px 14px;
@@ -506,7 +499,7 @@ img {
   color: var(--n-850);
 }
 .prompt-main textarea::placeholder {
-  color: var(--n-400);
+  color: var(--n-500);
 }
 .prompt-actions {
   height: 36px;
@@ -543,7 +536,7 @@ img {
   filter: brightness(0.97);
 }
 .mode-btn.active {
-  color: var(--n-400);
+  color: var(--n-500);
 }
 .prompt-spacer {
   flex: 1;
@@ -609,7 +602,7 @@ img {
   margin-top: 2px;
 }
 .reference-chip button {
-  color: var(--n-400);
+  color: var(--n-500);
   padding: 2px;
 }
 .reference-chip.is-failed {
@@ -626,7 +619,7 @@ img {
   flex: none;
 }
 .reference-chip .chip-retry {
-  color: var(--a-400);
+  color: var(--a-600);
   font-size: 11px;
   padding: 2px 4px;
 }
@@ -774,7 +767,7 @@ img {
 }
 .proj-meta small {
   font-size: 11px;
-  color: var(--n-400);
+  color: var(--n-500);
 }
 .proj-trash {
   flex: none;
@@ -983,7 +976,7 @@ img {
   background: var(--n-75);
 }
 .chip-menu button:disabled {
-  color: var(--n-400);
+  color: var(--n-500);
   cursor: not-allowed;
   opacity: 0.7;
 }
@@ -996,10 +989,6 @@ img {
 }
 .disabled-menu-option > button:disabled {
   pointer-events: none;
-}
-.disabled-menu-option:focus-visible {
-  outline: 2px solid var(--a-300);
-  outline-offset: 1px;
 }
 .chip-menu[hidden],
 .style-pop[hidden],
@@ -1370,7 +1359,7 @@ img {
   place-items: center;
   border: 1px dashed var(--n-300);
   border-radius: 7px;
-  color: var(--n-400);
+  color: var(--n-500);
   background: rgba(255, 255, 255, 0.38);
   font-size: 10px;
 }
@@ -1398,10 +1387,6 @@ img {
 }
 .generation-live-open:hover {
   background: var(--s-800);
-}
-.generation-live-open:focus-visible {
-  outline: 3px solid rgb(var(--accent-rgb) / 0.34);
-  outline-offset: 2px;
 }
 .generation-showcase.is-complete .generation-live-canvas > span {
   background: var(--s-700);
@@ -1539,7 +1524,7 @@ img {
   color: var(--n-600);
 }
 .tool-row small {
-  color: var(--n-400);
+  color: var(--n-500);
   font-size: 12px;
 }
 .tool-row .chev {
@@ -1643,11 +1628,6 @@ img {
 .pause-steer:focus {
   border-color: var(--focus-outline);
 }
-.pause-steer:focus-visible {
-  outline: var(--focus-outline-width) solid var(--focus-outline);
-  outline-offset: var(--focus-outline-offset);
-  box-shadow: var(--focus-ring);
-}
 .resume-hint {
   margin: 10px 4px 0;
   font-size: 12px;
@@ -1707,7 +1687,7 @@ img {
 }
 .result-card small {
   margin-top: 3px;
-  color: var(--n-400);
+  color: var(--n-500);
   font-size: 11px;
 }
 .result-card strong {
@@ -1751,7 +1731,7 @@ img {
   align-items: center;
   gap: 14px;
   margin: 12px 6px;
-  color: var(--n-400);
+  color: var(--n-500);
 }
 .reaction-row button {
   background: none;
@@ -1930,11 +1910,6 @@ img {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.proj-meta a:focus-visible {
-  outline: 2px solid var(--n-600);
-  outline-offset: 3px;
-  border-radius: 2px;
-}
 .projects-head {
   margin-bottom: 12px;
 }
@@ -1965,15 +1940,6 @@ body {
 }
 ::selection {
   background: var(--a-100);
-}
-button:focus-visible,
-textarea:focus-visible,
-input:focus-visible,
-select:focus-visible,
-a:focus-visible {
-  outline: var(--focus-outline-width) solid var(--focus-outline);
-  outline-offset: var(--focus-outline-offset);
-  box-shadow: var(--focus-ring);
 }
 
 .home-top {
@@ -2031,11 +1997,6 @@ a:focus-visible {
 }
 .prompt-main textarea::placeholder {
   color: var(--text-faint);
-}
-.prompt-main textarea:focus-visible {
-  outline: var(--focus-outline-width) solid var(--focus-outline);
-  outline-offset: var(--focus-outline-offset);
-  box-shadow: var(--focus-ring);
 }
 .freestyle-chip {
   border-color: var(--line);
@@ -2278,15 +2239,6 @@ a:focus-visible {
 .provider-oauth input:focus {
   border-color: var(--focus-outline);
 }
-.settings-pane input:focus-visible,
-.settings-card input:focus-visible,
-.byok-edit input:focus-visible,
-.provider-key input:focus-visible,
-.provider-oauth input:focus-visible {
-  outline: var(--focus-outline-width) solid var(--focus-outline);
-  outline-offset: var(--focus-outline-offset);
-  box-shadow: var(--focus-ring);
-}
 .byok-dot {
   background: var(--d-500);
 }
@@ -2431,9 +2383,9 @@ a:focus-visible {
 .model-option[aria-selected="true"] {
   background: var(--bg-hover);
 }
+.category-tabs button:focus-visible,
 .model-option:focus-visible,
 #pi-effort button:focus-visible {
-  outline: 2px solid var(--focus-outline);
   outline-offset: -2px;
 }
 .model-loading,
@@ -2524,7 +2476,6 @@ a:focus-visible {
 .prompt-card {
   min-height: 0;
   padding: 18px 18px 12px 22px;
-  border-color: var(--line-soft);
   border-radius: var(--radius-xl);
   box-shadow:
     0 1px 2px rgb(var(--shadow-rgb) / 0.04),
@@ -2588,11 +2539,6 @@ a:focus-visible {
 .prompt-actions .freestyle-chip:hover {
   background: var(--bg-hover);
   box-shadow: none;
-}
-.prompt-actions .freestyle-chip:focus-visible {
-  outline: var(--focus-outline-width) solid var(--focus-outline);
-  outline-offset: var(--focus-outline-offset);
-  box-shadow: var(--focus-ring);
 }
 .prompt-actions .freestyle-chip .chip-thumb {
   width: 22px;

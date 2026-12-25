@@ -1,147 +1,194 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { launchPinnedChromium } from "../../../scripts/lib/pinned-playwright.mjs";
+import { server } from "./server.mjs";
 
-const PUBLIC = path.resolve(fileURLToPath(new URL(".", import.meta.url)), "../public");
-const tokensCss = fs.readFileSync(path.join(PUBLIC, "tokens.css"), "utf8");
-const stylesCss = fs.readFileSync(path.join(PUBLIC, "styles.css"), "utf8");
-const hubCss = fs.readFileSync(path.join(PUBLIC, "hub.css"), "utf8");
+const ROOT = path.resolve(fileURLToPath(new URL(".", import.meta.url)), "../../..");
+const THEMES = ["warm", "ink"];
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "slides-a11y-tokens-"));
+const project = path.join(scratch, "project");
+let base = "";
+/** @type {Awaited<ReturnType<typeof launchPinnedChromium>>} */
+let browser;
 
-/**
- * @param {string} css
- * @param {string} selector
- * @returns {Record<string, string>}
- */
-function extractRuleBlock(css, selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
-  assert.ok(match, `Missing CSS block for ${selector}`);
-  /** @type {Record<string, string>} */
-  const vars = {};
-  for (const [, name, value] of match[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
-    vars[name] = value.trim();
+before(async () => {
+  fs.cpSync(path.join(ROOT, "fixtures/okp-yu7-ppt"), project, { recursive: true });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  base = `http://127.0.0.1:${address.port}`;
+  browser = await launchPinnedChromium({ headless: true });
+});
+after(async () => {
+  await browser?.close();
+  server.close();
+  fs.rmSync(scratch, { recursive: true, force: true });
+});
+
+/** @param {"hub" | "editor"} surface @param {string} theme @param {"active" | "none"} [forcedColors] */
+async function openPage(surface, theme, forcedColors = "none") {
+  const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 900 }, forcedColors });
+  await page.addInitScript((/** @type {string} */ value) => localStorage.setItem("oss.theme", value), theme);
+  await page.goto(
+    surface === "hub" ? `${base}/hub.html` : `${base}/index.html?project=${encodeURIComponent(project)}&workspace=0`,
+  );
+  if (surface === "editor") {
+    await page.locator("#slide .el").first().waitFor({ state: "visible" });
+    // The workspace cover lifts only after layout settles; sweeping earlier races it.
+    await page.locator("#workspace-cover").waitFor({ state: "hidden" });
   }
-  return vars;
+  await page.addStyleTag({ content: "*,*::before,*::after{transition:none!important;animation:none!important}" });
+  return page;
 }
 
-/**
- * @param {string} name
- * @param {Record<string, string>} themeVars
- * @param {Record<string, string>} [baseVars]
- * @returns {string}
- */
-function resolveColor(name, themeVars, baseVars = {}) {
-  let current = themeVars[name] ?? baseVars[name];
-  for (let depth = 0; depth < 8 && current; depth += 1) {
-    const varMatch = current.match(/^var\((--[a-z0-9-]+)\)$/i);
-    if (!varMatch) break;
-    current = themeVars[varMatch[1]] ?? baseVars[varMatch[1]];
-  }
-  assert.ok(current && /^#[0-9a-f]{6}$/i.test(current), `Expected hex color for ${name}, got ${current}`);
-  return current.toLowerCase();
+/** @param {string} color */
+function channels(color) {
+  return (color.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
 }
-
-/**
- * @param {string} hex
- * @returns {number}
- */
-function relativeLuminance(hex) {
-  const channels = [hex.slice(1, 3), hex.slice(3, 5), hex.slice(5, 7)].map((part) => {
-    const v = parseInt(part, 16) / 255;
-    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+/** @param {string} foreground @param {string} background */
+function contrast(foreground, background) {
+  const [a, b] = [foreground, background].map((color) => {
+    const [red = 0, green = 0, blue = 0] = channels(color).map((value) => {
+      const part = value / 255;
+      return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
   });
-  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-/**
- * @param {string} fgHex
- * @param {string} bgHex
- * @returns {number}
- */
-function contrastRatio(fgHex, bgHex) {
-  const l1 = relativeLuminance(fgHex);
-  const l2 = relativeLuminance(bgHex);
-  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+/** Computed on the page, so a later stylesheet that redefines a token is caught.
+ * @param {Awaited<ReturnType<typeof openPage>>} page @param {string[]} names */
+function computedTokens(page, names) {
+  return page.evaluate((/** @type {string[]} */ tokens) => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    const entries = tokens.map((name) => {
+      probe.style.color = `var(${name})`;
+      return [name, getComputedStyle(probe).color];
+    });
+    probe.remove();
+    return Object.fromEntries(entries);
+  }, names);
 }
 
-describe("WCAG 2.2 AA contrast tokens and dual-ring focus indicators", () => {
-  const warmVars = extractRuleBlock(tokensCss, ":root");
-  const inkVars = extractRuleBlock(tokensCss, ':root[data-theme="ink"]');
+const SURFACES = ["--surface", "--bg-app", "--bg-sunken"];
+/** @type {Array<[string[], string[], number]>} */
+const PAIRS = [
+  [["--text", "--text-2", "--text-muted", "--text-faint", "--accent-text", "--w-600"], SURFACES, 4.5],
+  [["--accent-text"], ["--accent-soft"], 4.5],
+  [["--primary-text"], ["--primary-bg", "--accent-text"], 4.5],
+  [["--line", "--line-strong", "--n-400", "--w-500", "--focus-outline"], SURFACES, 3],
+];
 
-  /** @type {Array<[string, Record<string, string>, Record<string, string>]>} */
-  const themes = [
-    ["Warm", warmVars, {}],
-    ["Ink", inkVars, warmVars],
-  ];
-
-  for (const [themeName, vars, base] of themes) {
-    it(`${themeName} theme text tokens meet >= 4.5:1 contrast (SC 1.4.3)`, () => {
-      const surfaces = ["--surface", "--bg-app", "--bg-sunken"];
-      for (const fgToken of ["--text-faint", "--w-500"]) {
-        const fg = resolveColor(fgToken, vars, base);
-        for (const bgToken of surfaces) {
-          const bg = resolveColor(bgToken, vars, base);
-          const ratio = contrastRatio(fg, bg);
-          assert.ok(
-            ratio >= 4.5,
-            `${themeName} ${fgToken} (${fg}) on ${bgToken} (${bg}) ratio ${ratio.toFixed(2)} < 4.5`,
-          );
+for (const theme of THEMES) {
+  for (const surface of /** @type {const} */ (["hub", "editor"])) {
+    test(`${theme} ${surface}: computed text and control tokens meet WCAG 2.2 AA`, async () => {
+      const page = await openPage(surface, theme);
+      const tokens = await computedTokens(page, [...new Set(PAIRS.flatMap(([a, b]) => [...a, ...b]))]);
+      for (const [foregrounds, backgrounds, minimum] of PAIRS) {
+        for (const foreground of foregrounds) {
+          for (const background of backgrounds) {
+            const ratio = contrast(tokens[foreground], tokens[background]);
+            assert.ok(ratio >= minimum, `${foreground} on ${background}: ${ratio.toFixed(2)} < ${minimum}`);
+          }
         }
       }
-      const accentText = resolveColor("--accent-text", vars, base);
-      const accentSoft = resolveColor("--accent-soft", vars, base);
-      const accentRatio = contrastRatio(accentText, accentSoft);
-      assert.ok(
-        accentRatio >= 4.5,
-        `${themeName} --accent-text (${accentText}) on --accent-soft (${accentSoft}) ratio ${accentRatio.toFixed(2)} < 4.5`,
+      await page.close();
+    });
+
+    test(`${theme} ${surface}: every visible control shows the shared ring for keyboard focus`, async () => {
+      const page = await openPage(surface, theme);
+      if (surface === "editor") {
+        await page.locator("#slide .el.text").first().click({ force: true });
+        await page.locator("#slide .el.selected").waitFor();
+      }
+      const [outline, gap] = Object.values(await computedTokens(page, ["--focus-outline", "--surface"]));
+      await page.keyboard.press("Tab");
+      const rings = await page.evaluate(() => {
+        const controls = [...document.querySelectorAll("button, a[href], input, select, textarea, summary")];
+        return controls.flatMap((element) => {
+          const control = /** @type {HTMLElement} */ (element);
+          const size = control.getBoundingClientRect();
+          control.focus();
+          if (!size.width || document.activeElement !== control) return [];
+          const style = getComputedStyle(control);
+          const focused = control.getBoundingClientRect();
+          return [
+            {
+              name: control.id || control.className || control.tagName,
+              ring: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`,
+              shift: focused.width !== size.width || focused.height !== size.height,
+            },
+          ];
+        });
+      });
+      assert.ok(rings.length >= (surface === "hub" ? 4 : 30), `only ${rings.length} controls were focusable`);
+      assert.deepEqual(
+        rings.filter(
+          (/** @type {{ ring: string, shift: boolean }} */ entry) =>
+            entry.ring !== `solid 2px ${outline}` || entry.shift,
+        ),
+        [],
       );
-    });
-
-    it(`${themeName} theme non-text UI tokens meet >= 3.0:1 contrast (SC 1.4.11)`, () => {
-      const surfaces = ["--surface", "--bg-app", "--bg-sunken"];
-      for (const uiToken of ["--n-400", "--line", "--line-strong", "--focus-outline"]) {
-        const fg = resolveColor(uiToken, vars, base);
-        for (const bgToken of surfaces) {
-          const bg = resolveColor(bgToken, vars, base);
-          const ratio = contrastRatio(fg, bg);
-          assert.ok(
-            ratio >= 3.0,
-            `${themeName} ${uiToken} (${fg}) on ${bgToken} (${bg}) ratio ${ratio.toFixed(2)} < 3.0`,
-          );
-        }
-      }
+      assert.ok(contrast(outline, gap) >= 3, "outline and gap must contrast with each other on any backdrop");
+      await page.close();
     });
   }
+}
 
-  it("defines shared dual-color focus indicator tokens and forced-colors fallback", () => {
-    assert.ok(warmVars["--focus-outline"], "defines --focus-outline");
-    assert.ok(warmVars["--focus-gap-color"], "defines --focus-gap-color");
-    assert.ok(warmVars["--focus-outline-width"], "defines --focus-outline-width");
-    assert.ok(warmVars["--focus-outline-offset"], "defines --focus-outline-offset");
-    assert.ok(warmVars["--focus-ring"], "defines --focus-ring");
-    assert.match(
-      tokensCss,
-      /:focus-visible\s*\{[^}]*outline:\s*var\(--focus-outline-width\)\s+solid\s+var\(--focus-outline\)/,
-    );
-    assert.match(tokensCss, /@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*Highlight/);
+test("pointer clicks draw no ring, and the canvas ring stays outside the document", async () => {
+  const page = await openPage("editor", "warm");
+  await page.locator("#btn-comments").click();
+  assert.equal(
+    await page
+      .locator("#btn-comments")
+      .evaluate((/** @type {HTMLElement} */ node) => getComputedStyle(node).outlineStyle),
+    "none",
+  );
+  await page.locator("#btn-comments").click();
+
+  await page.keyboard.press("Tab");
+  await page.locator("#slide").focus();
+  const card = await page.locator(".slide-card").evaluate((/** @type {HTMLElement} */ node) => {
+    const style = getComputedStyle(node);
+    return [style.outlineStyle, style.outlineWidth, style.outlineOffset];
   });
+  assert.deepEqual(card, ["solid", "2px", "2px"]);
 
-  it("does not suppress focus outlines on the eight audited interactive control groups", () => {
-    /** @type {Array<[string, RegExp]>} */
-    const forbiddenOutlineNone = [
-      [stylesCss, /\.work-empty\s+button:focus-visible\s*\{[^}]*outline:\s*(none|0)/],
-      [stylesCss, /\.agent-attachment-chip\s*>\s*button:focus-visible\s*\{[^}]*outline:\s*(none|0)/],
-      [stylesCss, /\.insert-toolbar\s+\.insert-btn:focus-visible\s*\{[^}]*outline:\s*(none|0)/],
-      [stylesCss, /\.side-panel-head\s+\.icon-btn:focus-visible\s*\{[^}]*outline:\s*(none|0)/],
-      [stylesCss, /#property-panel\s+\.ctx-icon:focus-visible\s*\{[^}]*outline:\s*(none|0)/],
-      [stylesCss, /\.assistant-question-(title|custom):focus(?:-visible)?\s*\{[^}]*outline:\s*(none|0)/],
-      [hubCss, /\.pause-steer:focus(?:-visible)?\s*\{[^}]*outline:\s*(none|0)/],
-      [hubCss, /\.prompt-main\s+textarea:focus-visible\s*\{[^}]*outline:\s*(none|0)/],
-    ];
-    for (const [css, pattern] of forbiddenOutlineNone) {
-      assert.doesNotMatch(css, pattern, `Unexpected outline suppression matching ${pattern}`);
+  await page.locator("#slide .el.text").first().dblclick({ force: true });
+  const editing = await page.locator("#slide .el.is-editing").evaluate((/** @type {HTMLElement} */ node) => {
+    const style = getComputedStyle(node);
+    return { focused: node.matches(":focus-visible"), offset: style.outlineOffset, shadow: style.boxShadow };
+  });
+  assert.deepEqual(editing, { focused: true, offset: "0px", shadow: "none" });
+  await page.close();
+});
+
+for (const theme of THEMES) {
+  test(`${theme}: forced colours keep the ring in the system Highlight colour`, async () => {
+    for (const [surface, selector] of /** @type {const} */ ([
+      ["hub", ".prompt-main textarea"],
+      ["editor", "#btn-export"],
+    ])) {
+      const page = await openPage(surface, theme, "active");
+      await page.keyboard.press("Tab");
+      await page.locator(selector).focus();
+      const ring = await page.locator(selector).evaluate((/** @type {HTMLElement} */ node) => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.color = "Highlight";
+        const highlight = getComputedStyle(probe).color;
+        probe.remove();
+        const style = getComputedStyle(node);
+        return { style: style.outlineStyle, width: style.outlineWidth, system: style.outlineColor === highlight };
+      });
+      assert.deepEqual(ring, { style: "solid", width: "2px", system: true }, `${surface} ${selector}`);
+      await page.close();
     }
   });
-});
+}
