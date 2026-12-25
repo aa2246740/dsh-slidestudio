@@ -207,14 +207,29 @@ export function paintCropChromeStyles(node, c) {
 }
 
 /** @param {HTMLElement} node @param {RenderElement} el @param {boolean} liveRich */
+function applyCanvasTextLink(node, el, liveRich) {
+  if (!el.href) {
+    node.removeAttribute("role");
+    node.removeAttribute("aria-label");
+    return;
+  }
+  node.dataset.href = el.href;
+  node.title = el.href;
+  node.classList.add("is-link");
+  if (liveRich) return;
+  node.setAttribute("role", "link");
+  const labelText = String(
+    Array.isArray(el.runs) && el.runs.length ? el.runs.map((run) => run.text || "").join("") : el.text || "",
+  ).trim();
+  const linkDesc = t("链接：{p0}", { p0: el.href });
+  node.setAttribute("aria-label", labelText ? `${labelText} (${linkDesc})` : linkDesc);
+}
+
+/** @param {HTMLElement} node @param {RenderElement} el @param {boolean} liveRich */
 export function paintCanvasText(node, el, liveRich) {
   const [ha, va] = el.align || ["left", "top"];
   applyTextStyleToNode(node, el, liveRich);
-  if (el.href) {
-    node.dataset.href = el.href;
-    node.title = el.href;
-    node.classList.add("is-link");
-  }
+  applyCanvasTextLink(node, el, liveRich);
   if (el.wrap === false) {
     node.style.whiteSpace = "nowrap";
     // Match Office/WPS wrap="none" semantics so single-line display numerals are never clipped mid-glyph.

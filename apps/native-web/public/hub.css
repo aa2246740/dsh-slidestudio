@@ -1525,6 +1525,19 @@ img {
   align-items: center;
   gap: 10px;
   min-height: 30px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: inherit;
+  border-radius: 6px;
+}
+.tool-main:focus-visible {
+  outline: 2px solid var(--a-600);
+  outline-offset: 2px;
 }
 .tool-row.is-running .tool-main > span {
   color: var(--n-950);

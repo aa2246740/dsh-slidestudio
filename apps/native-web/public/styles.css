@@ -1150,6 +1150,19 @@ body {
   align-items: center;
   gap: 9px;
   min-height: 28px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: inherit;
+  border-radius: 6px;
+}
+.work-thread .tool-main:focus-visible {
+  outline: 2px solid var(--a-600);
+  outline-offset: 2px;
 }
 .work-thread .tool-row .tool-main > span {
   color: var(--n-600);
@@ -3118,9 +3131,14 @@ body.is-presenting #ctx-menu {
 }
 .handle-crop {
   pointer-events: auto;
+  padding: 0;
   background: var(--n-0);
   border-color: var(--n-950);
   z-index: 5;
+}
+.handle-crop:focus-visible {
+  outline: 2px solid var(--a-600);
+  outline-offset: 2px;
 }
 .el.is-cropping {
   outline: 1.5px dashed var(--a-600);

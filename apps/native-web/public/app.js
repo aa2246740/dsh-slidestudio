@@ -20,6 +20,7 @@ import { aiLockLostStatus, createAiLockLifecycle } from "./ai-lock-lifecycle.js"
 import { exportDegradationHtml } from "./export-degradation-labels.js";
 import {
   clearWaitingRow,
+  createDisclosureRow,
   createStepPainter,
   paintWaitingRow,
   prefersReducedMotion,
@@ -616,6 +617,7 @@ function enterTextEdit(id) {
   const runs = Array.isArray(el.runs) && el.runs.length ? el.runs : [{ text: el.text || "" }];
   fillNodeFromRuns(node, runs);
   node.contentEditable = "true";
+  node.removeAttribute("role");
   node.style.whiteSpace = "pre-wrap";
   node.classList.add("is-editing");
   bindEditingNode(node);
@@ -1307,7 +1309,12 @@ function paintSlide(target, m, opts = {}) {
     } else if (el.type === "shape") {
       paintCanvasShape(node, el, { mediaUrl });
     } else if (el.type === "image" && el.src) {
-      paintCanvasImage(node, el, { cropping: interactive && croppingId === el.id, mediaUrl, startCropDrag });
+      paintCanvasImage(node, el, {
+        cropping: interactive && croppingId === el.id,
+        mediaUrl,
+        startCropDrag,
+        nudgeCropHandle,
+      });
     } else if (el.type === "table" && el.tableRows) {
       const table = buildCanvasTable(el, {
         interactive,
@@ -1456,6 +1463,52 @@ function slideScale() {
   const t = slide.style.transform || "";
   const m = /scale\(([^)]+)\)/.exec(t);
   return m ? Number(m[1]) : 1;
+}
+
+/** @param {number} value */
+function clampCropFraction(value) {
+  return Math.max(0, Math.min(0.45, Math.round(value * 100) / 100));
+}
+
+/**
+ * @param {any} el
+ * @param {string} dir
+ * @param {number} dx
+ * @param {number} dy
+ */
+function nudgeCropHandle(el, dir, dx, dy) {
+  const live = model?.elements.find((candidate) => candidate.id === el.id) || el;
+  const prev = live.crop || {};
+  const next = {
+    left: prev.left || 0,
+    top: prev.top || 0,
+    right: prev.right || 0,
+    bottom: prev.bottom || 0,
+  };
+  let changed = false;
+  if (dir.includes("w") && dx) {
+    next.left = clampCropFraction(next.left + dx);
+    changed = true;
+  }
+  if (dir.includes("e") && dx) {
+    next.right = clampCropFraction(next.right - dx);
+    changed = true;
+  }
+  if (dir.includes("n") && dy) {
+    next.top = clampCropFraction(next.top + dy);
+    changed = true;
+  }
+  if (dir.includes("s") && dy) {
+    next.bottom = clampCropFraction(next.bottom - dy);
+    changed = true;
+  }
+  if (!changed) return;
+  const node = slideElNode(el.id);
+  if (node) paintCropChromeStyles(node, next);
+  void command("setImageCrop", { crop: next }).then(() => {
+    const handle = slideElNode(el.id)?.querySelector(`[data-crop="${dir}"]`);
+    if (handle instanceof HTMLElement) handle.focus();
+  });
 }
 
 function startCropDrag(ev, el, dir) {
@@ -1907,6 +1960,17 @@ function validateTextLink(raw) {
   return { error: t("链接仅支持 http、https、mailto、tel 或站内相对地址。") };
 }
 
+/** @param {string} raw */
+function openValidatedTextLink(raw) {
+  const validated = validateTextLink(raw);
+  if (validated.error || !validated.href) {
+    showToast(validated.error || t("链接仅支持 http、https、mailto、tel 或站内相对地址。"));
+    return false;
+  }
+  window.open(validated.href, "_blank", "noopener,noreferrer");
+  return true;
+}
+
 function setTextLinkDialogError(message = "") {
   const error = $("text-link-error");
   if (!error) return;
@@ -2242,6 +2306,78 @@ function propertyStateNote(text, tone = "") {
   note.className = `property-state-note ${tone}`.trim();
   note.textContent = text;
   return note;
+}
+
+/** @param {any} el */
+function buildTextActionRow(el) {
+  const editTextBtn = btn(t("编辑文字"), "element.text.content.set", () => enterTextEdit(el.id));
+  editTextBtn.id = "ctx-edit-text";
+  if (el.locked) editTextBtn.disabled = true;
+  const openLinkBtn = el.href
+    ? btn(t("打开链接"), "element.text.toolbar.link.set", () => openValidatedTextLink(el.href))
+    : null;
+  if (openLinkBtn) openLinkBtn.id = "ctx-open-link";
+  return propertyActionGrid(editTextBtn, openLinkBtn);
+}
+
+/** @param {any} el */
+function buildImageCropControls(el) {
+  const block = document.createElement("div");
+  block.className = "property-segment-block";
+  const heading = document.createElement("span");
+  heading.className = "property-control-label";
+  heading.textContent = t("裁切边距");
+  const grid = document.createElement("div");
+  grid.className = "property-number-grid";
+  grid.id = "ctx-crop-grid";
+  const crop = el.crop || {};
+  for (const [side, label] of [
+    ["left", t("左 %")],
+    ["top", t("上 %")],
+    ["right", t("右 %")],
+    ["bottom", t("下 %")],
+  ]) {
+    const pct = Math.round((crop[side] || 0) * 100);
+    grid.append(
+      propertyNumber(
+        label,
+        pct,
+        "element.image.crop.set",
+        (value) => {
+          const latest = selectedEl()?.crop || el.crop || {};
+          const next = {
+            left: latest.left || 0,
+            top: latest.top || 0,
+            right: latest.right || 0,
+            bottom: latest.bottom || 0,
+            [side]: clampCropFraction(value / 100),
+          };
+          const node = slideElNode(el.id);
+          if (node) paintCropChromeStyles(node, next);
+          command("setImageCrop", { crop: next });
+        },
+        {
+          id: `ctx-crop-${side}`,
+          field: `crop-${side}`,
+          min: 0,
+          max: 45,
+          step: 1,
+          error: t("裁切百分比需在 0 到 45 之间。"),
+        },
+      ),
+    );
+  }
+  const reset = btn(t("重置裁切"), "element.image.crop.set", () =>
+    command("setImageCrop", { crop: { left: 0, top: 0, right: 0, bottom: 0 } }),
+  );
+  reset.id = "crop-reset";
+  block.append(
+    heading,
+    grid,
+    propertyStateNote(t("裁切修改会即时应用；退出后仍可用撤销恢复。")),
+    propertyActionGrid(reset),
+  );
+  return block;
 }
 
 function ctxPop(id, title, svg, control, fill) {
@@ -2828,6 +2964,7 @@ function renderCtxBar() {
     listChoices.classList.add("property-segments");
     listRow.append(listTitle, listChoices);
     bar.append(listRow);
+    bar.append(buildTextActionRow(el));
     bar.append(propertyActionGrid(
       iconBtn(t("编辑链接"), ICO.link, (event) => openTextLinkDialog(event.currentTarget),
         "element.text.toolbar.link.set", el.href ? "on" : ""),
@@ -3072,10 +3209,7 @@ function renderCtxBar() {
     const primaryActions = propertyActionGrid(replace, cropAction);
     bar.append(primaryActions);
     if (croppingId === el.id) {
-      const reset = btn(t("重置裁切"), "element.image.crop.set", () =>
-        command("setImageCrop", { crop: { left: 0, top: 0, right: 0, bottom: 0 } }));
-      reset.id = "crop-reset";
-      bar.append(propertyStateNote(t("裁切修改会即时应用；退出后仍可用撤销恢复。")), reset);
+      bar.append(buildImageCropControls(el));
     }
     const fit = document.createElement("select");
     fit.className = "ctx-input";
@@ -7374,6 +7508,36 @@ function handleTabKeydown(ev, typing) {
   return true;
 }
 
+/** @param {EventTarget | null} target */
+function isNonCanvasControlTarget(target) {
+  if (!(target instanceof Element) || isCanvasKeyboardTarget(target)) return false;
+  return Boolean(target.closest("button, a[href], summary, select, input, textarea, [role='button'], [role='menuitem']"));
+}
+
+/**
+ * @param {KeyboardEvent} ev
+ * @param {boolean} typing
+ * @returns {boolean}
+ */
+function handleTextActivationKeydown(ev, typing) {
+  if (typing || editingId || isNonCanvasControlTarget(ev.target)) return false;
+  const el = selectedEl();
+  if (!el || el.type !== "text") return false;
+  const meta = ev.metaKey || ev.ctrlKey;
+  if (ev.key === "Enter" && meta && !ev.altKey && el.href) {
+    ev.preventDefault();
+    openValidatedTextLink(el.href);
+    return true;
+  }
+  if ((ev.key === "Enter" || ev.key === "F2") && !meta && !ev.altKey) {
+    if (el.locked) return false;
+    ev.preventDefault();
+    enterTextEdit(el.id);
+    return true;
+  }
+  return false;
+}
+
 /**
  * @param {KeyboardEvent} ev
  * @param {boolean} typing
@@ -7498,7 +7662,7 @@ window.addEventListener("keydown", (ev) => {
   // In annotation mode, Tab navigates the panel; editing shortcuts must not
   // recreate a canvas selection behind the comment targets.
   if (commentMode) return;
-  if (handleTabKeydown(ev, typing) || handleTableEnterKeydown(ev, typing)) return;
+  if (handleTabKeydown(ev, typing) || handleTextActivationKeydown(ev, typing) || handleTableEnterKeydown(ev, typing)) return;
   const meta = ev.metaKey || ev.ctrlKey;
   if (handleTextFormatShortcut(ev, meta)) return;
   if (typing) return;
@@ -7564,12 +7728,14 @@ if (typeof ResizeObserver !== "undefined") {
 
 function paintReasonRow(card, label, block) {
   if (!card || !block) return;
-  const row = document.createElement("div");
-  row.className = "tool-row is-expandable is-open";
-  row.innerHTML = `<div class="tool-main"><b>✎</b><span>${escapeHtmlText(label)}</span>${
-    block.summary ? `<small>${escapeHtmlText(block.summary)}</small>` : ""
-  }<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 6l6 6-6 6"/></svg></div><pre class="tool-detail">${escapeHtmlText(block.detail || "")}</pre>`;
-  row.addEventListener("click", () => row.classList.toggle("is-open"));
+  const { row } = createDisclosureRow({
+    icon: "✎",
+    label,
+    summary: block.summary || "",
+    detail: block.detail || "",
+    expandable: true,
+    open: true,
+  });
   card.append(row);
 }
 

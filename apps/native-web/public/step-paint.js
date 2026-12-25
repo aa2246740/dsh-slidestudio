@@ -6,33 +6,117 @@ export function prefersReducedMotion() {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+let disclosureIdSeq = 0;
+
+/**
+ * Shared native disclosure row builder for AI reasoning and live step rows.
+ * @param {{
+ *   icon?: string;
+ *   label?: string;
+ *   summary?: string;
+ *   detail?: string;
+ *   open?: boolean;
+ *   expandable?: boolean;
+ *   onUserToggle?: () => void;
+ * }} [opts]
+ */
+export function createDisclosureRow(opts = {}) {
+  const row = document.createElement("div");
+  row.className = "tool-row";
+  const detailId = `tool-detail-${++disclosureIdSeq}`;
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "tool-main";
+  button.setAttribute("aria-controls", detailId);
+
+  const icon = document.createElement("b");
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = opts.icon || "";
+
+  const label = document.createElement("span");
+  label.textContent = opts.label || "";
+
+  const summary = document.createElement("small");
+  if (opts.summary) {
+    summary.textContent = opts.summary;
+  } else {
+    summary.hidden = true;
+  }
+
+  const chev = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  chev.setAttribute("class", "chev");
+  chev.setAttribute("width", "14");
+  chev.setAttribute("height", "14");
+  chev.setAttribute("viewBox", "0 0 24 24");
+  chev.setAttribute("fill", "none");
+  chev.setAttribute("stroke", "currentColor");
+  chev.setAttribute("stroke-width", "1.8");
+  chev.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M9 6l6 6-6 6");
+  chev.append(path);
+
+  button.append(icon, label, summary, chev);
+
+  const pre = document.createElement("pre");
+  pre.className = "tool-detail";
+  pre.id = detailId;
+  pre.textContent = opts.detail || "";
+
+  /** @param {boolean} expandable @param {boolean} open */
+  const setState = (expandable, open) => {
+    const isExpandable = Boolean(expandable);
+    const isOpen = isExpandable && Boolean(open);
+    row.classList.toggle("is-expandable", isExpandable);
+    row.classList.toggle("is-open", isOpen);
+    button.setAttribute("aria-expanded", String(isOpen));
+  };
+
+  const hasDetail = Boolean(opts.detail);
+  setState(opts.expandable ?? hasDetail, opts.open ?? hasDetail);
+
+  button.addEventListener("click", () => {
+    if (!pre.textContent) return;
+    setState(true, !row.classList.contains("is-open"));
+    opts.onUserToggle?.();
+  });
+
+  row.append(button, pre);
+  return { row, button, icon, label, summary, pre, setState };
+}
+
+/**
+ * @param {HTMLElement | null} card
+ * @param {{ iconOf?: (step: any) => string; still?: () => boolean }} [opts]
+ */
 export function createStepPainter(card, opts = {}) {
-  const rowEls = new Map();
+  const rowEntries = new Map();
   const iconOf = opts.iconOf || ((s) => (s.status === "running" ? "◉" : "✎"));
   const still = opts.still || (() => true);
 
+  /** @param {any} s @param {number} index */
   return function paintStep(s, index) {
     if (!card || !still()) return;
-    let row = rowEls.get(index);
-    if (!row) {
-      row = document.createElement("div");
-      row.className = "tool-row";
-      row.innerHTML = `<div class="tool-main"><b></b><span></span><small hidden></small><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 6l6 6-6 6"/></svg></div><pre class="tool-detail"></pre>`;
-      row.addEventListener("click", () => {
-        if (!row.querySelector(".tool-detail")?.textContent) return;
-        row.classList.toggle("is-open");
-        row.dataset.userToggle = "1";
+    let entry = rowEntries.get(index);
+    if (!entry) {
+      entry = createDisclosureRow({
+        expandable: false,
+        open: false,
+        onUserToggle: () => {
+          entry.row.dataset.userToggle = "1";
+        },
       });
-      card.append(row);
-      rowEls.set(index, row);
+      card.append(entry.row);
+      rowEntries.set(index, entry);
     }
+    const { row, icon, label, summary, pre, setState } = entry;
     const hasDetail = Boolean(s.detail);
     const streaming = s.status === "running" && hasDetail;
     const open = row.dataset.userToggle ? row.classList.contains("is-open") : hasDetail;
     row.classList.toggle("is-running", s.status === "running");
     row.classList.toggle("is-streaming", streaming);
-    row.classList.toggle("is-expandable", hasDetail);
-    row.classList.toggle("is-open", open);
+    setState(hasDetail, open);
     row.dataset.tool = String(s.tool || "");
 
     let dot = row.querySelector(".running-dot");
@@ -46,17 +130,15 @@ export function createStepPainter(card, opts = {}) {
       dot?.remove();
     }
 
-    row.querySelector("b").textContent = iconOf(s);
-    row.querySelector(".tool-main span").textContent = s.label || s.tool;
-    const small = row.querySelector("small");
+    icon.textContent = iconOf(s);
+    label.textContent = s.label || s.tool;
     if (s.summary) {
-      small.hidden = false;
-      small.textContent = s.summary;
+      summary.hidden = false;
+      summary.textContent = s.summary;
     } else {
-      small.hidden = true;
-      small.textContent = "";
+      summary.hidden = true;
+      summary.textContent = "";
     }
-    const pre = row.querySelector(".tool-detail");
     if (pre.textContent !== (s.detail || "")) {
       pre.textContent = s.detail || "";
       pre.scrollTop = pre.scrollHeight;
