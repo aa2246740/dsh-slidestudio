@@ -1641,8 +1641,12 @@ img {
   margin: 0 0 10px;
 }
 .pause-steer:focus {
-  outline: none;
-  border-color: var(--n-400);
+  border-color: var(--focus-outline);
+}
+.pause-steer:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 .resume-hint {
   margin: 10px 4px 0;
@@ -1967,8 +1971,9 @@ textarea:focus-visible,
 input:focus-visible,
 select:focus-visible,
 a:focus-visible {
-  outline: 2px solid var(--focus-outline);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 
 .home-top {
@@ -2021,13 +2026,16 @@ a:focus-visible {
 .prompt-main textarea {
   color: var(--text);
   background: transparent;
+  border-radius: var(--radius-sm);
   font-size: 15px;
 }
 .prompt-main textarea::placeholder {
   color: var(--text-faint);
 }
 .prompt-main textarea:focus-visible {
-  outline: none;
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 .freestyle-chip {
   border-color: var(--line);
@@ -2268,8 +2276,15 @@ a:focus-visible {
 .byok-edit input:focus,
 .provider-key input:focus,
 .provider-oauth input:focus {
-  outline: none;
-  border-color: var(--accent-line);
+  border-color: var(--focus-outline);
+}
+.settings-pane input:focus-visible,
+.settings-card input:focus-visible,
+.byok-edit input:focus-visible,
+.provider-key input:focus-visible,
+.provider-oauth input:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
   box-shadow: var(--focus-ring);
 }
 .byok-dot {
@@ -2516,7 +2531,7 @@ a:focus-visible {
     0 10px 40px -12px rgb(var(--shadow-rgb) / 0.12);
 }
 .prompt-card:focus-within {
-  border-color: var(--line);
+  border-color: var(--line-strong);
   box-shadow:
     0 1px 2px rgb(var(--shadow-rgb) / 0.05),
     0 18px 56px -14px rgb(var(--shadow-rgb) / 0.2);
@@ -2575,8 +2590,9 @@ a:focus-visible {
   box-shadow: none;
 }
 .prompt-actions .freestyle-chip:focus-visible {
-  outline: 2px solid var(--focus-outline);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 .prompt-actions .freestyle-chip .chip-thumb {
   width: 22px;

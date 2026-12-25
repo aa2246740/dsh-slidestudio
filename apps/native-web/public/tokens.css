@@ -19,9 +19,9 @@
   --n-200: #e3dfd4;
   --n-250: #d9d4c8;
   --n-300: #cbc6b9;
-  --n-400: #aca79b;
-  --n-500: #8b877d;
-  --n-600: #6d6a62;
+  --n-400: #8d897f;
+  --n-500: #6f6c64;
+  --n-600: #5f5c55;
   --n-700: #55534c;
   --n-800: #3d3b36;
   --n-850: #2e2d29;
@@ -36,7 +36,7 @@
   --a-300: #e5a488;
   --a-400: #d97757;
   --a-500: #c6613f;
-  --a-600: #b5573a;
+  --a-600: #a64c31;
   --a-700: #93452f;
   --a-800: #6e3524;
   --a-900: #4d2619;
@@ -58,9 +58,9 @@
   --d-800: #6f2020;
   --w-50: #fdf6e9;
   --w-100: #f9e8c6;
-  --w-500: #c47f13;
-  --w-600: #a3650c;
-  --w-700: #82500c;
+  --w-500: #8f5906;
+  --w-600: #784905;
+  --w-700: #613a04;
 
   /* Channels for translucent paint: rgb(var(--x-rgb) / alpha). */
   --shadow-rgb: 52 40 26;
@@ -77,8 +77,8 @@
   --surface-raised: var(--n-0);
   --surface-glass: rgb(253 252 250 / 0.82);
   --line-soft: var(--n-150);
-  --line: var(--n-200);
-  --line-strong: var(--n-300);
+  --line: var(--n-400);
+  --line-strong: var(--n-500);
   --text: var(--n-950);
   --text-2: var(--n-700);
   --text-muted: var(--n-600);
@@ -89,8 +89,11 @@
   --accent-soft: var(--a-50);
   --accent-soft-2: var(--a-100);
   --accent-line: var(--a-200);
-  --focus-ring: 0 0 0 3px rgb(var(--accent-rgb) / 0.28);
-  --focus-outline: var(--a-400);
+  --focus-outline: var(--a-600);
+  --focus-gap-color: var(--surface);
+  --focus-outline-width: 2px;
+  --focus-outline-offset: 2px;
+  --focus-ring: 0 0 0 2px var(--focus-gap-color);
   --primary-bg: var(--n-950);
   --primary-bg-hover: var(--n-800);
   --primary-text: var(--n-0);
@@ -164,9 +167,9 @@
   --n-200: #dcd6c9;
   --n-250: #d4cdbf;
   --n-300: #cec7b9;
-  --n-400: #a8a296;
-  --n-500: #8a857b;
-  --n-600: #69665e;
+  --n-400: #8a857a;
+  --n-500: #6b685f;
+  --n-600: #59574f;
   --n-700: #4e4c46;
   --n-800: #34332f;
   --n-850: #26251f;
@@ -203,16 +206,17 @@
   --surface-raised: var(--n-0);
   --surface-glass: rgb(250 248 242 / 0.9);
   --line-soft: var(--n-200);
-  --line: var(--n-300);
-  --line-strong: var(--n-400);
+  --line: var(--n-400);
+  --line-strong: var(--n-500);
   --accent: var(--n-950);
   --accent-hover: var(--n-800);
   --accent-text: var(--n-950);
   --accent-soft: var(--n-100);
   --accent-soft-2: var(--n-150);
   --accent-line: var(--n-400);
-  --focus-ring: 0 0 0 3px rgb(20 20 16 / 0.18);
   --focus-outline: var(--n-950);
+  --focus-gap-color: var(--surface);
+  --focus-ring: 0 0 0 2px var(--focus-gap-color);
   --primary-bg: #11110f;
   --primary-bg-hover: #2a2924;
   --primary-text: #f8f5ed;
@@ -234,4 +238,25 @@
     "Maple Mono NF CN", "Maple Mono CN", "Maple Mono", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", ui-monospace,
     SFMono-Regular, Menlo, Consolas, monospace;
   --font-display: var(--font-ui);
+}
+
+/* Shared dual-color keyboard focus ring (WCAG 2.2 SC 2.4.7, G195, C40). */
+:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
+}
+
+/* Preserve visible focus outlines in Windows High Contrast / Forced Colors mode. */
+@media (forced-colors: active) {
+  :root,
+  :root[data-theme="ink"] {
+    --focus-outline: Highlight;
+    --focus-gap-color: Canvas;
+  }
+
+  :focus-visible {
+    outline: var(--focus-outline-width) solid Highlight;
+    outline-offset: var(--focus-outline-offset);
+  }
 }

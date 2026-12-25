@@ -1060,11 +1060,16 @@ body {
   font-size: 10px;
   cursor: pointer;
 }
-.work-empty button:hover,
-.work-empty button:focus-visible {
-  border-color: var(--n-400);
+.work-empty button:hover {
+  border-color: var(--line-strong);
   background: var(--n-75);
-  outline: none;
+}
+.work-empty button:focus-visible {
+  border-color: var(--focus-outline);
+  background: var(--n-75);
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 .work-thread .bubble {
   background: var(--n-75);
@@ -1373,10 +1378,14 @@ body {
   color: var(--n-600);
   cursor: pointer;
 }
-.agent-attachment-chip > button:hover,
+.agent-attachment-chip > button:hover {
+  background: var(--n-150);
+}
 .agent-attachment-chip > button:focus-visible {
   background: var(--n-150);
-  outline: none;
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 .bubble-attachments {
   display: flex;
@@ -1406,7 +1415,7 @@ body {
   overflow: auto;
   resize: none;
   border: 0;
-  outline: none;
+  border-radius: var(--radius-xs);
   background: transparent;
   font: inherit;
   font-size: 14px;
@@ -4014,10 +4023,13 @@ body.is-presenting #ctx-menu {
   background: var(--n-0);
 }
 .chart-overlay input:focus {
-  border-color: var(--a-500);
+  border-color: var(--focus-outline);
   background: var(--n-0);
-  outline: 0;
-  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.18);
+}
+.chart-overlay input:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: 1px;
+  box-shadow: var(--focus-ring);
 }
 .chart-overlay input.is-invalid {
   border-color: var(--d-500);
@@ -4248,12 +4260,18 @@ body.is-presenting #ctx-menu {
   white-space: nowrap;
 }
 .insert-toolbar .insert-btn:hover,
-.insert-toolbar .insert-btn:focus-visible,
 .insert-toolbar .insert-btn[aria-expanded="true"] {
   border-color: var(--line);
   background: var(--bg);
   color: var(--ink);
-  outline: none;
+}
+.insert-toolbar .insert-btn:focus-visible {
+  border-color: var(--focus-outline);
+  background: var(--bg);
+  color: var(--ink);
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 .insert-toolbar .insert-btn:disabled {
   opacity: 0.38;
@@ -4338,11 +4356,16 @@ body.is-presenting #ctx-menu {
   font-size: 20px;
   cursor: pointer;
 }
-.side-panel-head .icon-btn:hover,
+.side-panel-head .icon-btn:hover {
+  background: var(--bg);
+  color: var(--ink);
+}
 .side-panel-head .icon-btn:focus-visible {
   background: var(--bg);
   color: var(--ink);
-  outline: none;
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 .property-panel.is-collapsed .side-panel-head {
   justify-content: center;
@@ -4401,11 +4424,16 @@ body.is-presenting #ctx-menu {
   text-align: left;
 }
 #property-panel .ctx-icon:hover,
-#property-panel .ctx-icon:focus-visible,
 #property-panel .ctx-popwrap.open > .ctx-icon {
   border-color: var(--line);
   background: var(--bg);
-  outline: none;
+}
+#property-panel .ctx-icon:focus-visible {
+  border-color: var(--focus-outline);
+  background: var(--bg);
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 #property-panel .ctx-icon > svg,
 #property-panel .ctx-icon > .fa-icon {
@@ -6165,7 +6193,9 @@ body {
   background: transparent;
 }
 :focus-visible {
-  outline-color: var(--focus-outline);
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 
 /* Agent conversation column */
@@ -6360,11 +6390,18 @@ body {
 .insert-toolbar .insert-btn {
   color: var(--text-2);
 }
-.insert-toolbar .insert-btn:hover,
-.insert-toolbar .insert-btn:focus-visible {
+.insert-toolbar .insert-btn:hover {
   background: var(--bg-hover);
   border-color: transparent;
   color: var(--text);
+}
+.insert-toolbar .insert-btn:focus-visible {
+  background: var(--bg-hover);
+  border-color: var(--focus-outline);
+  color: var(--text);
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 .insert-toolbar .insert-btn[aria-expanded="true"],
 .insert-btn.on {
@@ -6524,8 +6561,11 @@ body {
   background: var(--surface);
 }
 .palette-search:focus {
-  outline: none;
-  border-color: var(--accent-line);
+  border-color: var(--focus-outline);
+}
+.palette-search:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
   box-shadow: var(--focus-ring);
 }
 /* Annotation mode is a persistent mode: its entry pill shows it is on. */
@@ -6666,8 +6706,11 @@ body {
   color: var(--text);
   overflow-wrap: anywhere;
 }
-.assistant-question-title:focus {
-  outline: none;
+.assistant-question-title:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 .assistant-question-tools {
   display: flex;
@@ -6826,8 +6869,11 @@ body {
   border-radius: var(--radius-md);
   background: var(--surface);
 }
-.assistant-question-custom:focus {
-  outline: none;
+.assistant-question-custom:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: var(--focus-ring);
 }
 .assistant-question-footer {
   display: flex;
