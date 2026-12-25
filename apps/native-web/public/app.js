@@ -13,6 +13,7 @@ import {
 } from "./table-paint.js";
 import { SHAPE_GROUP_LABELS, ELEMENT_TYPE_LABELS } from "./element-labels.js";
 import { onLangChange, t } from "./i18n.js";
+import { syncDisclosureButton, syncPressedGroup, syncTabGroup } from "./aria-controls.js";
 import { createEditorLeaseClient, editorApiErrorMessage } from "./editor-lease.js";
 import * as resilience from "./client-resilience.js";
 import { aiLockLostStatus, createAiLockLifecycle } from "./ai-lock-lifecycle.js";
@@ -187,8 +188,7 @@ let commentPopoverOpen = false;
 let commentPopoverView = "draft";
 let commentPopoverAnchor = null;
 let commentDraftScope = "page";
-// A draft target is separate from editor selection: annotating never moves or
-// edits an object, and clicking the text box must not lose the target.
+// A draft target is separate from editor selection: annotating never moves an object, and the text box keeps its target.
 let commentDraftTargetIds = [];
 let commentDraftBox = null;
 let commentDraftPageKey = "";
@@ -343,8 +343,7 @@ let textLinkDialogBusy = false;
 
 
 
-// One picker, like PowerPoint's ribbon: each choice names the East Asian face
-// and the Latin face it is set with. Storage still keeps the two apart.
+// One picker, like PowerPoint's ribbon: each choice pairs an East Asian face with a Latin face; storage keeps them apart.
 const FONT_PRESETS = [
   { ea: "微软雅黑", latin: "Arial" },
   { ea: "黑体", latin: "Arial" },
@@ -663,8 +662,7 @@ async function commitTextEdit() {
       exitTextEdit();
       editKeyTyped = false;
       editPrevText = "";
-      // Keep the rail DOM stable through the pointerdown → click sequence.
-      // Replacing its buttons here would swallow the first page-navigation click.
+      // Keep the rail DOM stable through pointerdown → click; replacing buttons would swallow the first navigation click.
       syncSelectionDom();
       renderChrome();
       positionCtxBar();
@@ -677,8 +675,7 @@ async function commitTextEdit() {
     editCommitLock = true;
     if (html != null) await command("setRichText", { html });
     else await command("setText", { text });
-    // Keep the editable DOM and its local value until persistence succeeds.
-    // command() deliberately renders only chrome while editingId is present.
+    // Keep the editable DOM and its value until persistence succeeds; command() renders only chrome meanwhile.
     if (editingId === targetId) {
       exitTextEdit();
       editKeyTyped = false;
@@ -926,8 +923,7 @@ let lastDiskRevision = "";
 
 /** @param {string} path */
 function buildNativeApiUrl(path) {
-  // Every editor call carries its project so concurrent browsers/tabs keep
-  // separate live sessions server-side instead of racing one global project.
+  // Every editor call carries its project, so concurrent tabs keep separate server-side sessions.
   let target = nativeApi(path);
   try {
     const cur = typeof currentProjectPath === "function" ? currentProjectPath() : "";
@@ -1364,8 +1360,7 @@ function paintSlide(target, m, opts = {}) {
         ev.stopPropagation();
         if (editingId === el.id) return;
         if (dragClickClaimId === el.id) {
-          // Topmost element of a just-finished group move: the selection is the
-          // result of that drag, so a lone re-select here would steal the group.
+          // Topmost element of a finished group move: a lone re-select here would steal the group's selection.
           dragClickClaimId = "";
           return;
         }
@@ -1386,8 +1381,7 @@ function paintSlide(target, m, opts = {}) {
         }
       });
       node.addEventListener("pointerdown", (ev) => {
-        // A new pointer gesture supersedes any drag-only claim left by the
-        // previous gesture. Otherwise keep the claim until its own click.
+        // A new pointer gesture supersedes any drag-only claim; otherwise the claim lives until its own click.
         shiftPointerClaimId = "";
         dragClickClaimId = "";
         if (ev.target.classList?.contains("handle")) return;
@@ -1410,8 +1404,7 @@ function paintSlide(target, m, opts = {}) {
             command("select", { elementId: el.id });
           }
         }
-        // Cells eat the whole table box. Click stays a cell select; drag past
-        // the threshold moves the table (official-style grab-to-move).
+        // Click stays a cell select; drag past the threshold moves the table (official-style grab-to-move).
         startDrag(ev, el, "move", { threshold: fromCell ? 8 : 0 });
       });
       node.addEventListener("dblclick", (ev) => {
@@ -1580,8 +1573,7 @@ function onDrag(ev) {
   }
   if (typeof computeSnapGuides === "function" && (drag.mode === "move" || /[nesw]/.test(drag.mode))) {
     const [pw, ph] = model?.size || [960, 540];
-    // Group members travel with the pointer, so they must not act as snap
-    // targets — otherwise the guides would chase a sibling moving in lockstep.
+    // Group members travel with the pointer: as snap targets the guides would chase a sibling in lockstep.
     const moving = new Set([drag.id, ...(drag.group || []).map((member) => member.id)]);
     const others = (model?.elements || [])
       .filter((e) => !moving.has(e.id) && !e.hidden && !e.locked)
@@ -1676,7 +1668,11 @@ function applyStageScale(scale) {
     card.style.height = `${Math.round(sh * scale)}px`;
   }
   const label = $("zoom-label");
-  if (label) label.textContent = `${Math.round(scale * 100)}%`;
+  if (label) {
+    const pct = `${Math.round(scale * 100)}%`;
+    label.textContent = pct;
+    label.setAttribute("aria-label", `${pct} · ${t("适应画布")}`);
+  }
 }
 
 function computeFitScale() {
@@ -2034,8 +2030,7 @@ const ICO = {
   comment: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 6h14v10H8l-3 3z"/></svg>',
   chart: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 19V9M11 19V5M17 19v-7"/></svg>',
   text: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6h12M12 6v12"/></svg>',
-  // Reuse the bundled Font Awesome list-ol glyph. The former hand-drawn mark
-  // read like an alignment control rather than a numbered-list command.
+  // Reuse the bundled Font Awesome list-ol glyph; the hand-drawn mark read like an alignment control.
   nums: '<span class="fa-icon ctx-fa-list-ol" aria-hidden="true">&#xf0cb;</span>',
   list: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01"/></svg>',
   layers: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4l8 4-8 4-8-4 8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/></svg>',
@@ -3423,7 +3418,10 @@ function syncNotesChrome(vm, historyPreview) {
   $("notes-panel").hidden = !model.notesOpen;
   document.querySelector(".app")?.classList.toggle("is-notes", Boolean(model.notesOpen));
   const notesLink = $("btn-notes-link");
-  if (notesLink) notesLink.textContent = model.notesOpen ? t("隐藏演讲者备注") : t("显示演讲者备注");
+  if (notesLink) {
+    notesLink.textContent = model.notesOpen ? t("隐藏演讲者备注") : t("显示演讲者备注");
+    syncDisclosureButton(notesLink, Boolean(model.notesOpen));
+  }
   const notesText = $("notes-text");
   const readOnly = historyPreview || Boolean(layoutSurface(vm));
   notesText.readOnly = readOnly;
@@ -3486,7 +3484,7 @@ function renderChrome() {
     btnEl.disabled = off;
   }
   $("btn-comments")?.setAttribute("aria-expanded", String(commentMode && commentPopoverOpen));
-  $("btn-sparkles")?.setAttribute("aria-expanded", String(!$("work-chat")?.hidden));
+  syncDisclosureButton($("btn-sparkles"), !$("work-chat")?.hidden);
   if (model.presenting) {
     if (lastPresentPage !== model.pageIndex) {
       presentStep = 0;
@@ -3801,8 +3799,7 @@ function showExportResult(info) {
     .map((f) => escapeHtmlText(f.typeface))
     .filter(Boolean)
     .join("、");
-  // "not in fonts.css" means the face is not one we ship; slides now use only
-  // faces Office/WPS already install, so that is the normal case, not a fault.
+  // "not in fonts.css" is normal: slides only use faces Office/WPS already install.
   const builtin = skipped.filter((f) => f.reason === "not in fonts.css");
   const problems = skipped.filter((f) => f.reason !== "not in fonts.css");
   const skipReason = (reason) =>
@@ -3987,13 +3984,18 @@ const agentAttachments = mountEditorAttachments({
   },
   vision: { modelKey: assistantModelKey, onOpenModelPicker: openAssistantModelPicker },
 });
-onLangChange(() => agentAttachments.repaint());
+onLangChange(() => {
+  agentAttachments.repaint();
+  const zoomLabel = $("zoom-label");
+  // i18n repaints the static template, so restore the live percentage and stateful title.
+  if (zoomLabel) zoomLabel.setAttribute("aria-label", `${zoomLabel.textContent?.trim() || "100%"} · ${t("适应画布")}`);
+  $("btn-sparkles")?.setAttribute("title", t($("work-chat")?.hidden ? "打开 AI 工作区" : "收起 AI 工作区"));
+});
 
 /** One restore per page load; a turn settled later waits for it before it consumes. @type {Promise<void> | undefined} */
 let attachmentsRestored;
 const restorePendingAgentAttachments = () => (attachmentsRestored ??= agentAttachments.restore());
-// Read the saved selection now: a chip repaint (vision capability, language switch) persists
-// the in-memory list, so waiting for /api/open could overwrite it with an empty one.
+// Read the saved selection now: a chip repaint persists the in-memory list, so /api/open could overwrite it.
 void restorePendingAgentAttachments();
 
 /** @param {Pick<import("./editor-attachments.js").AgentAttachment, "id" | "packId">[]} attachments */
@@ -4330,9 +4332,9 @@ $("history-restore").addEventListener("click", async () => {
 $("history-back").addEventListener("click", () => exitHistoryPreview());
 function selectExportFormat(format) {
   lastExportFormat = format;
-  $("export-pptx")?.classList.toggle("on", format === "pptx");
-  $("export-pdf")?.classList.toggle("on", format === "pdf");
-  $("export-png")?.classList.toggle("on", format === "png");
+  syncPressedGroup([$("export-pptx"), $("export-pdf"), $("export-png")], (el) => el?.id === `export-${format}`, {
+    activeClass: "on",
+  });
   const fontLabel = $("export-font-label");
   if (fontLabel) fontLabel.hidden = format !== "pptx";
   const scope = $("export-scope");
@@ -4808,8 +4810,7 @@ function beginCommentTargetGesture(ev) {
     stop();
     if (!commentMode || pageKey !== commentDraftPageKey) return;
     if (moved) {
-      // The drag box is only a gesture. Once released, the actual objects are
-      // the review scope; keep their individual outlines for confirmation.
+      // The drag box is only a gesture: the hit objects are the review scope and keep their own outlines.
       commentDraftBox = null;
       commentDraftScope = "elements";
       if (event.shiftKey || ev.shiftKey) {
@@ -4955,7 +4956,8 @@ function renderShapeGrid(filter = "") {
     cats.innerHTML = "";
     const all = document.createElement("button");
     all.type = "button";
-    all.className = `shape-cat${!shapeGroup ? " on" : ""}`;
+    all.className = "shape-cat";
+    all.dataset.group = "";
     all.textContent = t("全部");
     all.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -4966,7 +4968,8 @@ function renderShapeGrid(filter = "") {
     for (const g of groups) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = `shape-cat${shapeGroup === g ? " on" : ""}`;
+      b.className = "shape-cat";
+      b.dataset.group = g;
       b.textContent = SHAPE_GROUP_LABELS[g] || g;
       b.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -4975,6 +4978,11 @@ function renderShapeGrid(filter = "") {
       });
       cats.append(b);
     }
+    syncPressedGroup(
+      cats.querySelectorAll("button"),
+      (btn) => (btn.getAttribute("data-group") || "") === shapeGroup,
+      { activeClass: "on", controlsId: "shape-grid" },
+    );
   }
   const list = catalog.filter((s) => {
     if (shapeGroup && s.group && s.group !== shapeGroup) return false;
@@ -5089,9 +5097,18 @@ function renderIconGrid(filter = "") {
 }
 
 function setLibTab(tab) {
-  for (const b of document.querySelectorAll("#lib-tabs [data-lib]")) {
-    b.classList.toggle("on", b.getAttribute("data-lib") === tab);
-  }
+  syncTabGroup(
+    $("lib-tabs"),
+    document.querySelectorAll("#lib-tabs [data-lib]"),
+    (b) => b.getAttribute("data-lib") === tab,
+    {
+      activeClass: "on",
+      getControlsId: (b) => {
+        const lib = b.getAttribute("data-lib");
+        return lib ? `lib-${lib}` : "";
+      },
+    },
+  );
   const shape = $("lib-shape");
   const line = $("lib-line");
   if (shape) shape.hidden = tab !== "shape";
@@ -5305,8 +5322,7 @@ document.addEventListener("click", (ev) => {
 });
 
 function commentKey() {
-  // Never truncate project identity: many generated decks share the first 60
-  // characters of their path. The old key could import another deck's comments.
+  // Never truncate project identity: generated decks share path prefixes, and the old key imported another deck's comments.
   return reviewCacheKey(model?.rootDir || currentProjectPath(), currentReviewPagePath());
 }
 
@@ -5336,8 +5352,7 @@ function loadComments({ force = false } = {}) {
     })
     .then((data) => {
       if (commentLoadedKey !== key) return;
-      // A successful server read is authoritative, including an empty page.
-      // Do not migrate the ambiguous old truncated cache into a different deck.
+      // A server read is authoritative, even an empty page: the ambiguous truncated cache must not migrate decks.
       comments = data.comments;
       syncCommentQueuePage(pagePath, comments);
       commentLoadState = { key, status: "ready", error: "" };
@@ -5505,8 +5520,7 @@ function saveComments(changedComment, { throwOnError = false, deferLocal = false
     }
   });
   const settled = attempt.catch((error) => {
-    // A 409 has already replaced the local stale thread with the server copy,
-    // so retrying the same edit cannot silently overwrite a collaborator.
+    // A 409 already replaced the stale thread with the server copy, so a retry cannot overwrite a collaborator.
     showToast(error?.message || t("批注暂未保存到项目，请稍后重试。"));
   });
   commentSaveTail = settled;
@@ -5521,8 +5535,7 @@ function slideSize() {
 
 function commentElementIds(comment) {
   const scope = comment?.scope;
-  // A stored scope is authoritative. Without this, a comment re-bound to the whole
-  // page kept pointing at the element id it was born with, and stayed "invalid".
+  // A stored scope is authoritative: a comment re-bound to the page must not keep its birth element id.
   if (scope && scope.kind === "page") return [];
   const ids = scope && scope.kind === "elements" && Array.isArray(scope.elementIds)
     ? scope.elementIds
@@ -5575,8 +5588,7 @@ function commentPinPoint(c, vp) {
 }
 
 function avoidInsertPill(px, py, orphan) {
-  // The insert row was renamed from .insert-pill to #insert-toolbar; querying the
-  // old class silently disabled this overlap avoidance for comment pins.
+  // The insert row is #insert-toolbar (was .insert-pill); the old class silently disabled pin overlap avoidance.
   const pill = document.querySelector("#insert-toolbar");
   if (!pill || pill.hidden) return { px, py, orphan };
   const r = pill.getBoundingClientRect();
@@ -5594,8 +5606,7 @@ function avoidInsertPill(px, py, orphan) {
  */
 function appendCommentAnchorMarks(layer, c, vp) {
   const targetIds = commentElementIds(c);
-  // A missing element is NOT a page comment. Never paint a whole-slide outline
-  // as a fallback: it falsely tells the user that the note targets the page.
+  // A missing element is NOT a page comment: a whole-slide fallback outline would lie about the target.
   const boxes = targetIds.length
     ? targetIds.map((elementId) => ({ elementId, rect: slideElNode(elementId)?.getBoundingClientRect() }))
     : c.scope?.kind === "page"
@@ -6286,8 +6297,7 @@ async function setCommentMode(on, { preserveScope = false, focus = false } = {})
   if (on && !commentMode && commentLoadState.key !== commentKey()) commentLoadedKey = "";
   if (on && !preserveScope && commentDraftScope === "page") commentDraftScope = "elements";
   if (!on) { commentActiveId = ""; hideCommentPopover(); }
-  // A pointerdown select can still be in flight; wait for it so the selection
-  // the user just made is visible before we snapshot it as the draft target.
+  // A pointerdown select can still be in flight; the new selection must be visible before it becomes the draft target.
   if (on && pendingSelectCommand) {
     try { await pendingSelectCommand; } catch { /* selection failure leaves an empty draft target */ }
   }
@@ -6306,8 +6316,7 @@ async function setCommentMode(on, { preserveScope = false, focus = false } = {})
   button?.setAttribute("aria-label", on ? t("退出批注") : t("添加批注"));
   const panel = $("comment-panel");
   if (panel) panel.hidden = !on || !commentPopoverOpen;
-  // Transfer the prior selection to the annotation draft, then release editing
-  // selection. Hide handles immediately while the queued select command settles.
+  // Move the prior selection to the annotation draft, then release it; hide handles while the select settles.
   syncSelectionDom();
   syncCommentDraftUi();
   updatePropertyPanel();
@@ -6778,9 +6787,7 @@ $("comment-add")?.addEventListener("click", async () => {
     syncCommentQueuePage(currentReviewPagePath(), comments);
     hideCommentPopover();
     showWorkChat({ focusComposer: false });
-    // Adding finishes the annotation: leave the mode so no hover outline or
-    // gesture hint lingers. The comment waits above the chat input; 批注 or
-    // its "open" link re-enters the mode with its pin.
+    // Adding finishes the annotation: leave the mode so no hover outline lingers; 批注 or its "open" link re-enters with the pin.
     await setCommentMode(false);
     renderComments();
   } catch {
@@ -8242,8 +8249,7 @@ function updateGenerationProcessNode(item, row) {
   } else {
     const detail = item.querySelector("[data-process-detail]");
     if (detail) {
-      // A repaint must never hide a node the user is selecting inside: hiding it
-      // unrenders the content and the browser drops the selection.
+      // A repaint must never hide a node the user is selecting inside: the browser would drop the selection.
       const active = document.getSelection();
       const held = Boolean(active && !active.isCollapsed && detail.contains(active.anchorNode));
       if (row.detail || !held) detail.hidden = !row.detail;
@@ -9198,8 +9204,7 @@ function hasResumeCandidate(current, sessionIdOverride = "") {
   });
 }
 
-// A paused/failed run offers one recovery path inside the unified status card.
-// Steering text and model choice ride the shared composer (#work-brief / #assistant-model).
+// A paused/failed run offers one recovery path in the status card; steering rides the shared composer.
 function generationResumeActionable(current) {
   if (!current || isGenerationDiscussionOrActive(current)) return false;
   if (generationResumePending && current.sessionId) return true;
@@ -9704,8 +9709,7 @@ function pageRevisionBaseline(snapshot, target) {
 }
 
 function requiresEveryTargetPage(target) {
-  // Structural edits change the page list, not every baseline page; a rewrite
-  // replaces the list wholesale so "every baseline page changed" is not the bar.
+  // A rewrite replaces the page list wholesale, so "every baseline page changed" is not the bar.
   return !target?.structureOnly && !target?.rewrite && (target?.scope === "deck" || target?.scope === "pages");
 }
 
@@ -9848,8 +9852,7 @@ async function waitForAiReviewTurn(sessionId, before, target, updateStage, contr
     await refreshAiReviewCanvas(snap, previousSnapshot, before, target, updateStage);
     previousSnapshot = snap;
     if (snap.agentStatus === "idle" && (sawBusy || changedTargetPageIds.length)) {
-      // A metadata-only turn (rename/theme) moves no page revision — let the
-      // server verify decide from deckMetaFields instead of a page delta.
+      // A metadata-only turn (rename/theme) moves no page revision: verify reads deckMetaFields.
       if (!changedTargetPageIds.length && !target?.editableMeta?.length) {
         throw aiReviewError("AI_NO_CHANGE", t("AI 已结束，但目标范围没有产生可验证的修改"));
       }
@@ -10183,9 +10186,8 @@ async function startCommentBatchReview(comments, { brief = "", onAccepted } = {}
         );
       }
     }
-    // A failure before the turn was dispatched, or a rolled-back turn, still holds the project lock: release it
-    // (recording the reason) so the comments never stay "running" and can be fixed and resubmitted. Only a reply
-    // that leaves no lock behind clears the token; otherwise the lease is held and a reconnect retries the cancel.
+    // A failure before dispatch, or a rolled-back turn, still holds the project lock: release it (with the
+    // reason) so comments can be fixed and resent. Only a reply leaving no lock clears the token; else a reconnect retries the cancel.
     if (aiLockToken && (!turnMayHaveStarted || releaseAiLock)) {
       // A cancelled turn clears the running flag; any other failure is recorded as retryable with its reason.
       const cancelled = turnMayHaveStarted && error?.code === "AI_USER_CANCELLED";
@@ -10301,8 +10303,7 @@ async function reconcileHeldCommentReviewLock(activity, state) {
       { timeoutMs: resilience.GENERATION_POLL_TIMEOUT_MS, readErrorJson: true },
     );
     if (!(await heldLockSettled(res, held.project, held.token)) || heldCommentReviewLock !== held) return;
-    // Edits written before the disconnect are on disk: the canvas owes a reopen until one issued from now on
-    // succeeds. A failed or superseded reopen leaves it owed, so the slow poll keeps retrying.
+    // Edits written before the disconnect are on disk: the canvas owes a reopen, and the slow poll retries until one lands.
     pendingPostUnlockSyncProject = held.project;
     pendingPostUnlockSyncSeq = liveProjectOpenSeq;
     heldCommentReviewLock = null;
@@ -10325,8 +10326,8 @@ function hideWorkChat({ restoreFocus = true } = {}) {
   propertyPanelAutoCollapsedForAgent = false;
   propertyPanelAgentUserOverride = false;
   updatePropertyPanel();
-  $("btn-sparkles")?.setAttribute("aria-expanded", "false");
-  $("btn-sparkles")?.setAttribute("aria-label", t("打开 AI 工作区"));
+  syncDisclosureButton($("btn-sparkles"), false);
+  $("btn-sparkles")?.setAttribute("title", t("打开 AI 工作区"));
   if (restoreFocus) $("btn-sparkles")?.focus();
 }
 
@@ -10337,8 +10338,8 @@ function showWorkChat({ focusComposer = true } = {}) {
   propertyPanelAgentUserOverride = false;
   propertyPanelAutoCollapsedForAgent = false;
   updatePropertyPanel();
-  $("btn-sparkles")?.setAttribute("aria-expanded", "true");
-  $("btn-sparkles")?.setAttribute("aria-label", t("收起 AI 工作区"));
+  syncDisclosureButton($("btn-sparkles"), true);
+  $("btn-sparkles")?.setAttribute("title", t("收起 AI 工作区"));
   paintWorkAgentTarget();
   paintPersistedReason();
   void pollGenerationActivity();
@@ -10664,8 +10665,7 @@ async function executeWorkAgentEdit(
       workspaceEditReceipts.set(started.userMessage.id, control.receipt);
       acknowledgeAssistantDraft(text);
     }
-    // The persisted acknowledgement owns this request; stop remains available
-    // while the rest of the turn runs, and new typing stays in the composer.
+    // The persisted acknowledgement owns this request; new typing stays in the composer.
     setSubmitPending(false);
     paintEditorGeneration(generationActivity);
 
@@ -11108,8 +11108,7 @@ async function dispatchAssistantRequest(text, existingReceipt) {
     await submitAssistantConversation(text, plan.intent, receipt);
     return;
   }
-  // Semantic scope comes from the validated model plan. Do not reparse the
-  // same text with a second, lossy page-number heuristic (e.g. “1、2两页”).
+  // Semantic scope comes from the validated model plan, not a second lossy page-number heuristic.
   const requestedTarget = workAgentTargetFromPlan(plan);
   if (!requestedTarget.ok) {
     failAssistantSend(receipt, requestedTarget.error);

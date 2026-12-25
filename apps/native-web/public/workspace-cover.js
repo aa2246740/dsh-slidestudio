@@ -41,12 +41,14 @@ export function setCover(state = {}) {
   if (state.brief !== undefined) setText("workspace-cover-brief", state.brief);
   if (state.steps) {
     const list = $("workspace-cover-steps");
-    list.replaceChildren(...state.steps.map((step) => {
-      const item = document.createElement("li");
-      item.dataset.step = step.id;
-      item.textContent = t(step.label);
-      return item;
-    }));
+    list.replaceChildren(
+      ...state.steps.map((step) => {
+        const item = document.createElement("li");
+        item.dataset.step = step.id;
+        item.textContent = t(step.label);
+        return item;
+      }),
+    );
     list.hidden = false;
   }
   if (state.step) {
@@ -60,7 +62,10 @@ export function setCover(state = {}) {
   }
   if (state.queue !== undefined) {
     const position = Number(state.queue?.position);
-    setText("workspace-cover-queue", Number.isFinite(position) && position > 0 ? t("排队中 · 前面还有 {position} 个任务", { position }) : "");
+    setText(
+      "workspace-cover-queue",
+      Number.isFinite(position) && position > 0 ? t("排队中 · 前面还有 {position} 个任务", { position }) : "",
+    );
   }
   $("workspace-cover-actions")?.replaceChildren();
   const actions = $("workspace-cover-actions");
@@ -82,17 +87,24 @@ export function coverFailure(message, actions = []) {
   setText("workspace-cover-detail", message);
   setText("workspace-cover-queue", "");
   const box = $("workspace-cover-actions");
-  box.replaceChildren(...actions.map((action) => {
-    const control = document.createElement(action.href ? "a" : "button");
-    if (action.href) control.href = action.href;
-    else {
-      control.type = "button";
-      control.addEventListener("click", () => action.onClick?.());
-    }
-    control.className = `${action.className || ""}${action.primary ? " is-primary" : ""}`.trim();
-    control.textContent = action.label;
-    return control;
-  }));
+  box.replaceChildren(
+    ...actions.map((action) => {
+      let control;
+      if (action.href) {
+        const link = document.createElement("a");
+        link.href = action.href;
+        control = link;
+      } else {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.addEventListener("click", () => action.onClick?.());
+        control = button;
+      }
+      control.className = `${action.className || ""}${action.primary ? " is-primary" : ""}`.trim();
+      control.textContent = action.label;
+      return control;
+    }),
+  );
   box.hidden = actions.length === 0;
   box.querySelector("button, a")?.focus({ preventScroll: true });
 }

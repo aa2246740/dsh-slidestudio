@@ -1,9 +1,7 @@
 import { imageMetadataLine } from "./attachment-image-metadata.js";
 import { t } from "./i18n.js";
 
-// The copy tables below hold the Chinese source sentences (the i18n keys). Every
-// function that hands text to the DOM translates through t(); attachments-i18n.js
-// carries the English and a test proves every table sentence has an entry.
+// The copy tables hold Chinese source sentences (i18n keys); DOM text goes through t(), attachments-i18n.js carries the English, and a test proves coverage.
 
 /** Extracted DOCX/PDF pictures are ordinary image materials (m4, ruling 90): at most 40 kept
  * per document; sending them spends the per-message 20-image quota. */

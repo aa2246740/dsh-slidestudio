@@ -1,9 +1,4 @@
-/**
- * Browser side of the editor-human writer lease. The server takes the lease
- * on every human write; this client gives it back as soon as the tab goes
- * away (pagehide / beforeunload, optionally a hidden document) so a waiting
- * agent can re-acquire, and turns a lease refusal into readable copy.
- */
+/** Browser side of the editor-human writer lease: released when the tab goes away (pagehide/beforeunload/hidden) so a waiting agent re-acquires; refusals become readable copy. */
 import { t } from "./i18n.js";
 
 export const EDITOR_LEASE_RELEASE_ENDPOINT = "/api/lease/release";

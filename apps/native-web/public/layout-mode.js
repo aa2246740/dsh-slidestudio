@@ -1,8 +1,4 @@
-/**
- * Layout mode (masters-layouts §5.2): the canvas session owns every rule and refusal; this module
- * paints the chrome and sends its commands. Its DOM lives in index.html (ids listed in
- * `LAYOUT_MODE_ELEMENT_IDS`); user-visible strings are Chinese source keys translated with `t`.
- */
+/** Layout mode (masters-layouts §5.2): the canvas session owns every rule; this module paints chrome and sends commands. DOM ids live in index.html; UI strings are Chinese keys translated with `t`. */
 import { t } from "./i18n.js";
 
 /** Oracle control ids of the eight layout-mode controls (masters §5.3). */

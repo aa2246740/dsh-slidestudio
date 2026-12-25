@@ -112,8 +112,7 @@ export async function fetchJsonWithTimeout(input, init = {}, options = {}) {
     if (!response.ok) {
       let data = null;
       if (readErrorJson && (response.headers?.get?.("content-type") || "").includes("application/json")) {
-        // A malformed error body reads as no data, but a deadline or caller abort still rejects:
-        // a hung 503 body must time out instead of passing for a settled `{ ok: false }`.
+        // A malformed error body reads as no data; a hung 503 body must still time out, not pass for a settled `{ ok: false }`.
         data = await awaitWithAbort(response.json(), deadline.signal).catch((error) => {
           if (deadline.signal.aborted) throw error;
           return null;

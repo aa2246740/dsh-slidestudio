@@ -252,7 +252,7 @@ test("Hub browser DOM: native dialogs, nested confirm, menus, style popover, set
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#ui-tooltip").isHidden(), true);
     assert.equal(await page.locator("#layout-menu").isVisible(), true);
-    assert.equal(await page.locator('#layout-menu :focus > [data-layout="Adaptive"]').isVisible(), true);
+    assert.equal(await page.locator('#layout-menu [data-layout="Adaptive"]:focus').isVisible(), true);
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#layout-menu").isHidden(), true);
     assert.equal(await page.locator("#btn-layout").getAttribute("aria-expanded"), "false");

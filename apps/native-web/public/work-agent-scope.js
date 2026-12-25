@@ -1,7 +1,6 @@
 import { t } from "./i18n.js";
 
-/** One stale-target sentence (Chinese source key; callers translate it with `t`). Every caller
- * offers the same reload recovery, including the layout-mode AI turn in layout-edit-turn.js. */
+/** One stale-target sentence (Chinese key; callers translate with `t`). Every caller offers the same reload recovery. */
 export const STALE_PAGE_TARGET = "目标页面当前不可用，请重新载入文稿后再试。";
 
 /** Convert the validated model decision to concrete editor targets exactly once.
@@ -62,9 +61,7 @@ export function targetFromAssistantIntent(plan, { pagePaths = [], pageIndex = 0,
   ) {
     return invalid(t("助手返回的插入位置不在当前文稿内；输入内容已保留。"));
   }
-  // A structural turn may also carry a whitelist of baseline pages the agent
-  // may rewrite ("加一页并把第2页标题改大" → editablePageIds for page 2), and
-  // a delete list for remove/merge turns ("删掉第3页" → deletablePageIds).
+  // A structural turn may whitelist baseline pages to rewrite (editablePageIds) or remove (deletablePageIds).
   const toPageIds = (numbers) => [
     ...new Set(
       numbers
@@ -121,17 +118,12 @@ export function targetFromAssistantIntent(plan, { pagePaths = [], pageIndex = 0,
   if (rewrite && (structureOnly || plan.scope !== "deck")) {
     return invalid(t("助手返回的重写范围自相矛盾；输入内容已保留。"));
   }
-  // Deck-level metadata rides on any scope ("加一页，顺便把文稿标题改了" —
-  // a structural lock plus the title grant). Each entry is a field name the
-  // verify step may see move; anything else stays a violation.
+  // Deck-level metadata rides on any scope: each entry is a deckMeta field the verify step may see move; anything else is a violation.
   const editableMeta =
     !rewrite && Array.isArray(plan.editableMeta)
       ? [...new Set(plan.editableMeta.filter((field) => field === "title" || field === "theme"))]
       : [];
-  // A meta-only request ("把文稿标题改成X") takes the narrowest lock there is:
-  // the anchor page stays frozen and only the whitelisted deck fields may
-  // move. A plain current-scope page lock would let the agent rewrite the
-  // page too — more power than the user granted.
+  // A meta-only request takes the narrowest lock: the anchor page stays frozen and only whitelisted deck fields move; a page lock would grant more than asked.
   const metaOnly =
     editableMeta.length > 0 && plan.scope === "current" && !structureOnly && !rewrite && !elementIds.length;
   const metaLabel = editableMeta.length

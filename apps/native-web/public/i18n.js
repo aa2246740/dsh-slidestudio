@@ -1,13 +1,6 @@
 import { FEATURE_I18N } from "./feature-i18n.js";
 
-/**
- * Shared UI language for the hub and editor pages. Language resolves from the
- * `?lang=` URL param (the DSH plugin passes the host's active locale), then a
- * live `oss:locale` postMessage from the host page, else navigator.language.
- * Chinese is the dictionary key: `t("设置")` returns the English translation
- * in en mode and the source text unchanged otherwise — a missing entry simply
- * falls back to Chinese, so new copy never breaks the page.
- */
+/** Shared UI language for hub and editor: `?lang=`, then an `oss:locale` postMessage, else navigator.language. Chinese is the dictionary key; a missing entry falls back to Chinese. */
 
 /** @type {Record<string, string>} */
 const EN = {
@@ -800,7 +793,7 @@ const EN = {
   "批注已恢复": "Comment restored",
   "恢复失败": "Restore failed",
   "移除失败，批注仍保留": "Remove failed — the comment is kept",
-  "批注": "Comments",
+  "批注": "Comment",
   "编辑批注 {p0}：{p1}": "Edit comment {p0}: {p1}",
   "移除批注 {p0}": "Remove comment {p0}",
   "发送 {p0}": "Send {p0}",
@@ -1209,6 +1202,11 @@ const EN = {
   "当前批注": "Current comments",
   "打开当前链接 ↗": "Open link ↗",
   "搜索形状": "Search shapes",
+  "素材分类": "Asset categories",
+  "形状分类": "Shape categories",
+  "导出格式": "Export format",
+  "风格分类": "Style categories",
+  "100% · 适应画布": "100% · Fit canvas",
   "播放": "Play",
   "收起演讲者备注": "Collapse speaker notes",
   "未加载": "Not loaded",

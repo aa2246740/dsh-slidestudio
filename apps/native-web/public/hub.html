@@ -82,22 +82,16 @@
             <small data-i18n="只取配色、字体与视觉语气 · 悬停可快速翻看内页">只取配色、字体与视觉语气 · 悬停可快速翻看内页</small>
             <button type="button" class="style-pop-close" id="btn-style-pop-close" data-i18n-aria-label="关闭风格面板" aria-label="关闭风格面板">✕</button>
           </div>
-          <nav class="category-tabs" id="tabs"></nav>
+          <div class="category-tabs" id="tabs" role="tablist" data-i18n-aria-label="风格分类" aria-label="风格分类"></div>
           <div class="style-reference-grid pop-grid" id="grid"></div>
         </div>
         <div class="chip-menu" id="kind-menu" role="menu" aria-labelledby="btn-kind" hidden>
           <button type="button" role="menuitem" data-kind="Slides" data-i18n="幻灯片">幻灯片</button>
-          <span class="disabled-menu-option" tabindex="0" data-i18n-tip="文档长文即将支持，当前只生成幻灯片" data-tip="文档长文即将支持，当前只生成幻灯片" data-i18n-aria-label="文档长文即将支持，当前只生成幻灯片" aria-label="文档长文即将支持，当前只生成幻灯片">
-            <button type="button" role="menuitem" data-kind="Docs" disabled data-i18n="文档 · 即将支持">文档 · 即将支持</button>
-          </span>
-          <span class="disabled-menu-option" tabindex="0" data-i18n-tip="报告长文即将支持，当前只生成幻灯片" data-tip="报告长文即将支持，当前只生成幻灯片" data-i18n-aria-label="报告长文即将支持，当前只生成幻灯片" aria-label="报告长文即将支持，当前只生成幻灯片">
-            <button type="button" role="menuitem" data-kind="Report" disabled data-i18n="报告 · 即将支持">报告 · 即将支持</button>
-          </span>
+          <button type="button" role="menuitem" class="disabled-menu-option" data-kind="Docs" aria-disabled="true" data-i18n-tip="文档长文即将支持，当前只生成幻灯片" data-tip="文档长文即将支持，当前只生成幻灯片" data-i18n="文档 · 即将支持">文档 · 即将支持</button>
+          <button type="button" role="menuitem" class="disabled-menu-option" data-kind="Report" aria-disabled="true" data-i18n-tip="报告长文即将支持，当前只生成幻灯片" data-tip="报告长文即将支持，当前只生成幻灯片" data-i18n="报告 · 即将支持">报告 · 即将支持</button>
         </div>
         <div class="chip-menu" id="layout-menu" role="menu" aria-labelledby="btn-layout" hidden>
-          <span class="disabled-menu-option" tabindex="0" data-i18n-tip="自适应画布已禁用，当前请选择 16:9 或 4:3" data-tip="自适应画布已禁用，当前请选择 16:9 或 4:3" data-i18n-aria-label="自适应画布已禁用，当前请选择 16:9 或 4:3" aria-label="自适应画布已禁用，当前请选择 16:9 或 4:3">
-            <button type="button" role="menuitem" data-layout="Adaptive" disabled data-i18n="自适应 · 暂不支持">自适应 · 暂不支持</button>
-          </span>
+          <button type="button" role="menuitem" class="disabled-menu-option" data-layout="Adaptive" aria-disabled="true" data-i18n-tip="自适应画布已禁用，当前请选择 16:9 或 4:3" data-tip="自适应画布已禁用，当前请选择 16:9 或 4:3" data-i18n="自适应 · 暂不支持">自适应 · 暂不支持</button>
           <button type="button" role="menuitem" data-layout="16:9">16:9</button>
           <button type="button" role="menuitem" data-layout="4:3">4:3</button>
         </div>
@@ -126,10 +120,10 @@
       </header>
       <div class="settings-shell">
         <nav class="settings-nav" data-i18n-aria-label="设置分类" aria-label="设置分类">
-          <button type="button" class="is-on" data-settings-pane="models" data-i18n="模型">模型</button>
-          <button type="button" data-settings-pane="oauth" data-i18n="订阅登录">订阅登录</button>
-          <button type="button" data-settings-pane="tools" data-i18n="工具">工具</button>
-          <button type="button" data-settings-pane="appearance" data-i18n="外观">外观</button>
+          <button type="button" class="is-on" data-settings-pane="models" aria-controls="pane-models" aria-current="page" data-i18n="模型">模型</button>
+          <button type="button" data-settings-pane="oauth" aria-controls="pane-oauth" data-i18n="订阅登录">订阅登录</button>
+          <button type="button" data-settings-pane="tools" aria-controls="pane-tools" data-i18n="工具">工具</button>
+          <button type="button" data-settings-pane="appearance" aria-controls="pane-appearance" data-i18n="外观">外观</button>
           <p class="settings-dsh-note" id="settings-dsh-note" hidden data-i18n="模型接入与登录由 DSH 设置统一管理。">模型接入与登录由 DSH 设置统一管理。</p>
         </nav>
         <div class="settings-main">
