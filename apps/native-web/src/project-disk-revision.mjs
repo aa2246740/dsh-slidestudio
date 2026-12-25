@@ -1,20 +1,40 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileStamp, stampProvesUnchanged } from "@open-slidestudio/pptd-v2";
 
-const DISK_REVISION_GUARD_MS = 50;
-const DISK_REVISION_CACHE_MAX = 64;
+const DISK_REVISION_CACHE_MAX_ROOTS = 64;
+const DISK_REVISION_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 
-/**
- * @typedef {{ kind: "file" | "symlink", bytes: Buffer, ino: number, size: number, mtimeMs: number, ctimeMs: number }} DiskRevisionEntry
- */
+/** @typedef {import("@open-slidestudio/pptd-v2").FileStamp} FileStamp */
+/** @typedef {{ kind: "file" | "symlink", bytes: Buffer, stamp?: FileStamp }} DiskRevisionEntry */
 
-/**
- * Per-project cached file entries for `projectDiskRevision`.
- * Keyed by resolved root directory -> Map<rel, DiskRevisionEntry>.
- * @type {Map<string, Map<string, DiskRevisionEntry>>}
- */
+/** @type {Map<string, Map<string, DiskRevisionEntry>>} */
 const diskRevisionCache = new Map();
+
+/** @param {Map<string, DiskRevisionEntry>} entries */
+function cachedByteLength(entries) {
+  let total = 0;
+  for (const entry of entries.values()) total += entry.bytes.length;
+  return total;
+}
+
+/**
+ * @param {string} resolvedRoot
+ * @param {Map<string, DiskRevisionEntry>} entries
+ */
+function rememberEntries(resolvedRoot, entries) {
+  diskRevisionCache.delete(resolvedRoot);
+  diskRevisionCache.set(resolvedRoot, entries);
+  let bytes = 0;
+  for (const cached of diskRevisionCache.values()) bytes += cachedByteLength(cached);
+  for (const [root, cached] of diskRevisionCache) {
+    if (root === resolvedRoot) break;
+    if (diskRevisionCache.size <= DISK_REVISION_CACHE_MAX_ROOTS && bytes <= DISK_REVISION_CACHE_MAX_BYTES) break;
+    bytes -= cachedByteLength(cached);
+    diskRevisionCache.delete(root);
+  }
+}
 
 /**
  * @param {any} native
@@ -26,45 +46,25 @@ export function invalidateProjectCaches(native, root) {
   native?.pptd?.invalidateProjectSaveCache?.(resolved);
 }
 
-/**
- * @param {string} a
- * @param {string} b
- */
-function compareRelPaths(a, b) {
-  if (a === b) return 0;
-  const aParts = a.split(path.sep);
-  const bParts = b.split(path.sep);
-  const len = Math.min(aParts.length, bParts.length);
-  for (let i = 0; i < len; i += 1) {
-    if (aParts[i] !== bParts[i]) return aParts[i] < bParts[i] ? -1 : 1;
-  }
-  return aParts.length - bParts.length;
-}
-
-/**
- * @param {Map<string, DiskRevisionEntry>} entriesMap
- */
-function hashDiskRevisionEntries(entriesMap) {
-  const rels = Array.from(entriesMap.keys()).sort(compareRelPaths);
+/** @param {Map<string, DiskRevisionEntry>} entries in directory-walk order */
+function hashDiskRevisionEntries(entries) {
   const hash = crypto.createHash("sha256");
-  for (const rel of rels) {
-    const file = entriesMap.get(rel);
-    if (!file) continue;
+  for (const [rel, file] of entries) {
     hash.update(file.kind).update("\0").update(rel).update("\0").update(file.bytes).update("\0");
   }
   return hash.digest("hex");
 }
 
 /**
+ * Content hash of every manifest and page file under a project root.
  * @param {string} root
  * @param {{ bypassCache?: boolean }} [options]
  */
 export function projectDiskRevision(root, { bypassCache = false } = {}) {
   const resolved = path.resolve(root);
-  const prevCache = bypassCache ? null : (diskRevisionCache.get(resolved) ?? null);
+  const previous = bypassCache ? undefined : diskRevisionCache.get(resolved);
   /** @type {Map<string, DiskRevisionEntry>} */
-  const nextCache = new Map();
-  const now = Date.now();
+  const entries = new Map();
   /**
    * @param {string} dir
    * @param {string} [rel]
@@ -74,72 +74,63 @@ export function projectDiskRevision(root, { bypassCache = false } = {}) {
       if (!rel && (name === ".versions" || name === "_agent")) continue;
       const abs = path.join(dir, name);
       const nextRel = rel ? path.join(rel, name) : name;
+      const observedAt = Date.now();
       const st = fs.lstatSync(abs);
       if (st.isSymbolicLink()) {
-        nextCache.set(nextRel, {
-          kind: "symlink",
-          bytes: Buffer.from(fs.readlinkSync(abs)),
-          ino: st.ino,
-          size: st.size,
-          mtimeMs: st.mtimeMs,
-          ctimeMs: st.ctimeMs,
-        });
+        entries.set(nextRel, { kind: "symlink", bytes: Buffer.from(fs.readlinkSync(abs)) });
       } else if (st.isDirectory()) {
         visit(abs, nextRel);
       } else if (st.isFile() && (name.endsWith(".pptd") || name.endsWith(".page"))) {
-        const cached = prevCache?.get(nextRel);
-        const withinGuardWindow = now - st.mtimeMs < DISK_REVISION_GUARD_MS;
-        const canReuse =
-          cached &&
-          cached.kind === "file" &&
-          !withinGuardWindow &&
-          cached.ino === st.ino &&
-          cached.size === st.size &&
-          cached.mtimeMs === st.mtimeMs &&
-          cached.ctimeMs === st.ctimeMs;
-        const bytes = canReuse ? cached.bytes : fs.readFileSync(abs);
-        nextCache.set(nextRel, {
-          kind: "file",
-          bytes,
-          ino: st.ino,
-          size: st.size,
-          mtimeMs: st.mtimeMs,
-          ctimeMs: st.ctimeMs,
-        });
+        const cached = previous?.get(nextRel);
+        entries.set(
+          nextRel,
+          cached && stampProvesUnchanged(cached.stamp, st)
+            ? cached
+            : { kind: "file", bytes: fs.readFileSync(abs), stamp: fileStamp(st, observedAt) },
+        );
       }
     }
   };
   visit(resolved);
-  if (!bypassCache) {
-    diskRevisionCache.delete(resolved);
-    diskRevisionCache.set(resolved, nextCache);
-    if (diskRevisionCache.size > DISK_REVISION_CACHE_MAX) {
-      const oldestKey = diskRevisionCache.keys().next().value;
-      if (oldestKey !== undefined) diskRevisionCache.delete(oldestKey);
-    }
-  }
-  return hashDiskRevisionEntries(nextCache);
+  if (!bypassCache) rememberEntries(resolved, entries);
+  return hashDiskRevisionEntries(entries);
 }
 
 /**
+ * Revision after a save, derived from the entries read by the pre-save conflict check. Files another writer
+ * touches meanwhile stay out of this revision, so the next check still reports them as a conflict.
  * @param {string} root
- * @param {{ written?: Array<{ rel: string, bytes: Buffer, ino: number, size: number, mtimeMs: number, ctimeMs: number }> } | null | undefined} saveResult
+ * @param {import("@open-slidestudio/pptd-v2").SaveProjectResult} saveResult
  */
 export function updateDiskRevisionCacheAfterSave(root, saveResult) {
   const resolved = path.resolve(root);
   const cached = diskRevisionCache.get(resolved);
-  if (!cached || !saveResult || !Array.isArray(saveResult.written)) {
+  // A path the walk did not record under the same name (a new page, another extension, a differently cased or
+  // linked directory) may be hashed differently or not at all; only the walk can say.
+  if (!cached || saveResult.written.some((file) => cached.get(file.rel)?.kind !== "file")) {
     return projectDiskRevision(resolved);
   }
-  for (const file of saveResult.written) {
-    cached.set(file.rel, {
-      kind: "file",
-      bytes: file.bytes,
-      ino: file.ino,
-      size: file.size,
-      mtimeMs: file.mtimeMs,
-      ctimeMs: file.ctimeMs,
-    });
+  const entries = new Map(cached);
+  for (const { rel, bytes, stamp } of saveResult.written) entries.set(rel, { kind: "file", bytes, stamp });
+  rememberEntries(resolved, entries);
+  return hashDiskRevisionEntries(entries);
+}
+
+/**
+ * Newest write to a deck's pages or version list. Saves leave an unchanged manifest alone, so its mtime does not
+ * show that the deck is in use.
+ * @param {string} root
+ * @param {unknown} pages page paths as listed by the manifest
+ */
+export function latestDeckWriteMs(root, pages) {
+  const resolved = path.resolve(root);
+  let latest = 0;
+  for (const rel of [path.join(".versions", "manifest.json"), ...(Array.isArray(pages) ? pages : [])]) {
+    if (typeof rel !== "string") continue;
+    const file = path.resolve(resolved, rel);
+    if (!file.startsWith(resolved + path.sep)) continue;
+    const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (st?.isFile()) latest = Math.max(latest, st.mtimeMs);
   }
-  return hashDiskRevisionEntries(cached);
+  return latest;
 }

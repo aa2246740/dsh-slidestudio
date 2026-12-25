@@ -31,6 +31,7 @@ import {
 import { releaseRestartedReviewBatch } from "./review-batch-restart-release.mjs";
 import {
   invalidateProjectCaches,
+  latestDeckWriteMs,
   projectDiskRevision,
   updateDiskRevisionCacheAfterSave,
 } from "./project-disk-revision.mjs";
@@ -2175,6 +2176,7 @@ function discoverProjects(workspaceRoot = DATA_ROOT) {
         const deck = parseYaml(fs.readFileSync(path.join(projectRoot, manifest.name), "utf8"));
         title = typeof deck?.title === "string" ? deck.title : "";
         pageCount = Array.isArray(deck?.pages) ? deck.pages.length : 0;
+        updatedAt = Math.max(updatedAt, latestDeckWriteMs(projectRoot, deck?.pages));
         const conversation = path.join(projectRoot, "_agent", "assistant-conversation.v1.json");
         if (fs.existsSync(conversation)) updatedAt = Math.max(updatedAt, fs.statSync(conversation).mtimeMs);
       } catch { /* A malformed manifest remains visible so it can be recovered. */ }
@@ -3712,8 +3714,6 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       }
       const projectRoot = projectForRequest(url, body, { strict: true });
       const tabId = tabIdFor(url, body);
-      const cmd = body && typeof body === "object" ? body.cmd : undefined;
-      const mutatesProject = PROJECT_MUTATING_COMMANDS.has(cmd);
       let baseSession;
       try {
         baseSession = await ensureSession(native, projectRoot, undefined, tabId);
@@ -3722,6 +3722,8 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         return;
       }
       let s = baseSession;
+      const cmd = body && typeof body === "object" ? body.cmd : undefined;
+      const mutatesProject = PROJECT_MUTATING_COMMANDS.has(cmd);
       const reviewLock = activeOrDurableReviewAiLock(projectRoot);
       const reviewSafeCommands = new Set(["goToPage", "zoom", "pageRail", "notes", "present", "select", "tabSelect"]);
       if (reviewLock && !reviewSafeCommands.has(cmd)) {

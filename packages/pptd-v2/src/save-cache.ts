@@ -2,13 +2,53 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-export interface SavedFileRecord {
-  rel: string;
-  bytes: Buffer;
+const TIMESTAMP_SETTLE_MS = 50;
+const COARSE_TIMESTAMP_SETTLE_MS = 3_000;
+
+export interface FileStamp {
+  dev: number;
   ino: number;
   size: number;
   mtimeMs: number;
   ctimeMs: number;
+  settled: boolean;
+}
+
+/**
+ * Stamp a file for later "unchanged" checks. `st` and `observedAt` must be taken before its bytes are read, so a
+ * racing replacement leaves an outdated stamp rather than old bytes under a current one.
+ *
+ * An in-place, same-size write in the same timestamp tick leaves every stat field as it was. A stamp taken that
+ * close to the last change is therefore unsettled and never proves anything later. ctime decides this because
+ * utimes() can backdate mtime; whole-second ctimes point to a filesystem with ticks of up to two seconds.
+ */
+export function fileStamp(st: fs.Stats, observedAt: number): FileStamp {
+  const settleMs = st.ctimeMs % 1_000 === 0 ? COARSE_TIMESTAMP_SETTLE_MS : TIMESTAMP_SETTLE_MS;
+  return {
+    dev: st.dev,
+    ino: st.ino,
+    size: st.size,
+    mtimeMs: st.mtimeMs,
+    ctimeMs: st.ctimeMs,
+    settled: observedAt - st.ctimeMs >= settleMs,
+  };
+}
+
+export function stampProvesUnchanged(stamp: FileStamp | undefined, st: fs.Stats): boolean {
+  return Boolean(
+    stamp?.settled &&
+    stamp.dev === st.dev &&
+    stamp.ino === st.ino &&
+    stamp.size === st.size &&
+    stamp.mtimeMs === st.mtimeMs &&
+    stamp.ctimeMs === st.ctimeMs,
+  );
+}
+
+export interface SavedFileRecord {
+  rel: string;
+  bytes: Buffer;
+  stamp: FileStamp;
 }
 
 export interface SaveProjectResult {
@@ -16,46 +56,26 @@ export interface SaveProjectResult {
 }
 
 interface PersistedFileEntry {
-  content: string;
-  ino: number;
-  size: number;
-  mtimeMs: number;
-  ctimeMs: number;
+  digest: string;
+  stamp: FileStamp;
 }
 
-const persistedContentByRoot = new Map<string, Map<string, PersistedFileEntry>>();
+const persistedFilesByRoot = new Map<string, Map<string, PersistedFileEntry>>();
 const PERSISTED_ROOTS_MAX = 64;
 
-function persistedRootCache(rootDir: string): Map<string, PersistedFileEntry> {
-  const resolved = path.resolve(rootDir);
-  let entries = persistedContentByRoot.get(resolved);
-  if (entries) {
-    persistedContentByRoot.delete(resolved);
-    persistedContentByRoot.set(resolved, entries);
-    return entries;
-  }
-  entries = new Map();
-  persistedContentByRoot.set(resolved, entries);
-  if (persistedContentByRoot.size > PERSISTED_ROOTS_MAX) {
-    persistedContentByRoot.delete(persistedContentByRoot.keys().next().value!);
+function persistedRootCache(resolvedRoot: string): Map<string, PersistedFileEntry> {
+  const entries = persistedFilesByRoot.get(resolvedRoot) ?? new Map<string, PersistedFileEntry>();
+  persistedFilesByRoot.delete(resolvedRoot);
+  persistedFilesByRoot.set(resolvedRoot, entries);
+  if (persistedFilesByRoot.size > PERSISTED_ROOTS_MAX) {
+    persistedFilesByRoot.delete(persistedFilesByRoot.keys().next().value!);
   }
   return entries;
 }
 
-/** Invalidate cached last-persisted YAML bytes for a project root. */
+/** Forget what the last save left on disk for a project root. */
 export function invalidateProjectSaveCache(rootDir: string): void {
-  persistedContentByRoot.delete(path.resolve(rootDir));
-}
-
-export function recordPersistedFile(rootDir: string, target: string, content: string, st: fs.Stats): void {
-  const cache = persistedRootCache(rootDir);
-  cache.set(path.resolve(target), {
-    content,
-    ino: st.ino,
-    size: st.size,
-    mtimeMs: st.mtimeMs,
-    ctimeMs: st.ctimeMs,
-  });
+  persistedFilesByRoot.delete(path.resolve(rootDir));
 }
 
 /**
@@ -85,6 +105,22 @@ function writeFileAtomic(target: string, contents: Buffer): void {
   }
 }
 
+function lstatOrNull(target: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(target);
+  } catch {
+    return null;
+  }
+}
+
+function readOrNull(target: string): Buffer | null {
+  try {
+    return fs.readFileSync(target);
+  } catch {
+    return null;
+  }
+}
+
 export function writeFileIfDirty(
   resolvedRoot: string,
   target: string,
@@ -92,45 +128,25 @@ export function writeFileIfDirty(
   content: string,
   written: SavedFileRecord[],
 ): void {
-  const resolvedTarget = path.resolve(target);
-  const rootCache = persistedRootCache(resolvedRoot);
-  const cached = rootCache.get(resolvedTarget);
-  let diskStat: fs.Stats | null;
-  try {
-    diskStat = fs.lstatSync(resolvedTarget);
-  } catch {
-    diskStat = null;
-  }
+  const cache = persistedRootCache(resolvedRoot);
+  const bytes = Buffer.from(content, "utf8");
+  const digest = crypto.createHash("sha256").update(bytes).digest("hex");
+  const observedAt = Date.now();
+  const st = lstatOrNull(target);
 
-  if (diskStat && diskStat.isFile()) {
-    const statMatches =
-      cached &&
-      cached.ino === diskStat.ino &&
-      cached.size === diskStat.size &&
-      cached.mtimeMs === diskStat.mtimeMs &&
-      cached.ctimeMs === diskStat.ctimeMs;
-    if (statMatches && cached.content === content) {
+  if (st?.isFile()) {
+    const cached = cache.get(target);
+    if (cached && stampProvesUnchanged(cached.stamp, st)) {
+      if (cached.digest === digest) return;
+    } else if (readOrNull(target)?.equals(bytes)) {
+      cache.set(target, { digest, stamp: fileStamp(st, observedAt) });
       return;
     }
-    if (!statMatches) {
-      const existing = fs.readFileSync(resolvedTarget, "utf8");
-      if (existing === content) {
-        recordPersistedFile(resolvedRoot, resolvedTarget, content, diskStat);
-        return;
-      }
-    }
   }
 
-  const bytes = Buffer.from(content, "utf8");
-  writeFileAtomic(resolvedTarget, bytes);
-  const nextStat = fs.lstatSync(resolvedTarget);
-  recordPersistedFile(resolvedRoot, resolvedTarget, content, nextStat);
-  written.push({
-    rel,
-    bytes,
-    ino: nextStat.ino,
-    size: nextStat.size,
-    mtimeMs: nextStat.mtimeMs,
-    ctimeMs: nextStat.ctimeMs,
-  });
+  writeFileAtomic(target, bytes);
+  const writtenAt = Date.now();
+  const stamp = fileStamp(fs.lstatSync(target), writtenAt);
+  cache.set(target, { digest, stamp });
+  written.push({ rel, bytes, stamp });
 }

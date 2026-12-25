@@ -274,4 +274,74 @@ describe("incremental persistence, conflict detection, and revision parity", { c
     );
     assert.equal(textOf(loadProject(root).pages[0]?.page.elements.find((el) => el.elementId === "title-1")), "Delta");
   });
+
+  it("detects a same-size external overwrite that shares the last write's timestamps", async (t) => {
+    const root = createFixtureDeck();
+    const page = path.join(root, "pages", "01_page.page");
+    const lstat = fs.lstatSync;
+    const first = lstat(page);
+    t.mock.method(fs, "lstatSync", (/** @type {string} */ target, /** @type {any} */ options) => {
+      const st = lstat(target, options);
+      if (st && target === page) Object.assign(st, { mtimeMs: first.mtimeMs, ctimeMs: first.ctimeMs });
+      return st;
+    });
+    const before = projectDiskRevision(root);
+    fs.writeFileSync(page, fs.readFileSync(page, "utf8").replace("Alpha", "Omega"));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.notEqual(projectDiskRevision(root), before);
+    assert.equal(projectDiskRevision(root), projectDiskRevision(root, { bypassCache: true }));
+  });
+
+  it("does not report conflicts for page files the revision walk skips or names differently", async () => {
+    const base = await endpoint();
+    const cases = [["pages/01_page.yaml", "pages/01_page.yaml"]];
+    const probe = createFixtureDeck();
+    // Case-insensitive volumes open the same file under either spelling.
+    if (fs.existsSync(path.join(probe, "PAGES", "01_page.page")))
+      cases.push(["PAGES/01_page.page", "pages/01_page.page"]);
+    for (const [listed, stored] of cases) {
+      const root = createFixtureDeck();
+      const manifest = path.join(root, "deck.pptd");
+      fs.renameSync(path.join(root, "pages", "01_page.page"), path.join(root, stored));
+      fs.writeFileSync(manifest, fs.readFileSync(manifest, "utf8").replace("pages/01_page.page", listed));
+      const q = `project=${encodeURIComponent(root)}`;
+      assert.equal((await post(base, "/api/open", { path: root, page: 0 })).status, 200);
+      let revision = (await post(base, `/api/command?${q}`, { cmd: "select", elementId: "title-1" })).body.revision;
+      for (const text of ["One", "Two"]) {
+        const edited = await post(base, `/api/command?${q}`, { cmd: "setText", text, baseRevision: revision });
+        assert.equal(edited.status, 200, `${listed}: ${edited.body.error}`);
+        revision = edited.body.revision;
+        assert.equal(revision, projectDiskRevision(root, { bypassCache: true }));
+      }
+    }
+  });
+
+  it("snapshots and restores the edited pages of every version", async () => {
+    const base = await endpoint();
+    const root = createFixtureDeck();
+    const q = `project=${encodeURIComponent(root)}`;
+    assert.equal((await post(base, "/api/open", { path: root, page: 0 })).status, 200);
+    assert.equal((await post(base, `/api/command?${q}`, { cmd: "select", elementId: "title-1" })).status, 200);
+    assert.equal((await post(base, `/api/command?${q}`, { cmd: "setText", text: "Saved text" })).status, 200);
+    const version = await post(base, `/api/versions?${q}`, { label: "Edited" });
+    assert.equal(version.status, 200);
+    const saved = projectDiskRevision(root, { bypassCache: true });
+    const versionRoot = path.join(root, ".versions", version.body.version.id);
+    assert.equal(projectDiskRevision(versionRoot, { bypassCache: true }), saved);
+
+    assert.equal((await post(base, `/api/command?${q}`, { cmd: "deletePage", index: 1 })).status, 200);
+    assert.equal((await post(base, `/api/command?${q}`, { cmd: "goToPage", index: 0 })).status, 200);
+    assert.equal((await post(base, `/api/command?${q}`, { cmd: "select", elementId: "title-1" })).status, 200);
+    assert.equal((await post(base, `/api/command?${q}`, { cmd: "setText", text: "Later" })).status, 200);
+    const restored = await post(base, `/api/versions/restore?${q}`, { id: version.body.version.id });
+    assert.equal(restored.status, 200);
+    assert.equal(restored.body.revision, saved);
+    assert.equal(projectDiskRevision(root, { bypassCache: true }), saved);
+
+    assert.equal((await post(base, `/api/command?${q}`, { cmd: "select", elementId: "title-1" })).status, 200);
+    const edited = await post(base, `/api/command?${q}`, { cmd: "setText", text: "After", baseRevision: saved });
+    assert.equal(edited.status, 200);
+    assert.equal(edited.body.revision, projectDiskRevision(root, { bypassCache: true }));
+    assert.equal(loadProject(root).pages.length, 3);
+  });
 });

@@ -9,14 +9,13 @@ import { materializeInheritance } from "./inheritance.js";
 import { assertLayoutSchema, assertPageOwnership } from "./layout-schema.js";
 import {
   invalidateProjectSaveCache,
-  recordPersistedFile,
   writeFileIfDirty,
   type SavedFileRecord,
   type SaveProjectResult,
 } from "./save-cache.js";
 import type { ChartElement, Page, PptdProject, Presentation } from "./types.js";
 
-export { PptdError, invalidateProjectSaveCache, type SavedFileRecord, type SaveProjectResult };
+export { PptdError };
 
 /**
  * A PPTD save updates a manifest and one or more page files. Keep every
@@ -54,16 +53,8 @@ function parsePptdYaml(source: string): unknown {
   return doc.toJS();
 }
 
-function readYamlFileCached(file: string, rootDirForSaveCache?: string): unknown {
+function readYamlFileCached(file: string): unknown {
   const source = fs.readFileSync(file, "utf8");
-  if (rootDirForSaveCache) {
-    try {
-      const st = fs.lstatSync(file);
-      if (st.isFile()) recordPersistedFile(rootDirForSaveCache, file, source, st);
-    } catch {
-      // best-effort save cache seeding
-    }
-  }
   const cached = parseCache.get(file);
   const entry = cached?.source === source ? cached : { source, doc: parsePptdYaml(source) };
   parseCache.delete(file);
@@ -330,7 +321,7 @@ export function loadProject(source: string): PptdProject {
     throw new PptdError(`manifest must be a .pptd file: ${manifestPath}`);
   }
 
-  const presentation = assertPresentation(readYamlFileCached(manifestPath, rootDir), manifestPath);
+  const presentation = assertPresentation(readYamlFileCached(manifestPath), manifestPath);
   assertLayoutSchema(presentation, manifestPath);
 
   const pages = presentation.pages.map((rel) => {
@@ -338,7 +329,7 @@ export function loadProject(source: string): PptdProject {
     if (!fs.existsSync(pagePath)) {
       throw new PptdError(`missing page file: ${rel}`);
     }
-    const page = assertPage(readYamlFileCached(pagePath, rootDir), pagePath);
+    const page = assertPage(readYamlFileCached(pagePath), pagePath);
     return { path: rel, page };
   });
 

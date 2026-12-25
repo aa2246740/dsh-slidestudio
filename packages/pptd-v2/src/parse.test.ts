@@ -212,11 +212,126 @@ describe("pptd-v2 load/save", () => {
     assert.equal(after3.ino, before3.ino);
     assert.equal(after3.mtimeMs, before3.mtimeMs);
     assert.notEqual(after2.ino, before2.ino);
-    assert.equal(after2.ino, summary.written[0]!.ino);
+    assert.equal(after2.ino, summary.written[0]!.stamp.ino);
     assert.equal(
       (loadProject(dir).pages[1]!.page.elements[0] as { content: { text: string } }).content.text,
       "Slide 2 Edited",
     );
+  });
+
+  it("never trusts a stamp taken in the same timestamp tick as the last write", (t) => {
+    const dir = tmpDir();
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const project = createEmptyProject(dir);
+    listComposedPage(project, "pages/01.page", titleOnlyCoverPage("Mine!"));
+    saveProject(project);
+
+    const page = path.join(dir, "pages", "01.page");
+    const lstat = fs.lstatSync;
+    const first = lstat(page);
+    // A filesystem with coarse ticks reports the same times for both writes.
+    t.mock.method(fs, "lstatSync", (target: string) => {
+      const st = lstat(target);
+      if (target === page && st.ino === first.ino) {
+        st.mtimeMs = first.mtimeMs;
+        st.ctimeMs = first.ctimeMs;
+      }
+      return st;
+    });
+    const saved = fs.readFileSync(page, "utf8");
+    fs.writeFileSync(page, saved.replace("Mine!", "Other"));
+
+    const { written } = saveProject(project);
+    assert.deepEqual(
+      written.map((entry) => entry.rel),
+      [path.join("pages", "01.page")],
+    );
+    assert.equal(fs.readFileSync(page, "utf8"), saved);
+  });
+
+  it("writes over a page that another process replaced while the deck was loading", (t) => {
+    const dir = tmpDir();
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const project = createEmptyProject(dir);
+    listComposedPage(project, "pages/01.page", titleOnlyCoverPage("Loaded"));
+    saveProject(project);
+
+    const page = path.join(dir, "pages", "01.page");
+    const saved = fs.readFileSync(page, "utf8");
+    const read = fs.readFileSync;
+    let replaced = false;
+    const mock = t.mock.method(fs, "readFileSync", (...args: Parameters<typeof read>) => {
+      const value = read(...args);
+      if (!replaced && args[0] === page) {
+        replaced = true;
+        fs.writeFileSync(`${page}.next`, saved.replace("Loaded", "Foreign"));
+        fs.renameSync(`${page}.next`, page);
+      }
+      return value;
+    });
+    const loaded = loadProject(dir);
+    mock.mock.restore();
+    assert.equal(replaced, true);
+
+    saveProject(loaded);
+    assert.equal(fs.readFileSync(page, "utf8"), saved);
+  });
+
+  it("rewrites everything a failed save left behind on the next save", (t) => {
+    const dir = tmpDir();
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const project = createEmptyProject(dir);
+    for (const n of [1, 2, 3]) listComposedPage(project, `pages/0${n}.page`, titleOnlyCoverPage(`Old ${n}`));
+    saveProject(project);
+    for (const n of [1, 2, 3]) listComposedPage(project, `pages/0${n}.page`, titleOnlyCoverPage(`New ${n}`));
+
+    const rename = fs.renameSync;
+    const mock = t.mock.method(fs, "renameSync", (from: string, to: string) => {
+      if (to.endsWith("02.page")) throw new Error("disk full");
+      rename(from, to);
+    });
+    assert.throws(() => saveProject(project), /disk full/);
+    mock.mock.restore();
+    assert.deepEqual(
+      fs.readdirSync(path.join(dir, "pages")).sort(),
+      ["01.page", "02.page", "03.page"],
+      "no temp files remain",
+    );
+
+    const { written } = saveProject(project);
+    assert.deepEqual(
+      written.map((entry) => entry.rel),
+      [path.join("pages", "02.page"), path.join("pages", "03.page")],
+    );
+    assert.deepEqual(
+      loadProject(dir).pages.map((entry) => entry.page),
+      project.pages.map((entry) => entry.page),
+    );
+  });
+
+  it("restores a page file that was deleted or swapped for a symlink behind the cache", (t) => {
+    const dir = tmpDir();
+    const outside = tmpDir();
+    t.after(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    });
+    const project = createEmptyProject(dir);
+    listComposedPage(project, "pages/01.page", titleOnlyCoverPage("Kept"));
+    saveProject(project);
+    const page = path.join(dir, "pages", "01.page");
+    const saved = fs.readFileSync(page, "utf8");
+
+    fs.rmSync(page);
+    saveProject(project);
+    assert.equal(fs.readFileSync(page, "utf8"), saved);
+
+    const target = path.join(outside, "same.page");
+    fs.renameSync(page, target);
+    fs.symlinkSync(target, page);
+    saveProject(project);
+    assert.equal(fs.lstatSync(page).isFile(), true);
+    assert.equal(fs.readFileSync(page, "utf8"), saved);
   });
 
   it("propagates layout edits to all layout-backed pages while leaving unrelated pages untouched", (t) => {
