@@ -4264,6 +4264,9 @@ body.is-presenting #ctx-menu {
     700 14px/1 Georgia,
     serif;
 }
+.insert-toolbar .insert-glyph[data-glyph]::before {
+  content: attr(data-glyph);
+}
 
 .property-panel,
 .comment-panel {

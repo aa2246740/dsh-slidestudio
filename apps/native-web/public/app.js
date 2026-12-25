@@ -13,6 +13,7 @@ import {
 } from "./table-paint.js";
 import { SHAPE_GROUP_LABELS, ELEMENT_TYPE_LABELS } from "./element-labels.js";
 import { onLangChange, t } from "./i18n.js";
+import { syncDisclosureButton, syncPressedGroup, syncTabGroup } from "./aria-controls.js";
 import { createEditorLeaseClient, editorApiErrorMessage } from "./editor-lease.js";
 import * as resilience from "./client-resilience.js";
 import { aiLockLostStatus, createAiLockLifecycle } from "./ai-lock-lifecycle.js";
@@ -1697,7 +1698,11 @@ function applyStageScale(scale) {
     card.style.height = `${Math.round(sh * scale)}px`;
   }
   const label = $("zoom-label");
-  if (label) label.textContent = `${Math.round(scale * 100)}%`;
+  if (label) {
+    const pct = `${Math.round(scale * 100)}%`;
+    label.textContent = pct;
+    label.setAttribute("aria-label", `${pct} · ${t("适应画布")}`);
+  }
 }
 
 function computeFitScale() {
@@ -3448,7 +3453,10 @@ function syncNotesChrome(vm, historyPreview) {
   $("notes-panel").hidden = !model.notesOpen;
   document.querySelector(".app")?.classList.toggle("is-notes", Boolean(model.notesOpen));
   const notesLink = $("btn-notes-link");
-  if (notesLink) notesLink.textContent = model.notesOpen ? t("隐藏演讲者备注") : t("显示演讲者备注");
+  if (notesLink) {
+    notesLink.textContent = model.notesOpen ? t("隐藏演讲者备注") : t("显示演讲者备注");
+    syncDisclosureButton(notesLink, Boolean(model.notesOpen), { controlsId: "notes-panel" });
+  }
   const notesText = $("notes-text");
   const readOnly = historyPreview || Boolean(layoutSurface(vm));
   notesText.readOnly = readOnly;
@@ -3514,7 +3522,7 @@ function renderChrome() {
     btnEl.disabled = off;
   }
   $("btn-comments")?.setAttribute("aria-expanded", String(commentMode && commentPopoverOpen));
-  $("btn-sparkles")?.setAttribute("aria-expanded", String(!$("work-chat")?.hidden));
+  syncDisclosureButton($("btn-sparkles"), !$("work-chat")?.hidden, { controlsId: "work-chat" });
   if (model.presenting) {
     if (lastPresentPage !== model.pageIndex) {
       presentStep = 0;
@@ -4026,7 +4034,19 @@ const agentAttachments = mountEditorAttachments({
   },
   vision: { modelKey: assistantModelKey, onOpenModelPicker: openAssistantModelPicker },
 });
-onLangChange(() => agentAttachments.repaint());
+onLangChange(() => {
+  agentAttachments.repaint();
+  const zoomLabel = $("zoom-label");
+  if (zoomLabel) {
+    const pct = zoomLabel.textContent?.trim() || "100%";
+    zoomLabel.setAttribute("aria-label", `${pct} · ${t("适应画布")}`);
+  }
+  const sparkles = $("btn-sparkles");
+  if (sparkles) {
+    const open = !$("work-chat")?.hidden;
+    sparkles.setAttribute("title", t(open ? "收起 AI 工作区" : "打开 AI 工作区"));
+  }
+});
 
 /** One restore per page load; a turn settled later waits for it before it consumes. @type {Promise<void> | undefined} */
 let attachmentsRestored;
@@ -4371,9 +4391,16 @@ $("history-restore").addEventListener("click", async () => {
 $("history-back").addEventListener("click", () => exitHistoryPreview());
 function selectExportFormat(format) {
   lastExportFormat = format;
-  $("export-pptx")?.classList.toggle("on", format === "pptx");
-  $("export-pdf")?.classList.toggle("on", format === "pdf");
-  $("export-png")?.classList.toggle("on", format === "png");
+  const exportButtons = [
+    { id: "pptx", el: $("export-pptx") },
+    { id: "pdf", el: $("export-pdf") },
+    { id: "png", el: $("export-png") },
+  ];
+  syncPressedGroup(
+    exportButtons.map((entry) => entry.el),
+    (el) => exportButtons.some((entry) => entry.el === el && entry.id === format),
+    { activeClass: "on" },
+  );
   const fontLabel = $("export-font-label");
   if (fontLabel) fontLabel.hidden = format !== "pptx";
   const scope = $("export-scope");
@@ -5004,7 +5031,8 @@ function renderShapeGrid(filter = "") {
     cats.innerHTML = "";
     const all = document.createElement("button");
     all.type = "button";
-    all.className = `shape-cat${!shapeGroup ? " on" : ""}`;
+    all.className = "shape-cat";
+    all.dataset.group = "";
     all.textContent = t("全部");
     all.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -5015,7 +5043,8 @@ function renderShapeGrid(filter = "") {
     for (const g of groups) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = `shape-cat${shapeGroup === g ? " on" : ""}`;
+      b.className = "shape-cat";
+      b.dataset.group = g;
       b.textContent = SHAPE_GROUP_LABELS[g] || g;
       b.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -5024,6 +5053,11 @@ function renderShapeGrid(filter = "") {
       });
       cats.append(b);
     }
+    syncPressedGroup(
+      cats.querySelectorAll("button"),
+      (btn) => (btn.getAttribute("data-group") || "") === shapeGroup,
+      { activeClass: "on", controlsId: "shape-grid" },
+    );
   }
   const list = catalog.filter((s) => {
     if (shapeGroup && s.group && s.group !== shapeGroup) return false;
@@ -5138,9 +5172,18 @@ function renderIconGrid(filter = "") {
 }
 
 function setLibTab(tab) {
-  for (const b of document.querySelectorAll("#lib-tabs [data-lib]")) {
-    b.classList.toggle("on", b.getAttribute("data-lib") === tab);
-  }
+  syncTabGroup(
+    $("lib-tabs"),
+    document.querySelectorAll("#lib-tabs [data-lib]"),
+    (b) => b.getAttribute("data-lib") === tab,
+    {
+      activeClass: "on",
+      getControlsId: (b) => {
+        const lib = b.getAttribute("data-lib");
+        return lib ? `lib-${lib}` : "";
+      },
+    },
+  );
   const shape = $("lib-shape");
   const line = $("lib-line");
   if (shape) shape.hidden = tab !== "shape";
@@ -10398,8 +10441,8 @@ function hideWorkChat({ restoreFocus = true } = {}) {
   propertyPanelAutoCollapsedForAgent = false;
   propertyPanelAgentUserOverride = false;
   updatePropertyPanel();
-  $("btn-sparkles")?.setAttribute("aria-expanded", "false");
-  $("btn-sparkles")?.setAttribute("aria-label", t("打开 AI 工作区"));
+  syncDisclosureButton($("btn-sparkles"), false, { controlsId: "work-chat" });
+  $("btn-sparkles")?.setAttribute("title", t("打开 AI 工作区"));
   if (restoreFocus) $("btn-sparkles")?.focus();
 }
 
@@ -10410,8 +10453,8 @@ function showWorkChat({ focusComposer = true } = {}) {
   propertyPanelAgentUserOverride = false;
   propertyPanelAutoCollapsedForAgent = false;
   updatePropertyPanel();
-  $("btn-sparkles")?.setAttribute("aria-expanded", "true");
-  $("btn-sparkles")?.setAttribute("aria-label", t("收起 AI 工作区"));
+  syncDisclosureButton($("btn-sparkles"), true, { controlsId: "work-chat" });
+  $("btn-sparkles")?.setAttribute("title", t("收起 AI 工作区"));
   paintWorkAgentTarget();
   paintPersistedReason();
   void pollGenerationActivity();

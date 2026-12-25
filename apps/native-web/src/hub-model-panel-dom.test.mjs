@@ -218,9 +218,9 @@ test("Hub keeps an opened model panel, groups usable models and preserves exact 
       await page.evaluate(() => [localStorage.getItem("oss.pi.provider"), localStorage.getItem("oss.pi.model")]),
       ["test", "vendor/vision"],
     );
-    await page.locator("#capability-row li").first().focus();
     await page.waitForFunction(() => document.querySelector("#capability-row li")?.getAttribute("data-tip"));
-    assert.match((await page.locator("#capability-row li").first().getAttribute("aria-label")) ?? "", /看图/);
+    assert.equal(await page.locator("#capability-row li").first().getAttribute("aria-label"), null);
+    assert.equal(await page.locator("#capability-row li").first().getAttribute("tabindex"), null);
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#pi-panel").isHidden(), true);
     assert.equal(await page.evaluate(() => document.activeElement?.id), "btn-model");
@@ -233,10 +233,12 @@ test("Hub keeps an opened model panel, groups usable models and preserves exact 
     await page.waitForFunction(() => document.querySelectorAll("#capability-row li").length === 4);
     refreshGate = deferred();
     await reopen();
-    await page.locator("#capability-row li").first().focus();
+    await page.locator('#pi-effort [data-effort="high"]').focus();
+    const healthDone = page.waitForResponse((r) => r.url().includes("/slides/health"));
     refreshGate.resolve();
     refreshGate = null;
-    await page.waitForFunction(() => document.activeElement?.getAttribute("data-model-key") === "test/vendor/vision");
+    await healthDone;
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-effort")), "high");
     assert.equal(
       await page.locator("#pi-panel").isVisible(),
       true,
@@ -292,7 +294,7 @@ test("Hub keeps an opened model panel, groups usable models and preserves exact 
     await modelRefresh;
     await page.waitForFunction(() => document.querySelectorAll('#pi-model [role="group"]').length === 2);
     await healthRefresh;
-    await page.locator("#capability-row li").last().focus();
+    await page.locator("#pi-effort button").last().focus();
     await page.keyboard.press("Tab");
     // focusout with relatedTarget=null closes the panel on the next frame —
     // wait for the actual hidden state, not a same-tick snapshot.

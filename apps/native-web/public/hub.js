@@ -1,6 +1,7 @@
 import { FREESTYLE_STYLE, themeAssetUrl, toRgbColor, paintThemeOptions } from "./hub-appearance.js";
 import { clearWaitingRow, paintWaitingRow } from "./step-paint.js";
 import { installTooltips } from "./tooltips.js";
+import { syncCurrentGroup, syncTabGroup } from "./aria-controls.js";
 import { mountBrowserRuntimePanel } from "./browser-runtime-panel.js";
 import { t, lang, onLangChange } from "./i18n.js";
 import { collectEndpoint, fillEndpoint, toggleTplBlock } from "./tool-endpoint-settings.js";
@@ -90,7 +91,6 @@ function setModelChip(name = "AI Agent") {
 function paintCapability(card, extras = {}) {
   const row = document.getElementById("capability-row");
   if (!row) return;
-  const focusedIndex = [...row.children].indexOf(document.activeElement);
   const view = capabilityViewModel(card, extras);
   row.replaceChildren();
   for (const chip of view.chips) {
@@ -98,15 +98,9 @@ function paintCapability(card, extras = {}) {
     item.className = chip.on ? "is-on" : "is-off";
     item.textContent = chip.label;
     item.title = chip.hint;
-    item.tabIndex = 0;
-    item.setAttribute("aria-label", `${chip.label}：${chip.hint}`);
     row.append(item);
   }
   row.hidden = view.chips.length === 0;
-  if (focusedIndex >= 0) {
-    if (row.children[focusedIndex]) row.children[focusedIndex].focus({ preventScroll: true });
-    else focusModelOption();
-  }
   positionModelPanel();
 }
 
@@ -545,18 +539,27 @@ function paintGrid() {
 
 function renderCatalogTabs() {
   tabs.innerHTML = "";
+  const buttons = [];
   for (const tab of tabsList) {
     const b = document.createElement("button");
     b.type = "button";
+    b.dataset.cat = tab.id;
     b.textContent = t(tab.label);
-    if (tab.id === cat) b.classList.add("selected");
     b.addEventListener("click", () => {
       cat = tab.id;
-      for (const x of tabs.querySelectorAll("button")) x.classList.toggle("selected", x === b);
+      syncTabGroup(tabs, tabs.querySelectorAll("button"), (x) => x === b, {
+        activeClass: "selected",
+        controlsId: "grid",
+      });
       paintGrid();
     });
     tabs.append(b);
+    buttons.push(b);
   }
+  syncTabGroup(tabs, buttons, (b) => b.getAttribute("data-cat") === cat, {
+    activeClass: "selected",
+    controlsId: "grid",
+  });
 }
 
 async function loadCatalog() {
@@ -659,7 +662,7 @@ document.getElementById("btn-model").addEventListener("click", (ev) => {
 });
 document.getElementById("kind-menu").addEventListener("click", (ev) => {
   const btn = ev.target.closest("button");
-  if (!btn || btn.disabled) return;
+  if (!btn || btn.disabled || btn.getAttribute("aria-disabled") === "true") return;
   const v = btn.getAttribute("data-kind");
   if (!v) return;
   kind = v;
@@ -668,7 +671,7 @@ document.getElementById("kind-menu").addEventListener("click", (ev) => {
 });
 document.getElementById("layout-menu").addEventListener("click", (ev) => {
   const btn = ev.target.closest("button");
-  if (!btn || btn.disabled) return;
+  if (!btn || btn.disabled || btn.getAttribute("aria-disabled") === "true") return;
   const v = btn.getAttribute("data-layout");
   if (!v) return;
   layout = v;
@@ -1718,9 +1721,18 @@ async function settingsOauthLogin(provider, status, wrap) {
   }
 }
 function selectSettingsPane(pane) {
-  document.querySelectorAll("[data-settings-pane]").forEach((item) => {
-    item.classList.toggle("is-on", item.getAttribute("data-settings-pane") === pane);
-  });
+  syncCurrentGroup(
+    document.querySelectorAll("[data-settings-pane]"),
+    (item) => item.getAttribute("data-settings-pane") === pane,
+    {
+      activeClass: "is-on",
+      currentValue: "page",
+      getControlsId: (item) => {
+        const id = item.getAttribute("data-settings-pane");
+        return id ? `pane-${id}` : "";
+      },
+    },
+  );
   for (const id of ["models", "oauth", "tools", "appearance"]) {
     const el = document.getElementById(`pane-${id}`);
     if (el) el.hidden = id !== pane;
