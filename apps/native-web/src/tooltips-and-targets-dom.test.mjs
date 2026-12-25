@@ -1,0 +1,344 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { launchPinnedChromium } from "../../../scripts/lib/pinned-playwright.mjs";
+
+const ROOT = path.resolve(fileURLToPath(new URL(".", import.meta.url)), "../../..");
+
+/** @returns {Promise<number>} */
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const addr = probe.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+/**
+ * @param {string} base
+ * @returns {Promise<void>}
+ */
+async function waitForHealth(base) {
+  for (let i = 0; i < 80; i += 1) {
+    try {
+      if ((await fetch(`${base}/api/health`)).ok) return;
+    } catch {
+      if (i === 79) throw new Error("Test editor failed to start");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+/**
+ * @param {string} scratch
+ * @returns {string}
+ */
+function createScratchProject(scratch) {
+  const project = path.join(scratch, "project");
+  fs.mkdirSync(path.join(project, "pages"), { recursive: true });
+  fs.writeFileSync(
+    path.join(project, "deck.pptd"),
+    JSON.stringify({
+      version: "v2",
+      title: "Tooltips and targets",
+      size: [960, 540],
+      theme: { colors: { primary: "#2563EB", accent: "#F59E0B", text: "#111111", muted: "#64748B" } },
+      pages: ["pages/01.page"],
+    }),
+  );
+  fs.writeFileSync(
+    path.join(project, "pages/01.page"),
+    JSON.stringify({
+      pageType: "content",
+      background: { type: "solid", color: "#FFFFFF" },
+      elements: [
+        {
+          elementId: "shape-1",
+          elementType: "shape",
+          shapeName: "rect",
+          bounds: [60, 80, 180, 110],
+          fill: { type: "solid", color: "#2563EB" },
+        },
+        {
+          elementId: "chart-1",
+          elementType: "chart",
+          bounds: [320, 80, 420, 260],
+          data: {
+            cols: ["Category", "Revenue", "Cost"],
+            rows: [
+              ["Q1", 12, 8],
+              ["Q2", 18, 11],
+              ["Q3", 24, 14],
+            ],
+          },
+          series: [
+            { type: "bar", name: "Revenue", encode: { x: "Category", y: "Revenue" } },
+            { type: "bar", name: "Cost", encode: { x: "Category", y: "Cost" } },
+          ],
+        },
+      ],
+    }),
+  );
+  return project;
+}
+
+test("tooltips stay hoverable across the 10px gap and dismiss on Escape without closing open popovers", async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "openslides-tooltips-targets-"));
+  const project = createScratchProject(scratch);
+  const port = await findFreePort();
+  const base = `http://127.0.0.1:${port}`;
+  const server = spawn(process.execPath, ["apps/native-web/src/server.mjs"], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(port), OPEN_SLIDESTUDIO_PROJECT: project, SLIDESTUDIO_RETENTION_DAYS: "0" },
+    stdio: "ignore",
+  });
+  let browser;
+  try {
+    await waitForHealth(base);
+    browser = await launchPinnedChromium({ headless: true });
+    const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
+    await page.goto(`${base}/index.html?project=${encodeURIComponent(project)}&workspace=0`, {
+      waitUntil: "domcontentloaded",
+    });
+    await page.locator('#slide .el[data-id="shape-1"]').waitFor();
+
+    // 1. Hover a [data-tip] trigger, cross the 10px gap onto #ui-tooltip, and verify persistence.
+    const trigger = page.locator("#btn-fs");
+    const triggerBox = await trigger.boundingBox();
+    assert.ok(triggerBox, "Expected #btn-fs bounding box");
+    await page.mouse.move(triggerBox.x + triggerBox.width / 2, triggerBox.y + triggerBox.height / 2);
+    const tip = page.locator("#ui-tooltip");
+    await tip.waitFor({ state: "visible", timeout: 2000 });
+
+    const tipStyle = await tip.evaluate(
+      /** @param {HTMLElement} node */ (node) => {
+        const style = getComputedStyle(node);
+        const bridge = getComputedStyle(node, "::before");
+        return {
+          pointerEvents: style.pointerEvents,
+          bridgeHeight: bridge.height,
+          side: node.dataset.side || "",
+        };
+      },
+    );
+    assert.equal(tipStyle.pointerEvents, "auto");
+    assert.equal(tipStyle.bridgeHeight, "10px");
+
+    const tipBox = await tip.boundingBox();
+    assert.ok(tipBox, "Expected #ui-tooltip bounding box");
+    const gapMidY =
+      tipStyle.side === "bottom"
+        ? triggerBox.y + triggerBox.height + (tipBox.y - (triggerBox.y + triggerBox.height)) / 2
+        : tipBox.y + tipBox.height + (triggerBox.y - (tipBox.y + tipBox.height)) / 2;
+
+    // Cross the 10px gap onto the tooltip box.
+    await page.mouse.move(tipBox.x + tipBox.width / 2, gapMidY, { steps: 3 });
+    await page.waitForTimeout(60);
+    await page.mouse.move(tipBox.x + tipBox.width / 2, tipBox.y + tipBox.height / 2, { steps: 3 });
+    await page.waitForTimeout(260);
+    assert.equal(await tip.isVisible(), true, "Tooltip must remain visible while hovered");
+
+    // Return to the trigger and confirm it stays open.
+    await page.mouse.move(triggerBox.x + triggerBox.width / 2, triggerBox.y + triggerBox.height / 2, { steps: 3 });
+    await page.waitForTimeout(200);
+    assert.equal(await tip.isVisible(), true, "Tooltip must remain visible when returning to anchor");
+
+    // Move away from both anchor and tooltip; dismissal should complete after the 120ms delay.
+    await page.mouse.move(8, 8);
+    await page.waitForTimeout(250);
+    assert.equal(await tip.isVisible(), false, "Tooltip must hide after leaving both anchor and tooltip");
+
+    // 2. Escape dismisses open tooltip without moving focus or closing an open popover.
+    await page.locator('button[data-insert="table"]').click();
+    const tablePop = page.locator("#table-size");
+    await tablePop.waitFor({ state: "visible" });
+    const firstCell = page.locator("#table-size-grid .table-size-cell").first();
+    const cellBox = await firstCell.boundingBox();
+    assert.ok(cellBox, "Expected first table-size-cell bounding box");
+    await firstCell.focus();
+    await page.mouse.move(cellBox.x + cellBox.width / 2, cellBox.y + cellBox.height / 2);
+    await tip.waitFor({ state: "visible", timeout: 2000 });
+
+    await page.keyboard.press("Escape");
+    assert.equal(await tip.isVisible(), false, "Escape must hide open tooltip immediately");
+    assert.equal(await tablePop.isVisible(), true, "Escape dismissing tooltip must not close open popover");
+    assert.equal(
+      await firstCell.evaluate(/** @param {Element} node */ (node) => node === document.activeElement),
+      true,
+      "Escape dismissing tooltip must not move keyboard focus",
+    );
+
+    // Pressing Escape a second time (with tooltip already closed) closes the popover normally.
+    await page.keyboard.press("Escape");
+    await tablePop.waitFor({ state: "hidden" });
+
+    // 3. Verify all six control groups measure >= 24x24 CSS px with no overlap or clipping.
+    const targetMinToken = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue("--target-min").trim(),
+    );
+    assert.equal(targetMinToken, "24px");
+
+    /**
+     * @param {string} selector
+     * @param {string} parentSelector
+     * @returns {Promise<{count: number, minW: number, minH: number, overlaps: number, clips: number}>}
+     */
+    const measureGroup = (selector, parentSelector) =>
+      page.evaluate(
+        /** @param {{sel: string, parentSel: string}} args */ ({ sel, parentSel }) => {
+          const nodes = [...document.querySelectorAll(sel)].filter((el) => {
+            const box = el.getBoundingClientRect();
+            return box.width > 0 && box.height > 0;
+          });
+          const rects = nodes.map((el) => el.getBoundingClientRect());
+          let minW = Infinity;
+          let minH = Infinity;
+          let overlaps = 0;
+          let clips = 0;
+          for (let i = 0; i < rects.length; i += 1) {
+            minW = Math.min(minW, rects[i].width);
+            minH = Math.min(minH, rects[i].height);
+            for (let j = i + 1; j < rects.length; j += 1) {
+              const a = rects[i];
+              const b = rects[j];
+              const separated =
+                a.right <= b.left + 0.5 ||
+                b.right <= a.left + 0.5 ||
+                a.bottom <= b.top + 0.5 ||
+                b.bottom <= a.top + 0.5;
+              if (!separated) overlaps += 1;
+            }
+            const parent = parentSel ? nodes[i].closest(parentSel) : nodes[i].parentElement;
+            if (parent) {
+              const p = parent.getBoundingClientRect();
+              if (
+                rects[i].left < p.left - 1 ||
+                rects[i].top < p.top - 1 ||
+                rects[i].right > p.right + 1 ||
+                rects[i].bottom > p.bottom + 1
+              ) {
+                clips += 1;
+              }
+            }
+          }
+          return { count: nodes.length, minW, minH, overlaps, clips };
+        },
+        { sel: selector, parentSel: parentSelector },
+      );
+
+    // 3a. .table-size-cell
+    await page.locator('button[data-insert="table"]').click();
+    await tablePop.waitFor({ state: "visible" });
+    const tableMetrics = await measureGroup("#table-size-grid .table-size-cell", "#table-size");
+    assert.equal(tableMetrics.count, 36);
+    assert.ok(
+      tableMetrics.minW >= 24 && tableMetrics.minH >= 24,
+      `table-size-cell too small: ${JSON.stringify(tableMetrics)}`,
+    );
+    assert.equal(tableMetrics.overlaps, 0, "table-size-cell targets must not overlap");
+    assert.equal(tableMetrics.clips, 0, "table-size-cell targets must not clip");
+    await page.keyboard.press("Escape");
+
+    // 3b. .ctx-chip and .ctx-swatch (select shape -> open fill popover)
+    await page.locator('#slide .el[data-id="shape-1"]').click();
+    await page.locator("#pop-fill .ctx-chip").waitFor({ state: "visible" });
+    const chipMetrics = await measureGroup("#pop-fill .ctx-chip", "#pop-fill");
+    assert.ok(
+      chipMetrics.count >= 1 && chipMetrics.minW >= 24 && chipMetrics.minH >= 24,
+      `ctx-chip: ${JSON.stringify(chipMetrics)}`,
+    );
+    assert.equal(chipMetrics.clips, 0, "ctx-chip must not clip");
+
+    await page.locator("#pop-fill > button").click();
+    await page.locator("#pop-fill .ctx-swatch").first().waitFor({ state: "visible" });
+    const swatchMetrics = await measureGroup("#pop-fill .ctx-swatch", "#pop-fill .ctx-pop");
+    assert.ok(
+      swatchMetrics.count >= 2 && swatchMetrics.minW >= 24 && swatchMetrics.minH >= 24,
+      `ctx-swatch: ${JSON.stringify(swatchMetrics)}`,
+    );
+    assert.equal(swatchMetrics.overlaps, 0, "ctx-swatch targets must not overlap");
+    assert.equal(swatchMetrics.clips, 0, "ctx-swatch targets must not clip");
+    await page.keyboard.press("Escape");
+
+    // 3c. .chart-overlay .chart-del (select chart -> open chart data overlay -> hover header)
+    await page.locator('#slide .el[data-id="chart-1"]').click();
+    await page.locator('#ctx-bar [data-control="element.chart.data.set"]').click();
+    await page.locator(".chart-overlay th.s1").first().waitFor({ state: "visible" });
+    await page.locator(".chart-overlay th.s1").first().hover();
+    await page.locator(".chart-overlay th.s1 .chart-del").first().waitFor({ state: "visible" });
+    const chartDelMetrics = await measureGroup(".chart-overlay .chart-del", "th");
+    assert.ok(
+      chartDelMetrics.count >= 1 && chartDelMetrics.minW >= 24 && chartDelMetrics.minH >= 24,
+      `chart-del: ${JSON.stringify(chartDelMetrics)}`,
+    );
+    assert.equal(chartDelMetrics.clips, 0, "chart-del must not clip inside its header cell");
+    await page.locator("#chart-overlay-close").click();
+
+    // 3d. .pin (create a comment on shape-1, then re-enter comment mode to inspect the pin)
+    await page.locator('#slide .el[data-id="shape-1"]').click();
+    await page.waitForFunction(() => Boolean(document.querySelector("#slide .el.selected .handle")));
+    await page.locator("#btn-comments").click();
+    await page.locator("#comment-draft").fill("Pin size check");
+    await page.locator("#comment-add").click();
+    await page.waitForFunction(() => !document.querySelector(".app")?.classList.contains("is-comment"));
+    await page.locator("#btn-comments").click();
+    await page.locator("#comment-layer .pin").waitFor({ state: "visible" });
+    const pinMetrics = await measureGroup("#comment-layer .pin", "#comment-layer");
+    assert.ok(
+      pinMetrics.count >= 1 && pinMetrics.minW >= 24 && pinMetrics.minH >= 24,
+      `pin: ${JSON.stringify(pinMetrics)}`,
+    );
+    await page.keyboard.press("Escape");
+
+    // 3e. .agent-attachment-chip > button (verify computed box in #agent-attachments)
+    await page.evaluate(() => {
+      const host = document.getElementById("agent-attachments");
+      if (!host) return;
+      host.hidden = false;
+      const chip = document.createElement("span");
+      chip.className = "agent-attachment-chip";
+      const name = document.createElement("span");
+      name.textContent = "quarterly-report-summary.pdf";
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.textContent = "×";
+      chip.append(name, removeBtn);
+      host.append(chip);
+    });
+    const attachMetrics = await measureGroup(".agent-attachment-chip > button", ".agent-attachment-chip");
+    assert.ok(
+      attachMetrics.count >= 1 && attachMetrics.minW >= 24 && attachMetrics.minH >= 24,
+      `agent-attachment-chip > button: ${JSON.stringify(attachMetrics)}`,
+    );
+    assert.equal(attachMetrics.clips, 0, "agent-attachment-chip > button must not clip");
+
+    // 4. Verify at 200% zoom (720x450 CSS viewport) that table picker remains >= 24px with zero overlap/clipping.
+    if (await page.locator("#work-chat").isVisible()) {
+      await page.locator("#btn-sparkles").click();
+      await page.locator("#work-chat").waitFor({ state: "hidden" });
+    }
+    await page.setViewportSize({ width: 720, height: 450 });
+    await page.locator('button[data-insert="table"]').click();
+    await tablePop.waitFor({ state: "visible" });
+    const tableMetrics200 = await measureGroup("#table-size-grid .table-size-cell", "#table-size");
+    assert.ok(
+      tableMetrics200.minW >= 24 && tableMetrics200.minH >= 24,
+      `table-size-cell @200%: ${JSON.stringify(tableMetrics200)}`,
+    );
+    assert.equal(tableMetrics200.overlaps, 0, "table-size-cell must not overlap at 200% zoom");
+    assert.equal(tableMetrics200.clips, 0, "table-size-cell must not clip at 200% zoom");
+  } finally {
+    await browser?.close();
+    server.kill("SIGTERM");
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});

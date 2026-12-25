@@ -1,5 +1,6 @@
 const TOOLTIP_ID = "ui-tooltip";
 const SHOW_DELAY_MS = 320;
+const HIDE_DELAY_MS = 120;
 const EDGE_GAP = 8;
 
 function moveTitleToDataTip(element) {
@@ -40,6 +41,23 @@ function tooltipAnchor(target) {
 }
 
 /**
+ * @param {Node | null} container
+ * @param {EventTarget | null} target
+ * @returns {boolean}
+ */
+function isWithin(container, target) {
+  return Boolean(container && target instanceof Node && container.contains(target));
+}
+
+/**
+ * @param {Event} event
+ * @returns {EventTarget | null}
+ */
+function relatedEventTarget(event) {
+  return event instanceof MouseEvent ? event.relatedTarget : null;
+}
+
+/**
  * Install one Kimi-aligned tooltip layer for static and dynamically-created controls.
  * Native `title` bubbles are moved to `data-tip`, so all controls share the same
  * delay, paint, placement, focus behavior, and accessible description.
@@ -56,11 +74,18 @@ export function installTooltips(root = document) {
 
   let active = null;
   let timer = 0;
+  let hideTimer = 0;
   const boundAnchors = new WeakSet();
+
+  const cancelHide = () => {
+    window.clearTimeout(hideTimer);
+    hideTimer = 0;
+  };
 
   const hide = () => {
     window.clearTimeout(timer);
     timer = 0;
+    cancelHide();
     if (active?.getAttribute("aria-describedby") === TOOLTIP_ID) {
       active.removeAttribute("aria-describedby");
     }
@@ -69,18 +94,27 @@ export function installTooltips(root = document) {
     tooltip.textContent = "";
   };
 
+  const scheduleHide = () => {
+    window.clearTimeout(timer);
+    timer = 0;
+    if (!active || tooltip.hidden) {
+      hide();
+      return;
+    }
+    cancelHide();
+    hideTimer = window.setTimeout(hide, HIDE_DELAY_MS);
+  };
+
   const place = (anchor) => {
     const anchorBox = anchor.getBoundingClientRect();
     const tipBox = tooltip.getBoundingClientRect();
     const prefersAbove = Boolean(anchor.closest(".insert-pill, .ctx-bar"));
     const roomAbove = anchorBox.top >= tipBox.height + 14;
     const roomBelow = innerHeight - anchorBox.bottom >= tipBox.height + 14;
-    const side = prefersAbove && roomAbove ? "top" : !prefersAbove && roomBelow ? "bottom" : roomAbove ? "top" : "bottom";
+    const side =
+      prefersAbove && roomAbove ? "top" : !prefersAbove && roomBelow ? "bottom" : roomAbove ? "top" : "bottom";
     const center = anchorBox.left + anchorBox.width / 2;
-    const left = Math.min(
-      innerWidth - tipBox.width - EDGE_GAP,
-      Math.max(EDGE_GAP, center - tipBox.width / 2),
-    );
+    const left = Math.min(innerWidth - tipBox.width - EDGE_GAP, Math.max(EDGE_GAP, center - tipBox.width / 2));
     const top = side === "top" ? anchorBox.top - tipBox.height - 10 : anchorBox.bottom + 10;
     const arrowX = Math.min(tipBox.width - 10, Math.max(10, center - left));
     tooltip.dataset.side = side;
@@ -94,6 +128,8 @@ export function installTooltips(root = document) {
     if (!text || anchor.hidden || anchor.getAttribute("aria-hidden") === "true") return;
     // A control whose own menu/dialog is open must not cover that popup.
     if (anchor.getAttribute("aria-expanded") === "true") return;
+    cancelHide();
+    if (active && active !== anchor) hide();
     window.clearTimeout(timer);
     timer = window.setTimeout(
       () => {
@@ -115,9 +151,16 @@ export function installTooltips(root = document) {
     if (!(anchor instanceof Element) || boundAnchors.has(anchor)) return;
     boundAnchors.add(anchor);
     anchor.addEventListener("mouseenter", () => {
+      cancelHide();
       if (anchor !== active) show(anchor, anchor.matches(".disabled-menu-option"));
     });
-    anchor.addEventListener("mouseleave", hide);
+    anchor.addEventListener("mouseleave", (event) => {
+      if (isWithin(tooltip, relatedEventTarget(event))) {
+        cancelHide();
+        return;
+      }
+      scheduleHide();
+    });
   };
 
   const bindTree = (tree) => {
@@ -148,15 +191,33 @@ export function installTooltips(root = document) {
     attributeFilter: ["title", "aria-label"],
   });
 
+  tooltip.addEventListener("pointerenter", cancelHide);
+  tooltip.addEventListener("mouseenter", cancelHide);
+  tooltip.addEventListener("pointerleave", (event) => {
+    if (isWithin(active, relatedEventTarget(event))) {
+      cancelHide();
+      return;
+    }
+    scheduleHide();
+  });
+
   root.addEventListener("pointerover", (event) => {
     const anchor = tooltipAnchor(event.target);
-    if (!anchor || anchor === active) return;
+    if (!anchor) return;
+    if (anchor === active) {
+      cancelHide();
+      return;
+    }
     show(anchor, anchor.matches(".disabled-menu-option"));
   });
   root.addEventListener("pointerout", (event) => {
     const anchor = tooltipAnchor(event.target);
     if (!anchor || anchor.contains(event.relatedTarget)) return;
-    hide();
+    if (isWithin(tooltip, relatedEventTarget(event))) {
+      cancelHide();
+      return;
+    }
+    scheduleHide();
   });
   root.addEventListener("focusin", (event) => {
     const anchor = tooltipAnchor(event.target);
@@ -168,7 +229,30 @@ export function installTooltips(root = document) {
     const anchor = tooltipAnchor(event.target);
     if (anchor && !anchor.contains(event.relatedTarget)) hide();
   });
-  root.addEventListener("pointerdown", hide, true);
+  root.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (isWithin(tooltip, event.target)) return;
+      hide();
+    },
+    true,
+  );
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape") return;
+      if (tooltip.hidden) {
+        window.clearTimeout(timer);
+        timer = 0;
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      hide();
+    },
+    true,
+  );
   window.addEventListener(
     "scroll",
     () => {

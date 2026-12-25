@@ -14,12 +14,29 @@
   letter-spacing: 0;
   text-align: center;
   white-space: nowrap;
-  pointer-events: none;
+  pointer-events: auto;
   animation: tooltip-in 110ms ease-out both;
 }
 
 .ui-tooltip[hidden] {
   display: none;
+}
+
+.ui-tooltip::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 10px;
+  background: transparent;
+}
+
+.ui-tooltip[data-side="bottom"]::before {
+  bottom: 100%;
+}
+
+.ui-tooltip[data-side="top"]::before {
+  top: 100%;
 }
 
 .ui-tooltip::after {
