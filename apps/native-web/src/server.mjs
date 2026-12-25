@@ -29,6 +29,11 @@ import {
   reviewAiLockStatus,
 } from "./review-ai-lock-recovery.mjs";
 import { releaseRestartedReviewBatch } from "./review-batch-restart-release.mjs";
+import {
+  invalidateProjectCaches,
+  projectDiskRevision,
+  updateDiskRevisionCacheAfterSave,
+} from "./project-disk-revision.mjs";
 import { advanceProjectCommitSeq, projectCommitStamp as commitStamp, syncProjectCommitSeq } from "./project-commit-clock.mjs";
 import { parse as parseYaml } from "yaml";
 import fs from "node:fs";
@@ -473,33 +478,9 @@ function parsePageHint(url, body) {
   return Number.isInteger(n) ? n : undefined;
 }
 
-function projectDiskRevision(root) {
-  const files = [];
-  const visit = (dir, rel = "") => {
-    for (const name of fs.readdirSync(dir).sort()) {
-      if (!rel && (name === ".versions" || name === "_agent")) continue;
-      const abs = path.join(dir, name);
-      const nextRel = rel ? path.join(rel, name) : name;
-      const st = fs.lstatSync(abs);
-      if (st.isSymbolicLink()) {
-        files.push({ rel: nextRel, kind: "symlink", bytes: Buffer.from(fs.readlinkSync(abs)) });
-      } else if (st.isDirectory()) {
-        visit(abs, nextRel);
-      } else if (st.isFile() && (name.endsWith(".pptd") || name.endsWith(".page"))) {
-        files.push({ rel: nextRel, kind: "file", bytes: fs.readFileSync(abs) });
-      }
-    }
-  };
-  visit(root);
-  const hash = crypto.createHash("sha256");
-  for (const file of files) {
-    hash.update(file.kind).update("\0").update(file.rel).update("\0").update(file.bytes).update("\0");
-  }
-  return hash.digest("hex");
-}
-
 function openLiveSession(native, dest, pageHint, tabId = "default") {
   const session = native.pptd.withProjectWriteLock(dest, () => {
+    invalidateProjectCaches(native, dest);
     const s = native.canvas.openSession(dest, {
       allowedControlIds: ORACLE_CONTROLS,
       pageIndex: pageHint ?? rememberedPage(dest),
@@ -595,13 +576,24 @@ function persistLiveSession(native, s, projectRoot, base = null, tabId = "defaul
         }
       }
       waitForPersistBarrier();
-      native.canvas.persist(s);
+      let saveResult;
+      try {
+        saveResult = native.canvas.persist(s);
+      } catch (error) {
+        invalidateProjectCaches(native, root);
+        throw error;
+      }
       live.session = s;
-      live.diskRevision = projectDiskRevision(root);
+      live.diskRevision = updateDiskRevisionCacheAfterSave(root, saveResult);
       advanceProjectCommitSeq(root, live.diskRevision);
     });
   }
-  native.canvas.persist(s);
+  try {
+    native.canvas.persist(s);
+  } catch (error) {
+    invalidateProjectCaches(native, root);
+    throw error;
+  }
 }
 
 /**
@@ -3437,6 +3429,7 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
             }
             waitForRestoreBarrier();
             native.store.restoreVersion(restoreRoot, id);
+            invalidateProjectCaches(native, restoreRoot);
             // The restored AI baseline deliberately omits the coordination
             // guard. Recreate it immediately, before any later file operation
             // can fail, so an in-flight DSH process never sees an unlocked
@@ -3719,6 +3712,8 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
       }
       const projectRoot = projectForRequest(url, body, { strict: true });
       const tabId = tabIdFor(url, body);
+      const cmd = body && typeof body === "object" ? body.cmd : undefined;
+      const mutatesProject = PROJECT_MUTATING_COMMANDS.has(cmd);
       let baseSession;
       try {
         baseSession = await ensureSession(native, projectRoot, undefined, tabId);
@@ -3727,8 +3722,6 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
         return;
       }
       let s = baseSession;
-      const cmd = body && typeof body === "object" ? body.cmd : undefined;
-      const mutatesProject = PROJECT_MUTATING_COMMANDS.has(cmd);
       const reviewLock = activeOrDurableReviewAiLock(projectRoot);
       const reviewSafeCommands = new Set(["goToPage", "zoom", "pageRail", "notes", "present", "select", "tabSelect"]);
       if (reviewLock && !reviewSafeCommands.has(cmd)) {
@@ -4571,6 +4564,7 @@ export {
   deleteProject,
   discoverProjects,
   generationActivityForRequest,
+  projectDiskRevision,
   readReviewThreads,
   resolveProjectPath,
   releaseReviewAiLock,

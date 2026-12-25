@@ -171,6 +171,132 @@ describe("pptd-v2 load/save", () => {
     fs.writeFileSync(path.join(dir, "deck.pptd"), "version: v2\nsize: [960, 540]\npages:\n  - ../outside.page\n");
     assert.throws(() => loadProject(dir), /escapes/);
   });
+
+  it("writes only the modified .page file and preserves ino/mtimeMs on unchanged files", (t) => {
+    const dir = tmpDir();
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const project = createEmptyProject(dir, { title: "Dirty-only deck" });
+    listComposedPage(project, "pages/01_cover.page", titleOnlyCoverPage("Slide 1"));
+    listComposedPage(project, "pages/02_body.page", titleOnlyCoverPage("Slide 2"));
+    listComposedPage(project, "pages/03_end.page", titleOnlyCoverPage("Slide 3"));
+    saveProject(project);
+
+    const manifestPath = path.join(dir, "deck.pptd");
+    const p1 = path.join(dir, "pages", "01_cover.page");
+    const p2 = path.join(dir, "pages", "02_body.page");
+    const p3 = path.join(dir, "pages", "03_end.page");
+
+    const beforeManifest = fs.lstatSync(manifestPath);
+    const before1 = fs.lstatSync(p1);
+    const before2 = fs.lstatSync(p2);
+    const before3 = fs.lstatSync(p3);
+
+    const loaded = loadProject(dir);
+    (loaded.pages[1]!.page.elements[0] as { content: { text: string } }).content.text = "Slide 2 Edited";
+    const summary = saveProject(loaded);
+
+    assert.deepEqual(
+      summary.written.map((entry) => entry.rel),
+      [path.join("pages", "02_body.page")],
+    );
+
+    const afterManifest = fs.lstatSync(manifestPath);
+    const after1 = fs.lstatSync(p1);
+    const after2 = fs.lstatSync(p2);
+    const after3 = fs.lstatSync(p3);
+
+    assert.equal(afterManifest.ino, beforeManifest.ino);
+    assert.equal(afterManifest.mtimeMs, beforeManifest.mtimeMs);
+    assert.equal(after1.ino, before1.ino);
+    assert.equal(after1.mtimeMs, before1.mtimeMs);
+    assert.equal(after3.ino, before3.ino);
+    assert.equal(after3.mtimeMs, before3.mtimeMs);
+    assert.notEqual(after2.ino, before2.ino);
+    assert.equal(after2.ino, summary.written[0]!.ino);
+    assert.equal(
+      (loadProject(dir).pages[1]!.page.elements[0] as { content: { text: string } }).content.text,
+      "Slide 2 Edited",
+    );
+  });
+
+  it("propagates layout edits to all layout-backed pages while leaving unrelated pages untouched", (t) => {
+    const dir = tmpDir();
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const project = createEmptyProject(dir, { title: "Layout propagation" });
+    project.presentation.masters = [
+      {
+        id: "m1",
+        name: "Default Master",
+        background: { type: "solid", color: "#FFFFFF" },
+        elements: [],
+      },
+    ];
+    project.presentation.layouts = [
+      {
+        id: "l1",
+        masterId: "m1",
+        name: "Content Layout",
+        background: { type: "solid", color: "#F8FAFC" },
+        elements: [
+          {
+            elementId: "badge",
+            elementType: "text",
+            bounds: [20, 20, 200, 30],
+            content: { text: "Header v1", fontSize: 14 },
+          },
+        ],
+      },
+    ];
+    listComposedPage(project, "pages/01_a.page", {
+      pageType: "content",
+      layoutId: "l1",
+      elements: [
+        {
+          elementId: "own-1",
+          elementType: "text",
+          bounds: [80, 100, 400, 50],
+          content: { text: "Page 1", fontSize: 24 },
+        },
+      ],
+    });
+    listComposedPage(project, "pages/02_b.page", {
+      pageType: "content",
+      layoutId: "l1",
+      elements: [
+        {
+          elementId: "own-2",
+          elementType: "text",
+          bounds: [80, 100, 400, 50],
+          content: { text: "Page 2", fontSize: 24 },
+        },
+      ],
+    });
+    listComposedPage(project, "pages/03_plain.page", titleOnlyCoverPage("Unrelated"));
+    saveProject(project);
+
+    const p3 = path.join(dir, "pages", "03_plain.page");
+    const before3 = fs.lstatSync(p3);
+
+    const loaded = loadProject(dir);
+    (loaded.presentation.layouts![0]!.elements[0] as { content: { text: string } }).content.text = "Header v2";
+    const summary = saveProject(loaded);
+
+    assert.deepEqual(
+      summary.written.map((entry) => entry.rel),
+      [path.join("pages", "01_a.page"), path.join("pages", "02_b.page"), "deck.pptd"],
+    );
+    const after3 = fs.lstatSync(p3);
+    assert.equal(after3.ino, before3.ino);
+    assert.equal(after3.mtimeMs, before3.mtimeMs);
+
+    const reloaded = loadProject(dir);
+    const p1Header = reloaded.pages[0]!.page.elements.find((el) => el.elementId === "lyt-l1-badge") as
+      { content: { text: string } } | undefined;
+    const p2Header = reloaded.pages[1]!.page.elements.find((el) => el.elementId === "lyt-l1-badge") as
+      { content: { text: string } } | undefined;
+    assert.equal(p1Header?.content.text, "Header v2");
+    assert.equal(p2Header?.content.text, "Header v2");
+  });
 });
 
 describe("resolveThemeColor", () => {

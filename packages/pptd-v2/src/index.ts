@@ -139,6 +139,7 @@ export {
 export {
   loadProject,
   saveProject,
+  invalidateProjectSaveCache,
   withProjectWriteLock,
   createEmptyProject,
   titleOnlyCoverPage,
@@ -146,6 +147,8 @@ export {
   calculateMaterialFingerprint,
   projectManifestName,
   PptdError,
+  type SavedFileRecord,
+  type SaveProjectResult,
 } from "./parse.js";
 export {
   inheritedBackground,
