@@ -2296,7 +2296,8 @@
                         },
                         "additionalProperties": false
                       }
-                    }
+                    },
+                    "description": "Rectangular grid: every row must match columnWidths length; keep { text: \"\" } placeholder cells for positions covered by rowSpan/colSpan."
                   }
                 },
                 "additionalProperties": false,
@@ -5154,7 +5155,8 @@
                         },
                         "additionalProperties": false
                       }
-                    }
+                    },
+                    "description": "Rectangular grid: every row must match columnWidths length; keep { text: \"\" } placeholder cells for positions covered by rowSpan/colSpan."
                   }
                 },
                 "additionalProperties": false,
@@ -7941,7 +7943,8 @@
                             },
                             "additionalProperties": false
                           }
-                        }
+                        },
+                        "description": "Rectangular grid: every row must match columnWidths length; keep { text: \"\" } placeholder cells for positions covered by rowSpan/colSpan."
                       }
                     },
                     "additionalProperties": false,

@@ -962,7 +962,7 @@ interface Table extends ElementBase {
   elementType: "table";
   columnWidths: number[]; // array of column-width ratios (not px; relative to the bounds width)
   rowHeights: number[]; // array of row-height ratios (not px; relative to the bounds height)
-  rows: Cell[][]; // 2-D array; merged regions are declared with rowSpan/colSpan, occupied positions are skipped in the array
+  rows: Cell[][]; // 2-D rectangular array; every row must match columnWidths.length, keeping empty { text: "" } placeholder cells for positions covered by rowSpan/colSpan
   style?: string | TableStyleConfig; // references theme.tableStyles, written as "$key" (e.g. "$default"), or an inline TableStyleConfig object
   fill?: Fill; // default: not applied; table-level fill (applied to the whole table, can be overridden by cell fill)
   shadow?: Shadow; // default: not applied
@@ -1025,7 +1025,7 @@ interface Cell {
       - text: "15.8"
 ```
 
-> **Merged-cell rules:** `rowSpan` / `colSpan` declare the merge range; **cells covered by the merged region are omitted from the `rows` array, with no `null` placeholder needed**. For example, after a top-left 2×2 merge, row 0's colSpan=2 covers (0,1), so that row only has two items ((0,0) merged cell + (0,2)); row 1 has (1,0) and (1,1) occupied by the merge, so it only has one item, (1,2).
+> **Merged-cell rules:** `rowSpan` / `colSpan` declare the merge range on the top-left origin cell; **every row in `rows` must still keep the exact same length as `columnWidths`**. Positions covered by a merged region must remain in `rows` as empty placeholder cells (`{ text: "" }`), never `null` and never omitted — the renderer and PPTX exporter skip covered placeholders automatically. For example, in a 3×3 table with a top-left 2×2 merge, row 0 keeps 3 items ((0,0) merged cell + empty placeholder for (0,1) + (0,2)), and row 1 keeps 3 items (empty placeholders for (1,0) and (1,1) + (1,2)).
 
 ```yaml
 - elementId: table-merged
@@ -1034,14 +1034,17 @@ interface Cell {
   columnWidths: [0.33, 0.33, 0.34]
   rowHeights: [0.33, 0.33, 0.34]
   rows:
-    # Row 0: top-left 2×2 merge + C1. The merged (0,1) is omitted
+    # Row 0: top-left 2×2 merge + placeholder for covered (0,1) + C1
     - - text: "Merged cell"
         fill: { type: solid, color: "$accent" }
         rowSpan: 2
         colSpan: 2
+      - text: ""
       - text: "C1"
-    # Row 1: (1,0) and (1,1) are occupied by the merge → only C2 remains
-    - - text: "C2"
+    # Row 1: placeholders for covered (1,0) and (1,1) + C2
+    - - text: ""
+      - text: ""
+      - text: "C2"
     # Row 2: full three columns
     - - text: "A3"
       - text: "B3"

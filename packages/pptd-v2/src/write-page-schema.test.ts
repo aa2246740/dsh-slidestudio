@@ -457,3 +457,52 @@ test("accepts bounded text typography fields (padding, paragraphSpacing, hanging
   assert.ok(canonicalWritePageIssues(withTypo({ hangingIndent: -2 })).length > 0);
   assert.ok(canonicalWritePageIssues(withTypo({ lang: "zh_CN invalid" })).length > 0);
 });
+
+test("merged table headers accept full-width rows with empty placeholder cells and explain missing placeholders", () => {
+  const valid = {
+    id: "p04",
+    elements: [
+      base("table", {
+        columnWidths: [0.2, 0.2, 0.2, 0.2, 0.2],
+        rowHeights: [0.3, 0.3, 0.4],
+        rows: [
+          [
+            { text: "季度", rowSpan: 2 },
+            { text: "2025", colSpan: 2 },
+            { text: "" },
+            { text: "2026", colSpan: 2 },
+            { text: "" },
+          ],
+          [{ text: "" }, { text: "营收" }, { text: "毛利率" }, { text: "营收" }, { text: "毛利率" }],
+          [{ text: "Q1" }, { text: "80" }, { text: "32%" }, { text: "96" }, { text: "35%" }],
+        ],
+      }),
+    ],
+  };
+  assert.deepEqual(canonicalWritePageIssues(valid), []);
+
+  const omitted = {
+    id: "p04",
+    elements: [
+      base("table", {
+        columnWidths: [0.2, 0.2, 0.2, 0.2, 0.2],
+        rows: [
+          [
+            { text: "季度", rowSpan: 2 },
+            { text: "2025", colSpan: 2 },
+            { text: "2026", colSpan: 2 },
+          ],
+          [{ text: "营收" }, { text: "毛利率" }, { text: "营收" }, { text: "毛利率" }],
+        ],
+      }),
+    ],
+  };
+  const issues = canonicalWritePageIssues(omitted);
+  assert.ok(
+    issues.some((issue) => issue.includes("must match columnWidths length") && issue.includes('{ text: "" }')),
+    `expected actionable placeholder guidance, got: ${JSON.stringify(issues)}`,
+  );
+
+  const schemaJson = JSON.stringify(writePageJsonSchema());
+  assert.match(schemaJson, /placeholder cells for positions covered by rowSpan\/colSpan/);
+});
