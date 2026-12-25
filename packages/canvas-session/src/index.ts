@@ -94,7 +94,7 @@ export function openSession(source: string, opts: OpenSessionOpts = {}): CanvasS
     undoStack: [],
     redoStack: [],
     zoomPercent: 100,
-    pageRailOpen: opts.pageRailOpen ?? project.pages.length > 1,
+    pageRailOpen: opts.pageRailOpen ?? project.presentation.pages.length > 1,
     notesOpen: false,
     clipboard: [],
     presenting: false,

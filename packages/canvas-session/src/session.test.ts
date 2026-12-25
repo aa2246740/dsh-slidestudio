@@ -18,6 +18,7 @@ import {
   setSelectedBold,
   setSelectedBounds,
   persist,
+  renderAllPages,
   renderCoverPage,
   renderModel,
   currentPage,
@@ -1156,11 +1157,21 @@ describe("canvas-session", () => {
     assert.equal(fullSession.pageIndex, 1);
     assert.deepEqual(fullSession.surface, { kind: "master" });
 
+    const first = loadProject(dir);
+    first.pages[0]!.page.elements.push({
+      elementId: "number",
+      elementType: "text",
+      bounds: [10, 500, 100, 20],
+      content: { text: "{page} / {pages}", field: "pageNumber" },
+    });
+    saveProject(first);
     const coverOnlySession = openSession(dir, { maxPages: 1 });
     assert.equal(coverOnlySession.project.pages.length, 1);
     const coverOnly = renderCoverPage(coverOnlySession);
     assert.ok(coverOnly);
     assert.equal(coverOnly.elements.find((e) => e.id === "title")?.text, "Cover Page");
+    assert.equal(coverOnly.elements.find((e) => e.id === "number")?.text, "1 / 2");
+    assert.deepEqual(coverOnly, renderAllPages(openSession(dir))[0]);
 
     const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-empty-cover-"));
     t.after(() => fs.rmSync(emptyDir, { recursive: true, force: true }));

@@ -286,7 +286,7 @@ function safeJoin(root: string, rel: string): string {
 }
 
 export type LoadProjectOptions = {
-  /** Optional cap on the number of `.page` files parsed (e.g. `1` for cover-only previews). */
+  /** Optional cap on the number of `.page` files parsed (e.g. `1` for cover-only previews). A capped project is read-only. */
   maxPages?: number;
 };
 
@@ -339,6 +339,7 @@ export function loadProject(source: string, opts?: LoadProjectOptions): PptdProj
     manifestPath,
     presentation,
     pages,
+    ...(pages.length < presentation.pages.length ? { partial: true as const } : {}),
   };
 }
 
@@ -377,6 +378,8 @@ function writeFileAtomic(target: string, contents: string): void {
 /** Write project back to disk (manifest + all page files). */
 export function saveProject(project: PptdProject): void {
   const { rootDir, presentation, pages } = project;
+  // The manifest is rebuilt from the loaded pages, so saving would drop every page that was not.
+  if (project.partial) throw new PptdError("a partially loaded project cannot be saved");
   withProjectWriteLock(rootDir, () => {
     const manifestName = path.basename(project.manifestPath);
     const manifestOut = path.join(rootDir, manifestName);

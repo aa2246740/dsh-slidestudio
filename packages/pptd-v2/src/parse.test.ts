@@ -189,6 +189,9 @@ describe("pptd-v2 load/save", () => {
     assert.equal(cover.presentation.pages.length, 3);
     assert.equal(cover.pages.length, 1);
     assert.equal(cover.pages[0]!.path, "pages/01_cover.page");
+    const manifest = fs.readFileSync(path.join(dir, "deck.pptd"), "utf8");
+    assert.throws(() => saveProject(cover), /partially loaded/);
+    assert.equal(fs.readFileSync(path.join(dir, "deck.pptd"), "utf8"), manifest);
     assert.equal((cover.pages[0]!.page.elements[0] as { content: { text: string } }).content.text, "Cover Slide");
 
     const zero = loadProject(dir, { maxPages: 0 });

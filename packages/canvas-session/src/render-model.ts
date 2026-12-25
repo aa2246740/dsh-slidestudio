@@ -40,7 +40,7 @@ import { renderPageSurface } from "./page-surface.js";
 import { pictureClipFields, shapeImageFillFields, type ImageFillRender } from "./image-clip-model.js";
 import { renderShadow, type RenderShadow } from "./shadow-model.js";
 import { shapeRenderFields } from "./shape-model.js";
-import { pageCount, type CanvasSession } from "./session-model.js";
+import { pageCount, pagePaths, type CanvasSession } from "./session-model.js";
 import { layoutPanel, layoutViewCopies, paintedBody } from "./layout-surface.js";
 
 /** A layout has no page number yet, so its number field shows this mark. */
@@ -365,7 +365,7 @@ export function renderModel(session: CanvasSession, styles?: TemplateRenderStyle
     size,
     pageIndex: session.pageIndex,
     pageCount: pageCount(session),
-    pagePaths: session.project.pages.map((p) => p.path),
+    pagePaths: pagePaths(session),
     background: page.background,
     backgroundCss,
     backgroundImage,
@@ -388,7 +388,10 @@ export function renderModel(session: CanvasSession, styles?: TemplateRenderStyle
   };
 }
 
-/** Render only page 0 (the cover) for version thumbnails, or null when the deck has no pages. */
+/**
+ * Render only page 0 (the cover) for version thumbnails, or null when the deck has no pages. In a cover-only
+ * session `layoutPanel` use counts cover the loaded page only; everything else matches a full load.
+ */
 export function renderCoverPage(session: CanvasSession, styles?: TemplateRenderStyles) {
   if (session.project.pages.length === 0) return null;
   const saved = session.pageIndex;

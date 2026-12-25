@@ -437,4 +437,6 @@ export type PptdProject = {
   manifestPath: string;
   presentation: Presentation;
   pages: LoadedPage[];
+  /** `pages` holds only the first pages of `presentation.pages`; the project can be read but not saved. */
+  partial?: true;
 };

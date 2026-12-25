@@ -9,7 +9,7 @@ import {
   saveProject,
   titleOnlyCoverPage,
 } from "../../../packages/pptd-v2/dist/index.js";
-import { openSession, renderCoverPage } from "../../../packages/canvas-session/dist/index.js";
+import { openSession, renderAllPages, renderCoverPage } from "../../../packages/canvas-session/dist/index.js";
 import {
   listVersions,
   projectDiskRevision,
@@ -35,7 +35,7 @@ function writeMultiSlideDeck(dir, slideCount, coverTitle) {
 }
 
 describe("cover-only version summaries", () => {
-  it("never calls renderAllPages, parses only page 0 on cache misses, and skips snapshot disk hashes when revision is persisted", (t) => {
+  it("never calls renderAllPages, parses only page 0 on cache misses, and hashes only the latest snapshot when revisions are persisted", (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "version-summaries-unit-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -84,13 +84,13 @@ describe("cover-only version summaries", () => {
     assert.equal(cold.currentVersionId, "v2");
     assert.equal(openCalls, 2);
     assert.equal(parsedPagesTotal, 2, "must parse at most 1 page per uncached snapshot");
-    assert.equal(diskHashCalls, 0, "must perform 0 snapshot disk hashes when latest revision is persisted");
+    assert.equal(diskHashCalls, 1, "only the latest snapshot is checked against the disk");
     for (const v of cold.versions) {
       assert.ok(Array.isArray(v.thumbs));
       assert.equal(v.thumbs.length, 1);
     }
 
-    // Warm call hits cache: 0 opens, 0 parsed pages, 0 disk hashes.
+    // Warm call hits cache: 0 opens, 0 parsed pages.
     const warm = buildVersionSummaries({
       native: spyNative,
       projectRoot: dir,
@@ -103,10 +103,9 @@ describe("cover-only version summaries", () => {
     });
     assert.equal(warm.currentVersionId, "v2");
     assert.equal(openCalls, 2, "warm call must not re-open cached snapshots");
-    assert.equal(diskHashCalls, 0);
+    assert.equal(diskHashCalls, 2);
 
-    // Strip revision from all manifest entries to simulate legacy snapshots:
-    // only versionList.at(-1) should be hashed.
+    // Strip revision from all manifest entries to simulate legacy snapshots.
     const manifestPath = path.join(dir, ".versions", "manifest.json");
     const legacyManifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")).map(
       (/** @type {Record<string, unknown>} */ entry) => {
@@ -117,31 +116,108 @@ describe("cover-only version summaries", () => {
     );
     fs.writeFileSync(manifestPath, JSON.stringify(legacyManifest, null, 2), "utf8");
 
-    const legacy = buildVersionSummaries({
-      native: spyNative,
-      projectRoot: dir,
-      liveRevision,
-      coverCache,
-      computeDiskRevision(root) {
-        diskHashCalls += 1;
-        return projectDiskRevision(root);
-      },
-    });
+    const legacyCache = createVersionCoverCache(16);
+    const legacyRun = () =>
+      buildVersionSummaries({
+        native: spyNative,
+        projectRoot: dir,
+        liveRevision,
+        coverCache: legacyCache,
+        computeDiskRevision(root) {
+          diskHashCalls += 1;
+          return projectDiskRevision(root);
+        },
+      });
+    const legacy = legacyRun();
     assert.equal(legacy.currentVersionId, "v2");
-    assert.equal(diskHashCalls, 1, "legacy fallback must hash only versionList.at(-1)");
+    assert.deepEqual(
+      legacy.versions.map((v) => v.revision),
+      cold.versions.map((v) => v.revision),
+      "legacy snapshots still report their revision",
+    );
+    diskHashCalls = 0;
+    legacyRun();
+    assert.equal(diskHashCalls, 1, "a legacy revision is hashed once, then only the latest is checked");
   });
 
   it("bounds the in-memory cover cache with LRU eviction", () => {
     const cache = createVersionCoverCache(2);
-    cache.set("/proj", "v1", { createdAt: "t1", revision: "r1" }, { id: "c1" });
-    cache.set("/proj", "v2", { createdAt: "t2", revision: "r2" }, { id: "c2" });
+    /** @param {string} id */
+    const entry = (id) => ({ files: [], stamp: "", cover: { id }, revision: id });
+    cache.set("/proj/v1", entry("c1"));
+    cache.set("/proj/v2", entry("c2"));
     // Touch v1 so v2 becomes the LRU entry.
-    assert.equal(cache.get("/proj", "v1", { createdAt: "t1", revision: "r1" }).hit, true);
-    cache.set("/proj", "v3", { createdAt: "t3", revision: "r3" }, { id: "c3" });
+    assert.ok(cache.get("/proj/v1"));
+    cache.set("/proj/v3", entry("c3"));
     assert.equal(cache.size, 2);
-    assert.equal(cache.get("/proj", "v2", { createdAt: "t2", revision: "r2" }).hit, false);
-    assert.equal(cache.get("/proj", "v1", { createdAt: "t1", revision: "r1" }).hit, true);
-    assert.equal(cache.get("/proj", "v3", { createdAt: "t3", revision: "r3" }).hit, true);
+    assert.equal(cache.get("/proj/v2"), undefined);
+    assert.ok(cache.get("/proj/v1"));
+    assert.ok(cache.get("/proj/v3"));
+  });
+
+  it("matches the full render and follows snapshots edited, deleted or linked by hand", (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "version-summaries-disk-"));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "version-summaries-outside-"));
+    t.after(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    });
+    const project = writeMultiSlideDeck(dir, 4, "Original");
+    project.pages[0].page.elements.push({
+      elementId: "number",
+      elementType: "text",
+      bounds: [10, 500, 100, 20],
+      content: { text: "{page} / {pages}", field: "pageNumber" },
+    });
+    saveProject(project);
+    fs.renameSync(path.join(dir, "deck.pptd"), path.join(dir, "presentation.pptd"));
+    for (const label of ["V1", "V2", "V3"]) snapshotVersion(dir, { label });
+
+    const coverCache = createVersionCoverCache();
+    const list = () =>
+      buildVersionSummaries({
+        native: { store: { listVersions, versionDir }, canvas: { openSession, renderCoverPage } },
+        projectRoot: dir,
+        liveRevision: projectDiskRevision(dir),
+        coverCache,
+        computeDiskRevision: projectDiskRevision,
+      });
+    const first = list();
+    assert.equal(first.currentVersionId, "v3");
+    assert.deepEqual(first.versions[0].thumbs, [renderAllPages(openSession(versionDir(dir, "v1")))[0]]);
+
+    const cover = path.join(versionDir(dir, "v1"), "pages", "01_slide.page");
+    fs.writeFileSync(cover, fs.readFileSync(cover, "utf8").replace("Original", "Modified"));
+    fs.rmSync(versionDir(dir, "v2"), { recursive: true });
+    // A page the cover never reads still decides whether the live deck is saved.
+    const lastPage = path.join(versionDir(dir, "v3"), "pages", "04_slide.page");
+    fs.writeFileSync(lastPage, fs.readFileSync(lastPage, "utf8").replace("Slide 4", "Changed"));
+
+    const second = list();
+    assert.match(JSON.stringify(second.versions[0].thumbs), /Modified/);
+    assert.equal(second.versions[1].thumbs, undefined);
+    assert.equal(second.currentVersionId, undefined);
+
+    const moved = path.join(outside, "v3");
+    fs.renameSync(versionDir(dir, "v3"), moved);
+    fs.symlinkSync(moved, versionDir(dir, "v3"));
+    assert.equal(list().versions[2].thumbs, undefined);
+  });
+
+  it("lists versions of a deck without pages", (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "version-summaries-empty-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    createEmptyProject(dir, { title: "Empty" });
+    snapshotVersion(dir, { label: "V1" });
+    const { versions, currentVersionId } = buildVersionSummaries({
+      native: { store: { listVersions, versionDir }, canvas: { openSession, renderCoverPage } },
+      projectRoot: dir,
+      liveRevision: projectDiskRevision(dir),
+      coverCache: createVersionCoverCache(),
+      computeDiskRevision: projectDiskRevision,
+    });
+    assert.deepEqual(versions[0].thumbs, []);
+    assert.equal(currentVersionId, "v1");
   });
 
   it("GET /api/versions returns cover-only thumbs and accurate currentVersionId while GET /api/versions/:id returns all slides", async (t) => {

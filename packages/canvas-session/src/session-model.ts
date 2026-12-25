@@ -42,8 +42,14 @@ export type CanvasSession = {
   surface: EditSurface;
 };
 
+/** Every page path of the deck, including pages a cover-only session did not load. */
+export function pagePaths(session: CanvasSession): string[] {
+  const { partial, pages, presentation } = session.project;
+  return partial ? [...presentation.pages] : pages.map((page) => page.path);
+}
+
 export function pageCount(session: CanvasSession): number {
-  return session.project.pages.length;
+  return pagePaths(session).length;
 }
 
 /** Dead-button ban: a control runs only when the session allows its oracle id. */
