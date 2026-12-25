@@ -31,20 +31,54 @@ const HOP = new Set([
 ]);
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+export const LOOPBACK_HOST_RE = /^(?:127\.0\.0\.1|\[?::1\]?|localhost)(?::\d+)?$/i;
+
+/**
+ * Standalone product routes listen on loopback only. Reject any request whose
+ * Host is missing or outside loopback (and any explicit SLIDESTUDIO_ALLOWED_HOSTS
+ * allowlist) before rewriting Host/Origin or forwarding to the editor sidecar.
+ */
+export function isAllowedHost(
+  hostHeader: unknown,
+  allowedHostsEnv: string | undefined = process.env.SLIDESTUDIO_ALLOWED_HOSTS,
+): boolean {
+  const host = String(hostHeader ?? "").trim();
+  if (!host) return false;
+  if (LOOPBACK_HOST_RE.test(host)) return true;
+  const extra = (allowedHostsEnv ?? "")
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+  if (extra.length === 0) return false;
+  const lower = host.toLowerCase();
+  const hostname = lower.replace(/:\d+$/, "");
+  return extra.includes(lower) || extra.includes(hostname);
+}
+
+export function rejectDisallowedHost(req: IncomingMessage, res: ServerResponse): boolean {
+  if (isAllowedHost(req.headers?.host)) return false;
+  res.writeHead(421, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(JSON.stringify({ error: "host not allowed" }));
+  return true;
+}
+
 /**
  * The editor proxy runs before the host request guard, so it owns the
  * browser-to-host CSRF check: a mutation must come from this host's own origin
- * (same rule as the sidecar), and only then is it presented to the sidecar as
- * same-origin.
+ * (same rule as the sidecar) and satisfy the loopback host allowlist, and only
+ * then is it presented to the sidecar as same-origin.
  */
 function crossSiteMutation(req: IncomingMessage): boolean {
   if (!MUTATING.has(req.method ?? "GET")) return false;
-  const site = String(req.headers["sec-fetch-site"] ?? "").toLowerCase();
+  const site = String(req.headers?.["sec-fetch-site"] ?? "").toLowerCase();
   if (site && site !== "same-origin" && site !== "same-site" && site !== "none") return true;
-  const origin = String(req.headers.origin ?? "").trim();
+  const origin = String(req.headers?.origin ?? "").trim();
   if (!origin) return false;
   try {
-    return new URL(origin).host !== String(req.headers.host ?? "");
+    const originHost = new URL(origin).host;
+    if (!isAllowedHost(originHost)) return true;
+    const reqHost = String(req.headers?.host ?? "").trim();
+    return originHost.toLowerCase() !== reqHost.toLowerCase();
   } catch {
     return true;
   }
@@ -83,6 +117,7 @@ export function redirectRootToProductHome(
   res: ServerResponse,
   authorizeIndex?: (req: IncomingMessage, res: ServerResponse) => boolean,
 ): void {
+  if (rejectDisallowedHost(req, res)) return;
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { allow: "GET, HEAD", "cache-control": "no-store" });
     res.end();
@@ -104,6 +139,7 @@ export function editorPath(pathname: string): string {
 }
 
 export function proxyToEditor(req: IncomingMessage, res: ServerResponse, origin = editorOrigin()): void {
+  if (rejectDisallowedHost(req, res)) return;
   if (crossSiteMutation(req)) {
     res.writeHead(403, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
     res.end(JSON.stringify({ error: "cross-site mutation rejected" }));

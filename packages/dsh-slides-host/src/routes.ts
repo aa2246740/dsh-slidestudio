@@ -29,7 +29,13 @@ import { pickRequestedRasterFile, SliceSessionStore } from "./slice-session.js";
 import { connectionState, deleteHomeKey, saveHomeKey, slidesProviders } from "./providers.js";
 import { parseByokUpsert, readByokProviders, removeByokProvider, upsertByokProvider } from "./byok.js";
 import { loadProject } from "@open-slidestudio/pptd-v2";
-import { editorOrigin as defaultEditorOrigin, proxyToEditor, shouldProxyToEditor } from "./product-proxy.js";
+import {
+  editorOrigin as defaultEditorOrigin,
+  LOOPBACK_HOST_RE,
+  proxyToEditor,
+  rejectDisallowedHost,
+  shouldProxyToEditor,
+} from "./product-proxy.js";
 import { isForbiddenGenerateRoute, type SlidesLlmModel } from "./args.js";
 import { removeLocalProviderProfile, upsertLocalProviderProfile, type RuntimeModelCatalog } from "./local-models.js";
 import { clearRateLimitWait, isUnrecoverableFault, readAgentError, readRateLimitWait } from "./agent-fault.js";
@@ -382,7 +388,6 @@ export function turnTextWithReviewScope(
   return `${text}\n\n<editor_review_scope>\nServer-verified batch scope for ${scopes.length} comments across ${pageIds.size} page(s). Work only inside these pages and element sets, keep every other page untouched, and pass each page's own pageSha256 as its expectedPageSha256.\n${blocks.join("\n")}\n</editor_review_scope>`;
 }
 
-const LOOPBACK_HOST_RE = /^(?:127\.0\.0\.1|\[?::1\]?|localhost)(?::\d+)?$/i;
 const PROVIDER_ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
 
 /**
@@ -435,6 +440,7 @@ function match(pathname: string, pattern: string): Record<string, string> | unde
 }
 
 export function handleProductRequest(runtime: SlidesHostRuntime, req: IncomingMessage, res: ServerResponse): boolean {
+  if (rejectDisallowedHost(req, res)) return true;
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const pathname = url.pathname;
   if (pathname === "/api/generate" || pathname === "/api/generate-status") {

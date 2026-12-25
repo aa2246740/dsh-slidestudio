@@ -1702,7 +1702,7 @@ describe("product home", () => {
       body: "",
       headersSent: false,
     };
-    const req = { method, url } as IncomingMessage;
+    const req = { method, url, headers: { host: "127.0.0.1:13080" } } as IncomingMessage;
     const res = {
       get headersSent() {
         return sent.headersSent;
