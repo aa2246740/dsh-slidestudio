@@ -388,6 +388,21 @@ export function renderModel(session: CanvasSession, styles?: TemplateRenderStyle
   };
 }
 
+/** Render only page 0 (the cover) for version thumbnails, or null when the deck has no pages. */
+export function renderCoverPage(session: CanvasSession, styles?: TemplateRenderStyles) {
+  if (session.project.pages.length === 0) return null;
+  const saved = session.pageIndex;
+  const savedSurface = session.surface;
+  session.surface = { kind: "page" };
+  session.pageIndex = 0;
+  try {
+    return renderModel(session, styles);
+  } finally {
+    session.pageIndex = saved;
+    session.surface = savedSurface;
+  }
+}
+
 /** List all pages' render models for thumbnails (read-only projection). Thumbnails always show pages. */
 export function renderAllPages(session: CanvasSession, styles?: TemplateRenderStyles) {
   const saved = session.pageIndex;

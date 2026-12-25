@@ -18,6 +18,7 @@ import {
   setSelectedBold,
   setSelectedBounds,
   persist,
+  renderCoverPage,
   renderModel,
   currentPage,
   goToPage,
@@ -1136,5 +1137,35 @@ describe("canvas-session", () => {
     const again = loadProject(dir).pages[0]!.page.elements;
     assert.ok(again.some((e) => (e as { smartArt?: { role?: string } }).smartArt?.role === "node"));
     assert.ok(again.some((e) => e.elementType === "line"));
+  });
+
+  it("renderCoverPage renders only page 0, restores session surface/pageIndex, and returns null on empty decks", (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-cover-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const project = createEmptyProject(dir, { title: "Cover Test" });
+    listComposedPage(project, "pages/01_cover.page", titleOnlyCoverPage("Cover Page"));
+    listComposedPage(project, "pages/02_second.page", titleOnlyCoverPage("Second Page"));
+    saveProject(project);
+
+    const fullSession = openSession(dir, { pageIndex: 1 });
+    fullSession.surface = { kind: "master" };
+    const cover = renderCoverPage(fullSession);
+    assert.ok(cover);
+    assert.equal(cover.pageIndex, 0);
+    assert.equal(cover.elements.find((e) => e.id === "title")?.text, "Cover Page");
+    assert.equal(fullSession.pageIndex, 1);
+    assert.deepEqual(fullSession.surface, { kind: "master" });
+
+    const coverOnlySession = openSession(dir, { maxPages: 1 });
+    assert.equal(coverOnlySession.project.pages.length, 1);
+    const coverOnly = renderCoverPage(coverOnlySession);
+    assert.ok(coverOnly);
+    assert.equal(coverOnly.elements.find((e) => e.id === "title")?.text, "Cover Page");
+
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-empty-cover-"));
+    t.after(() => fs.rmSync(emptyDir, { recursive: true, force: true }));
+    createEmptyProject(emptyDir, { title: "Empty" });
+    const emptySession = openSession(emptyDir, { maxPages: 1 });
+    assert.equal(renderCoverPage(emptySession), null);
   });
 });

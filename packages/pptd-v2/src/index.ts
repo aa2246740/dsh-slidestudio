@@ -138,6 +138,7 @@ export {
 } from "./text-layout.js";
 export {
   loadProject,
+  loadProjectCover,
   saveProject,
   withProjectWriteLock,
   createEmptyProject,
@@ -146,6 +147,7 @@ export {
   calculateMaterialFingerprint,
   projectManifestName,
   PptdError,
+  type LoadProjectOptions,
 } from "./parse.js";
 export {
   inheritedBackground,

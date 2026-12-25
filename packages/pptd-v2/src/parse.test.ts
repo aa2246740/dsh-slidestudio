@@ -8,6 +8,7 @@ import {
   createEmptyProject,
   listComposedPage,
   loadProject,
+  loadProjectCover,
   saveProject,
   titleOnlyCoverPage,
   PptdError,
@@ -170,6 +171,34 @@ describe("pptd-v2 load/save", () => {
     createEmptyProject(dir);
     fs.writeFileSync(path.join(dir, "deck.pptd"), "version: v2\nsize: [960, 540]\npages:\n  - ../outside.page\n");
     assert.throws(() => loadProject(dir), /escapes/);
+  });
+
+  it("loads only page 0 with maxPages: 1 / loadProjectCover while still validating the manifest", (t) => {
+    const dir = tmpDir();
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const project = createEmptyProject(dir, { title: "Cover-only deck" });
+    listComposedPage(project, "pages/01_cover.page", titleOnlyCoverPage("Cover Slide"));
+    listComposedPage(project, "pages/02_body.page", titleOnlyCoverPage("Slide 2"));
+    listComposedPage(project, "pages/03_body.page", titleOnlyCoverPage("Slide 3"));
+    saveProject(project);
+
+    // Corrupt page 2 on disk to prove loadProjectCover never parses pages beyond index 0.
+    fs.writeFileSync(path.join(dir, "pages", "02_body.page"), ":::not valid yaml:::\n\t[");
+
+    const cover = loadProjectCover(dir);
+    assert.equal(cover.presentation.pages.length, 3);
+    assert.equal(cover.pages.length, 1);
+    assert.equal(cover.pages[0]!.path, "pages/01_cover.page");
+    assert.equal((cover.pages[0]!.page.elements[0] as { content: { text: string } }).content.text, "Cover Slide");
+
+    const zero = loadProject(dir, { maxPages: 0 });
+    assert.equal(zero.pages.length, 0);
+
+    // Empty deck with 0 pages still returns pages: [].
+    const emptyDir = tmpDir();
+    t.after(() => fs.rmSync(emptyDir, { recursive: true, force: true }));
+    createEmptyProject(emptyDir, { title: "Empty" });
+    assert.equal(loadProjectCover(emptyDir).pages.length, 0);
   });
 });
 

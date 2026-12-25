@@ -66,7 +66,13 @@ export {
   type LayoutPanel,
   type LayoutTarget,
 } from "./layout-surface.js";
-export { renderAllPages, renderModel, type RenderElement, type TemplateRenderStyles } from "./render-model.js";
+export {
+  renderAllPages,
+  renderCoverPage,
+  renderModel,
+  type RenderElement,
+  type TemplateRenderStyles,
+} from "./render-model.js";
 
 export type OpenSessionOpts = {
   allowedControlIds?: string[];
@@ -74,10 +80,12 @@ export type OpenSessionOpts = {
   pageIndex?: number;
   /** Override; default open when the deck has more than one page. */
   pageRailOpen?: boolean;
+  /** Optional cap on the number of `.page` files loaded (e.g. `1` for cover-only previews). */
+  maxPages?: number;
 };
 
 export function openSession(source: string, opts: OpenSessionOpts = {}): CanvasSession {
-  const project = loadProject(source);
+  const project = loadProject(source, opts.maxPages !== undefined ? { maxPages: opts.maxPages } : undefined);
   return {
     project,
     pageIndex: clampPageIndex(opts.pageIndex, project.pages.length),
