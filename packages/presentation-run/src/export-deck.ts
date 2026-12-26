@@ -17,7 +17,7 @@ import {
   withProjectWriteLock,
 } from "@open-slidestudio/pptd-v2";
 import { resolveRepoRoot } from "./catalog.js";
-import { inspectRunLedger, readRunLedger, recordExportSucceeded } from "./domain/run-ledger.js";
+import { inspectRunLedger, readRunLedger, recordExportSucceeded, type RunLedgerV1 } from "./domain/run-ledger.js";
 import { writeFileAtomic, writeJsonAtomic } from "./domain/atomic-file.js";
 import type { CommandContext, ExecutionDelivery, WriteAuthorityRunner } from "./types.js";
 import { runWithWriteAuthority } from "./write-authority.js";
@@ -79,10 +79,11 @@ function resolveBundledEmbedFonts(projectDir: string): FontEmbedOptions | undefi
   return { fontsDir, families };
 }
 
-export function readVerifiedDelivery(root: string): ExecutionDelivery | null {
-  const fact = readRunLedger(root)
-    ?.facts.filter((row) => row.type === "export.succeeded")
-    .at(-1);
+export function readVerifiedDelivery(
+  root: string,
+  ledger: RunLedgerV1 | null = readRunLedger(root) ?? null,
+): ExecutionDelivery | null {
+  const fact = ledger?.facts.filter((row) => row.type === "export.succeeded").at(-1);
   if (!fact || fact.type !== "export.succeeded") return null;
   const artifact = path.join(root, fact.artifactPath);
   const report = path.join(root, fact.reportPath);

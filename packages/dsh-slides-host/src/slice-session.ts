@@ -2,7 +2,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createEmptyProject, loadProject } from "@open-slidestudio/pptd-v2";
-import { readRunLedger, inspectRunLedger, stableSha256, pageHasReadableCopy } from "@open-slidestudio/presentation-run";
+import {
+  assertObservation,
+  readRunLedger,
+  inspectRunLedger,
+  stableSha256,
+  pageHasReadableCopy,
+  type ProjectObservationSnapshot,
+} from "@open-slidestudio/presentation-run";
 import { acquireProjectLease } from "./lease.js";
 import {
   classifyAgentError,
@@ -231,7 +238,7 @@ export class SliceSessionStore {
     this.index().set(dshSessionId, next);
   }
 
-  inspect(dshSessionId: string): SliceSessionSnapshot {
+  inspect(dshSessionId: string, observation?: ProjectObservationSnapshot): SliceSessionSnapshot {
     const binding = this.bindingFor(dshSessionId);
     if (!binding) {
       return {
@@ -248,32 +255,37 @@ export class SliceSessionStore {
       };
     }
     const root = this.resolveRoot(binding);
+    if (observation) assertObservation(root, observation);
     let title = "";
     let pageCount = 0;
     let deckSha256 = "";
-    if (binding.attached || fs.existsSync(path.join(root, "deck.pptd"))) {
+    let loadedProject = observation?.project;
+    if (observation || binding.attached || fs.existsSync(path.join(root, "deck.pptd"))) {
       try {
-        const project = loadProject(root);
-        title = project.presentation.title ?? "";
-        try {
-          const runtime = readSliceRuntimeFile(root);
-          const brief = typeof runtime.brief === "string" ? runtime.brief : "";
-          title = displayDeckTitle(title, brief);
-        } catch {
-          title = displayDeckTitle(title, "");
+        const project = observation ? observation.project : loadProject(root);
+        loadedProject = project;
+        if (project) {
+          title = project.presentation.title ?? "";
+          try {
+            const runtime = readSliceRuntimeFile(root);
+            const brief = typeof runtime.brief === "string" ? runtime.brief : "";
+            title = displayDeckTitle(title, brief);
+          } catch {
+            title = displayDeckTitle(title, "");
+          }
+          pageCount = project.pages.length;
+          deckSha256 = stableSha256({
+            title,
+            pages: project.pages.map((page) => page.path),
+          });
         }
-        pageCount = project.pages.length;
-        deckSha256 = stableSha256({
-          title,
-          pages: project.pages.map((page) => page.path),
-        });
       } catch {
         // A damaged manifest must not take down session inspection for every deck.
       }
     }
     const phase = binding.attached
-      ? this.attachedPhase(binding, root, pageCount, Boolean(deckSha256))
-      : this.derivePhase(binding, root, pageCount);
+      ? this.attachedPhase(binding, root, pageCount, Boolean(deckSha256), observation)
+      : this.derivePhase(binding, root, pageCount, observation, loadedProject);
     const error = readCurrentAgentError(root);
     const wait = readRateLimitWait(root);
     const classified = error ? classifyAgentError({ code: error.code, message: error.detail }) : undefined;
@@ -319,10 +331,16 @@ export class SliceSessionStore {
    * Imported decks are ready to edit once their pages load. This makes no
    * claim about composition or visual review on the agent's behalf.
    */
-  private attachedPhase(binding: SliceSessionBinding, root: string, pageCount: number, loaded: boolean): SlicePhase {
+  private attachedPhase(
+    binding: SliceSessionBinding,
+    root: string,
+    pageCount: number,
+    loaded: boolean,
+    observation?: ProjectObservationSnapshot,
+  ): SlicePhase {
     const error = readCurrentAgentError(root);
     if (loaded && !pageCount) return error ? phaseFromError(error) : { kind: "complete", pageCount: 0 };
-    const ledger = readRunLedger(root);
+    const ledger = observation ? observation.ledger : readRunLedger(root);
     const last = ledger ? pickCoverRevision(ledger.facts) : undefined;
     if (!ledger || !last || pageCount < 1) {
       if (error) return phaseFromError(error);
@@ -331,8 +349,14 @@ export class SliceSessionStore {
     const cover = this.pageEvidence(binding, root, ledger.facts, last);
     return error ? phaseFromError(error) : { kind: "complete", cover, pageCount };
   }
-  private derivePhase(binding: SliceSessionBinding, root: string, pageCount: number): SlicePhase {
-    const ledger = readRunLedger(root);
+  private derivePhase(
+    binding: SliceSessionBinding,
+    root: string,
+    pageCount: number,
+    observation?: ProjectObservationSnapshot,
+    loadedProject?: ProjectObservationSnapshot["project"],
+  ): SlicePhase {
+    const ledger = observation ? observation.ledger : readRunLedger(root);
     const lastTool = lastHandsTool(root) ?? "open_project";
     const error = readCurrentAgentError(root);
     if (!ledger) {
@@ -345,8 +369,7 @@ export class SliceSessionStore {
       return { kind: "generating", lastTool };
     }
     const cover = this.pageEvidence(binding, root, ledger.facts, last);
-    const composed = inspectRunLedger(root).composed;
-    const lastLoaded = fs.existsSync(path.join(root, "deck.pptd")) ? loadProject(root).pages.at(-1) : undefined;
+    const { composed, lastLoaded } = resolveDerivedPhaseState(root, observation, loadedProject);
     const closerOk = !lastLoaded || pageCount < 2 || pageHasReadableCopy({ elements: lastLoaded.page.elements });
     // Provider faults outrank the generic empty-closer page-ready state.
     // Temporary 429 stays paused so Retry-After can resume; token-plan / quota
@@ -360,6 +383,16 @@ export class SliceSessionStore {
     if (composed && closerOk) return { kind: "complete", cover, pageCount };
     return { kind: "page-ready", cover };
   }
+}
+
+function resolveDerivedPhaseState(
+  root: string,
+  observation?: ProjectObservationSnapshot,
+  loadedProject?: ProjectObservationSnapshot["project"],
+) {
+  const composed = observation ? observation.inspection.composed : inspectRunLedger(root).composed;
+  const lastLoaded = (observation ? observation.project : loadedProject)?.pages.at(-1);
+  return { composed, lastLoaded };
 }
 
 function phaseFromError(error: NonNullable<ReturnType<typeof readAgentError>>): SlicePhase {

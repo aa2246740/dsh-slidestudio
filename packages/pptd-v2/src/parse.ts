@@ -148,8 +148,14 @@ function reclaimDeadWriteLock(dir: string): boolean {
   return true;
 }
 
+export class ProjectLockTimeout extends PptdError {}
+
 /** Execute a synchronous multi-file project operation under the PPTD lock. */
-export function withProjectWriteLock<T>(rootDir: string, action: () => T, opts: { timeoutMs?: number } = {}): T {
+export function withProjectWriteLock<T>(
+  rootDir: string,
+  action: () => T,
+  opts: { timeoutMs?: number; existingOnly?: boolean } = {},
+): T {
   const root = path.resolve(rootDir);
   const heldDepth = lockDepthByRoot.get(root) ?? 0;
   if (heldDepth > 0) {
@@ -161,7 +167,7 @@ export function withProjectWriteLock<T>(rootDir: string, action: () => T, opts: 
     }
   }
 
-  fs.mkdirSync(root, { recursive: true });
+  if (!opts.existingOnly) fs.mkdirSync(root, { recursive: true });
   const dir = lockDir(root);
   const deadline = Date.now() + (opts.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS);
   for (;;) {
@@ -178,7 +184,7 @@ export function withProjectWriteLock<T>(rootDir: string, action: () => T, opts: 
       if (code !== "EEXIST") throw error;
       if (reclaimDeadWriteLock(dir)) continue;
       if (Date.now() >= deadline) {
-        throw new PptdError(`timed out waiting for project write lock: ${root}`);
+        throw new ProjectLockTimeout(`timed out waiting for project write lock: ${root}`);
       }
       sleepSync(LOCK_RETRY_MS);
     }
