@@ -84,6 +84,7 @@ import {
   paintCanvasShape,
   paintCanvasText as paintTextDisplay,
   paintCropChromeStyles,
+  syncCanvasLink,
   paintFaIcon,
   shapeSvgMarkup,
 } from "./canvas-element-paint.js";
@@ -607,7 +608,8 @@ function bindEditingNode(node) {
 function enterTextEdit(id) {
   const el = model?.elements.find((e) => e.id === id);
   const node = slideElNode(id);
-  if (!el || el.type !== "text" || !node) return;
+  if (!el || el.type !== "text" || !node || el.locked || canvasReadOnly() || !allowed("element.text.content.set")) return;
+  if (editingId === id) return node.focus();
   editingId = id;
   editingRich = true;
   pendingToolbarRange = null;
@@ -617,7 +619,7 @@ function enterTextEdit(id) {
   const runs = Array.isArray(el.runs) && el.runs.length ? el.runs : [{ text: el.text || "" }];
   fillNodeFromRuns(node, runs);
   node.contentEditable = "true";
-  node.removeAttribute("role");
+  syncCanvasLink(node, el, true);
   node.style.whiteSpace = "pre-wrap";
   node.classList.add("is-editing");
   bindEditingNode(node);
@@ -629,10 +631,12 @@ function exitTextEdit() {
   if (!editingId) return null;
   const node = slideElNode(editingId);
   const text = node ? String(node.innerText || "").replace(/\n$/, "") : "";
+  const el = selectedEl();
   editingId = null;
   editingRich = false;
   pendingToolbarRange = null;
   if (node) {
+    if (el) syncCanvasLink(node, el, false);
     node.contentEditable = "false";
     node.removeAttribute("contenteditable");
     node.classList.remove("is-editing");
@@ -1157,8 +1161,10 @@ function scheduleRemorph(el, adj) {
 }
 
 function enterCropMode(id) {
+  if (!cropTarget(id)) return;
   croppingId = id;
   render();
+  $("ctx-crop-left")?.focus({ preventScroll: true });
 }
 
 function exitCropMode() {
@@ -1465,62 +1471,71 @@ function slideScale() {
   return m ? Number(m[1]) : 1;
 }
 
+const CROP_CONTROL = "element.image.crop.set";
+const CROP_FIELDS = { left: "左 %", top: "上 %", right: "右 %", bottom: "下 %" };
+
 /** @param {number} value */
-function clampCropFraction(value) {
-  return Math.max(0, Math.min(0.45, Math.round(value * 100) / 100));
+function cropInset(value) {
+  return Math.max(0, Math.min(0.45, value || 0));
 }
 
-/**
- * @param {any} el
- * @param {string} dir
- * @param {number} dx
- * @param {number} dy
- */
+/** @typedef {import("@open-slidestudio/pptd-v2").ImageCrop} Crop */
+/** @typedef {(current: Crop) => Crop} CropUpdate */
+/** @param {Crop} crop @param {string} dir @param {number} dx @param {number} dy */
+function offsetCrop(crop, dir, dx, dy, snap = false) {
+  const next = { ...crop };
+  const inset = (/** @type {number} */ n) => cropInset(snap ? Math.round(n * 100) / 100 : n);
+  if (dir.includes("w") && dx) next.left = inset((crop.left || 0) + dx);
+  if (dir.includes("e") && dx) next.right = inset((crop.right || 0) - dx);
+  if (dir.includes("n") && dy) next.top = inset((crop.top || 0) + dy);
+  if (dir.includes("s") && dy) next.bottom = inset((crop.bottom || 0) - dy);
+  return next;
+}
+
+/** @param {string | undefined} id */
+function cropTarget(id) {
+  const el = selectedEl();
+  if (!canvasReadOnly() && allowed(CROP_CONTROL) && selectedIds().length === 1 && el?.type === "image" && el.id === id && !el.locked) return el;
+}
+
+/** @param {string} id @param {CropUpdate} patch */
+function changeCrop(id, patch) {
+  if (id === croppingId && cropTarget(id)) void command("setImageCrop", { id, patch });
+}
+
+// Resolve against the last committed crop inside the command queue, not the frame that received the key.
+/** @param {{ id?: string, patch?: CropUpdate }} args */
+function cropRequest({ id, patch }) {
+  const el = cropTarget(id);
+  if (!patch || !id || !el) return;
+  const prev = el.crop || {};
+  const next = patch(prev);
+  /** @type {Crop} */
+  const crop = {};
+  const sides = /** @type {(keyof Crop)[]} */ (Object.keys(CROP_FIELDS));
+  for (const side of sides) crop[side] = cropInset(next[side] ?? 0);
+  if (sides.every(side => crop[side] === (prev[side] || 0))) return;
+  paintCropChromeStyles(slideElNode(id), crop);
+  return { crop };
+}
+
+/** @param {import("@open-slidestudio/canvas-session").RenderElement} el @param {string} dir @param {number} dx @param {number} dy */
 function nudgeCropHandle(el, dir, dx, dy) {
-  const live = model?.elements.find((candidate) => candidate.id === el.id) || el;
-  const prev = live.crop || {};
-  const next = {
-    left: prev.left || 0,
-    top: prev.top || 0,
-    right: prev.right || 0,
-    bottom: prev.bottom || 0,
-  };
-  let changed = false;
-  if (dir.includes("w") && dx) {
-    next.left = clampCropFraction(next.left + dx);
-    changed = true;
-  }
-  if (dir.includes("e") && dx) {
-    next.right = clampCropFraction(next.right - dx);
-    changed = true;
-  }
-  if (dir.includes("n") && dy) {
-    next.top = clampCropFraction(next.top + dy);
-    changed = true;
-  }
-  if (dir.includes("s") && dy) {
-    next.bottom = clampCropFraction(next.bottom - dy);
-    changed = true;
-  }
-  if (!changed) return;
-  const node = slideElNode(el.id);
-  if (node) paintCropChromeStyles(node, next);
-  void command("setImageCrop", { crop: next }).then(() => {
-    const handle = slideElNode(el.id)?.querySelector(`[data-crop="${dir}"]`);
-    if (handle instanceof HTMLElement) handle.focus();
-  });
+  if (canvasOverlayOpen() || drag) return;
+  changeCrop(el.id, crop => offsetCrop(crop, dir, dx, dy, true));
 }
 
 function startCropDrag(ev, el, dir) {
   ev.preventDefault();
   ev.stopPropagation();
+  if (croppingId !== el.id || !cropTarget(el.id)) return;
   drag = {
     mode: `crop:${dir}`,
     id: el.id,
     startX: ev.clientX,
     startY: ev.clientY,
     bounds: [...el.bounds],
-    crop: { ...(el.crop || {}) },
+    crop: { ...selectedEl()?.crop },
   };
   ev.target.setPointerCapture?.(ev.pointerId);
   window.addEventListener("pointermove", onDrag);
@@ -1586,13 +1601,8 @@ function onDrag(ev) {
     const [, , w, h] = drag.bounds;
     const ox = (ev.clientX - drag.startX) / scale / Math.max(1, w);
     const oy = (ev.clientY - drag.startY) / scale / Math.max(1, h);
-    const clamp = (n) => Math.max(0, Math.min(0.45, n));
-    const c = { ...(drag.crop || {}) };
-    if (dir.includes("w")) c.left = clamp((drag.crop.left || 0) + ox);
-    if (dir.includes("e")) c.right = clamp((drag.crop.right || 0) - ox);
-    if (dir.includes("n")) c.top = clamp((drag.crop.top || 0) + oy);
-    if (dir.includes("s")) c.bottom = clamp((drag.crop.bottom || 0) - oy);
-    drag.nextCrop = c;
+    const c = offsetCrop(drag.crop, dir, ox, oy);
+    drag.nextCrop = (/** @type {Crop} */ crop) => offsetCrop(crop, dir, ox, oy);
     const node = slideElNode(drag.id);
     if (node) paintCropChromeStyles(node, c);
     return;
@@ -1694,7 +1704,7 @@ function endDrag() {
     return;
   }
   if (cur.nextCrop) {
-    command("setImageCrop", { crop: cur.nextCrop });
+    changeCrop(cur.id, cur.nextCrop);
     return;
   }
   if (cur.next) {
@@ -1960,15 +1970,11 @@ function validateTextLink(raw) {
   return { error: t("链接仅支持 http、https、mailto、tel 或站内相对地址。") };
 }
 
-/** @param {string} raw */
-function openValidatedTextLink(raw) {
-  const validated = validateTextLink(raw);
-  if (validated.error || !validated.href) {
-    showToast(validated.error || t("链接仅支持 http、https、mailto、tel 或站内相对地址。"));
-    return false;
-  }
-  window.open(validated.href, "_blank", "noopener,noreferrer");
-  return true;
+function openTextLink(el) {
+  if (canvasReadOnly() || el.type !== "text" || el.locked || !allowed("element.text.toolbar.link.set")) return;
+  const { href, error } = validateTextLink(el.href);
+  if (href) window.open(href, "_blank", "noopener,noreferrer");
+  else showToast(error);
 }
 
 function setTextLinkDialogError(message = "") {
@@ -2234,11 +2240,18 @@ function propertyInput(labelText, input, hint = "") {
   return label;
 }
 
+/**
+ * @param {string} label
+ * @param {number} value
+ * @param {string} control
+ * @param {(value: number) => void} onChange
+ * @param {{id?: string, field?: string, min?: number, max?: number, step?: number, hint?: string, error?: string, clamp?: boolean}} options
+ */
 function propertyNumber(label, value, control, onChange, options = {}) {
   const input = document.createElement("input");
   input.type = "number";
   input.className = "ctx-input";
-  input.value = String(value ?? 0);
+  input.defaultValue = String(value ?? 0);
   if (options.id) input.id = options.id;
   if (options.field) input.dataset.propertyField = options.field;
   input.setAttribute("data-control", control);
@@ -2259,7 +2272,9 @@ function propertyNumber(label, value, control, onChange, options = {}) {
   });
   input.addEventListener("change", () => {
     const raw = input.value.trim();
-    const next = Number(raw);
+    const numeric = Number(raw);
+    const next = options.clamp ? Math.max(options.min ?? -Infinity, Math.min(options.max ?? Infinity, Math.round(numeric))) : numeric;
+    if (options.clamp) input.value = String(raw && Number.isFinite(next) ? next : input.defaultValue);
     const belowMin = options.min != null && next < Number(options.min);
     const aboveMax = options.max != null && next > Number(options.max);
     if (!raw || !Number.isFinite(next) || belowMin || aboveMax) {
@@ -2308,75 +2323,45 @@ function propertyStateNote(text, tone = "") {
   return note;
 }
 
-/** @param {any} el */
+/** @param {import("@open-slidestudio/canvas-session").RenderElement} el */
 function buildTextActionRow(el) {
-  const editTextBtn = btn(t("编辑文字"), "element.text.content.set", () => enterTextEdit(el.id));
-  editTextBtn.id = "ctx-edit-text";
-  if (el.locked) editTextBtn.disabled = true;
-  const openLinkBtn = el.href
-    ? btn(t("打开链接"), "element.text.toolbar.link.set", () => openValidatedTextLink(el.href))
-    : null;
-  if (openLinkBtn) openLinkBtn.id = "ctx-open-link";
-  return propertyActionGrid(editTextBtn, openLinkBtn);
+  const edit = btn(t("编辑文字"), "element.text.content.set", () => enterTextEdit(el.id));
+  edit.id = "ctx-edit-text";
+  const open = el.href ? btn(t("打开链接"), "element.text.toolbar.link.set", () => openTextLink(el)) : null;
+  if (open) open.id = "ctx-open-link";
+  return disableForLockedSelection(propertyActionGrid(edit, open), el.locked);
 }
 
-/** @param {any} el */
+function syncCropFields() {
+  const crop = selectedEl()?.crop;
+  for (const side of Object.keys(CROP_FIELDS)) {
+    const input = /** @type {HTMLInputElement | null} */ ($(`ctx-crop-${side}`));
+    if (!input) continue;
+    const value = String(Math.round(cropInset(crop?.[side]) * 100));
+    if (input !== document.activeElement || input.value === input.defaultValue) input.value = value;
+    input.defaultValue = value;
+  }
+}
+
 function buildImageCropControls(el) {
+  const grid = document.createElement("div");
+  grid.className = "property-number-grid";
+  grid.id = "ctx-crop-grid";
+  for (const [side, label] of Object.entries(CROP_FIELDS)) {
+    const value = Math.round(cropInset(el.crop?.[side]) * 100);
+    grid.append(propertyNumber(t(label), value, CROP_CONTROL,
+      pct => changeCrop(el.id, crop => ({ ...crop, [side]: pct / 100 })),
+      { id: `ctx-crop-${side}`, field: `crop-${side}`, min: 0, max: 45, step: 1,
+        clamp: true, error: t("裁切百分比需在 0 到 45 之间。") }));
+  }
+  const reset = btn(t("重置裁切"), CROP_CONTROL, () => changeCrop(el.id, () => ({})));
+  reset.id = "crop-reset";
   const block = document.createElement("div");
   block.className = "property-segment-block";
   const heading = document.createElement("span");
   heading.className = "property-control-label";
   heading.textContent = t("裁切边距");
-  const grid = document.createElement("div");
-  grid.className = "property-number-grid";
-  grid.id = "ctx-crop-grid";
-  const crop = el.crop || {};
-  for (const [side, label] of [
-    ["left", t("左 %")],
-    ["top", t("上 %")],
-    ["right", t("右 %")],
-    ["bottom", t("下 %")],
-  ]) {
-    const pct = Math.round((crop[side] || 0) * 100);
-    grid.append(
-      propertyNumber(
-        label,
-        pct,
-        "element.image.crop.set",
-        (value) => {
-          const latest = selectedEl()?.crop || el.crop || {};
-          const next = {
-            left: latest.left || 0,
-            top: latest.top || 0,
-            right: latest.right || 0,
-            bottom: latest.bottom || 0,
-            [side]: clampCropFraction(value / 100),
-          };
-          const node = slideElNode(el.id);
-          if (node) paintCropChromeStyles(node, next);
-          command("setImageCrop", { crop: next });
-        },
-        {
-          id: `ctx-crop-${side}`,
-          field: `crop-${side}`,
-          min: 0,
-          max: 45,
-          step: 1,
-          error: t("裁切百分比需在 0 到 45 之间。"),
-        },
-      ),
-    );
-  }
-  const reset = btn(t("重置裁切"), "element.image.crop.set", () =>
-    command("setImageCrop", { crop: { left: 0, top: 0, right: 0, bottom: 0 } }),
-  );
-  reset.id = "crop-reset";
-  block.append(
-    heading,
-    grid,
-    propertyStateNote(t("裁切修改会即时应用；退出后仍可用撤销恢复。")),
-    propertyActionGrid(reset),
-  );
+  block.append(heading, grid, propertyStateNote(t("裁切修改会即时应用；退出后仍可用撤销恢复。")), propertyActionGrid(reset));
   return block;
 }
 
@@ -3200,11 +3185,12 @@ function renderCtxBar() {
     const replace = btn(t("替换图片"), "element.image.replace", () => pickImageFile((src) => command("setImageSrc", { src })));
     let cropAction;
     if (croppingId === el.id) {
-      cropAction = btn(t("退出裁切"), "element.image.crop.set", () => exitCropMode());
+      cropAction = btn(t("退出裁切"), CROP_CONTROL, () => exitCropMode());
       cropAction.id = "crop-done";
     } else {
-      cropAction = btn(t("开始裁切"), "element.image.crop.set", () => enterCropMode(el.id));
+      cropAction = btn(t("开始裁切"), CROP_CONTROL, () => enterCropMode(el.id));
       cropAction.id = "crop-start";
+      disableForLockedSelection(cropAction, el.locked);
     }
     const primaryActions = propertyActionGrid(replace, cropAction);
     bar.append(primaryActions);
@@ -3572,7 +3558,7 @@ function syncNotesChrome(vm, historyPreview) {
   }
 }
 
-function renderChrome() {
+function renderChrome(cropOnly = false) {
   const vm = viewModel();
   const historyPreview = Boolean(previewVersion);
   $("doc-title").textContent = vm.title || t("未命名演示文稿");
@@ -3638,7 +3624,8 @@ function renderChrome() {
     lastPresentPage = -1;
     presentStep = 0;
   }
-  renderCtxBar();
+  if (cropOnly) syncCropFields();
+  else renderCtxBar();
   renderTimeline();
   renderComments();
   layoutMode.paintChrome(vm, Boolean(previewVersion));
@@ -3687,6 +3674,7 @@ function render() {
   }
   const vm = viewModel();
   document.querySelector(".app")?.classList.toggle("is-history", Boolean(previewVersion));
+  if (croppingId && !cropTarget(croppingId)) croppingId = null;
   document.querySelector(".app")?.classList.toggle("is-cropping", Boolean(croppingId));
   const slide = $("slide");
   const pageChanged = lastPage !== -1 && lastPage !== model.pageIndex;
@@ -3772,6 +3760,22 @@ function adoptCommandReply(cmd, data, readSeq, liveSafe) {
   return true;
 }
 
+/** @param {string} cmd */
+function renderAfterCommand(cmd) {
+  if (cmd === "setImageCrop" && croppingId) {
+    // Rebuilding the controls resets the caret or loses the next key while an arrow is held.
+    renderRail();
+    renderChrome(true);
+  } else if (cmd === "select" && !editingId && !croppingId) {
+    syncRailVisibility();
+    syncSelectionDom();
+    renderChrome();
+    paintWorkAgentTarget();
+    positionCtxBar();
+    positionChartOverlay();
+  } else render();
+}
+
 async function runCommand(cmd, payload = {}) {
   if (previewVersion) return;
   const settleBefore = new Set([
@@ -3808,7 +3812,8 @@ async function runCommand(cmd, payload = {}) {
   const run = async () => {
     // A queued selection or navigation must not overtake a failed save; the save commands never await themselves.
     if (localCommitBarrier) await localCommitBarrier;
-    let requestPayload = payload;
+    let requestPayload = cmd === "setImageCrop" ? cropRequest(payload) : payload;
+    if (!requestPayload) return;
     if (cmd === "setBounds" && payload.boundsIndex != null) {
       const el = selectedEl();
       const base = Array.isArray(el?.bounds) ? el.bounds : [0, 0, 0, 0];
@@ -3824,6 +3829,7 @@ async function runCommand(cmd, payload = {}) {
       body: JSON.stringify({ cmd, baseRevision: lastDiskRevision || undefined, ...requestPayload }),
     }).catch(async (e) => {
       if (e?.status === 409) await refreshModelAfterCommandConflict();
+      else if (cmd === "setImageCrop") render();
       throw e;
     });
     // A late read-only reply never repaints over a restore or a newer load that already reached the canvas.
@@ -3844,22 +3850,7 @@ async function runCommand(cmd, payload = {}) {
       "redo",
     ].includes(cmd) || (cmd === "select" && (selectedTarget.length !== 1 || selectedTarget[0] !== chartDraft?.elementId));
     if (leavesChartOverlay) dismissSavedChartOverlay();
-    if (cmd === "select" && !editingId) {
-      const keepCrop = croppingId && selectedIds().includes(croppingId);
-      if (croppingId && !keepCrop) {
-        croppingId = null;
-        render();
-        return data;
-      }
-      syncRailVisibility();
-      syncSelectionDom();
-      renderChrome();
-      paintWorkAgentTarget();
-      positionCtxBar();
-      positionChartOverlay();
-      return data;
-    }
-    render();
+    renderAfterCommand(cmd);
     return data;
   };
   const next = commandTail.then(run, run);
@@ -7483,7 +7474,7 @@ function handleEscapeKeydown(ev) {
  * @returns {boolean} true when Tab moved the table cell or the canvas selection
  */
 function handleTabKeydown(ev, typing) {
-  if (ev.key !== "Tab" || previewVersion || !isCanvasKeyboardTarget(ev.target)) return false;
+  if (ev.key !== "Tab" || croppingId || previewVersion || !isCanvasKeyboardTarget(ev.target)) return false;
   if (typing && !editingCell) return false;
   const dir = ev.shiftKey ? -1 : 1;
   const cur = selectedEl();
@@ -7508,51 +7499,40 @@ function handleTabKeydown(ev, typing) {
   return true;
 }
 
-/** @param {EventTarget | null} target */
-function isNonCanvasControlTarget(target) {
-  if (!(target instanceof Element) || isCanvasKeyboardTarget(target)) return false;
-  return Boolean(target.closest("button, a[href], summary, select, input, textarea, [role='button'], [role='menuitem']"));
+function canvasReadOnly() {
+  return previewVersion || model?.presenting || commentMode || aiReviewTurnActive || generationInteractionLocked();
 }
 
-/**
- * @param {KeyboardEvent} ev
- * @param {boolean} typing
- * @returns {boolean}
- */
-function handleTextActivationKeydown(ev, typing) {
-  if (typing || editingId || isNonCanvasControlTarget(ev.target)) return false;
+function canvasOverlayOpen() {
+  return document.querySelector(
+    'dialog[open], .ctx-popwrap.open, :is(:popover-open, [role="alertdialog"], #version-menu, #table-size, #shape-palette, #ctx-menu, #kbd-help):not([hidden])',
+  );
+}
+
+/** @param {KeyboardEvent} ev */
+function handleCanvasActivation(ev) {
+  if (ev.target !== $("slide") || ev.altKey || ev.shiftKey || ev.repeat || editingId || pendingSelectCommand) return;
+  if (canvasReadOnly() || canvasOverlayOpen() || selectedIds().length !== 1) return;
   const el = selectedEl();
-  if (!el || el.type !== "text") return false;
-  const meta = ev.metaKey || ev.ctrlKey;
-  if (ev.key === "Enter" && meta && !ev.altKey && el.href) {
-    ev.preventDefault();
-    openValidatedTextLink(el.href);
-    return true;
-  }
-  if ((ev.key === "Enter" || ev.key === "F2") && !meta && !ev.altKey) {
-    if (el.locked) return false;
-    ev.preventDefault();
-    enterTextEdit(el.id);
-    return true;
-  }
-  return false;
+  if (!el || el.locked || el.hidden || el.inherited) return;
+  if (ev.metaKey || ev.ctrlKey) {
+    if (ev.key !== "Enter" || !el.href) return;
+    openTextLink(el);
+  } else if (el.type === "text") enterTextEdit(el.id);
+  else if (el.type === "table") enterTableEdit(el.id, tableCell.row, tableCell.col);
+  else return;
+  ev.preventDefault();
 }
 
-/**
- * @param {KeyboardEvent} ev
- * @param {boolean} typing
- * @returns {boolean} true when Enter/F2 entered table editing or ? toggled help
- */
-function handleTableEnterKeydown(ev, typing) {
-  if (ev.key === "Enter" && !ev.metaKey && !ev.ctrlKey && (editingCell || (!typing && selectedEl()?.type === "table"))) {
+/** @param {KeyboardEvent} ev */
+function handleEditKeydown(ev) {
+  if (ev.key === "Enter" && editingCell && isCanvasKeyboardTarget(ev.target) && !ev.metaKey && !ev.ctrlKey) {
     ev.preventDefault();
-    if (editingCell) moveTableCell(ev.shiftKey ? -1 : 1, 0);
-    else enterTableEdit(selectedEl().id, tableCell.row, tableCell.col);
+    moveTableCell(ev.shiftKey ? -1 : 1, 0);
     return true;
   }
-  if (ev.key === "F2" && !typing && selectedEl()?.type === "table") {
-    ev.preventDefault();
-    enterTableEdit(selectedEl().id, tableCell.row, tableCell.col);
+  if (ev.key === "Enter" || ev.key === "F2") {
+    handleCanvasActivation(ev);
     return true;
   }
   if (ev.key === "?" || (ev.shiftKey && ev.key === "/")) {
@@ -7662,7 +7642,7 @@ window.addEventListener("keydown", (ev) => {
   // In annotation mode, Tab navigates the panel; editing shortcuts must not
   // recreate a canvas selection behind the comment targets.
   if (commentMode) return;
-  if (handleTabKeydown(ev, typing) || handleTextActivationKeydown(ev, typing) || handleTableEnterKeydown(ev, typing)) return;
+  if (handleTabKeydown(ev, typing) || handleEditKeydown(ev)) return;
   const meta = ev.metaKey || ev.ctrlKey;
   if (handleTextFormatShortcut(ev, meta)) return;
   if (typing) return;
@@ -7728,14 +7708,7 @@ if (typeof ResizeObserver !== "undefined") {
 
 function paintReasonRow(card, label, block) {
   if (!card || !block) return;
-  const { row } = createDisclosureRow({
-    icon: "✎",
-    label,
-    summary: block.summary || "",
-    detail: block.detail || "",
-    expandable: true,
-    open: true,
-  });
+  const { row } = createDisclosureRow({ icon: "✎", label, summary: block.summary, detail: block.detail });
   card.append(row);
 }
 

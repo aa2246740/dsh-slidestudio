@@ -1160,10 +1160,6 @@ body {
   cursor: inherit;
   border-radius: 6px;
 }
-.work-thread .tool-main:focus-visible {
-  outline: 2px solid var(--a-600);
-  outline-offset: 2px;
-}
 .work-thread .tool-row .tool-main > span {
   color: var(--n-600);
 }
@@ -3137,7 +3133,7 @@ body.is-presenting #ctx-menu {
   z-index: 5;
 }
 .handle-crop:focus-visible {
-  outline: 2px solid var(--a-600);
+  outline: 2px solid var(--focus-outline);
   outline-offset: 2px;
 }
 .el.is-cropping {
@@ -4752,6 +4748,9 @@ body.is-presenting #ctx-menu {
 }
 #property-panel .property-number-grid .property-direct-field {
   grid-template-columns: 26px minmax(0, 1fr);
+}
+#property-panel #ctx-crop-grid .property-direct-field {
+  grid-template-columns: minmax(26px, max-content) minmax(0, 1fr);
 }
 #property-panel .property-switch-row {
   display: grid;

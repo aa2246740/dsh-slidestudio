@@ -53,7 +53,6 @@ const EN = {
   "底部裁切手柄": "Bottom crop handle",
   "左下裁切手柄": "Bottom-left crop handle",
   "左侧裁切手柄": "Left crop handle",
-  "裁切手柄": "Crop handle",
   // ---- brand / common ----
   "DSH SlideStudio · 创建": "DSH SlideStudio",
   "DSH SlideStudio · 编辑器": "DSH SlideStudio · Editor",

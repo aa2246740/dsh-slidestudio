@@ -23,8 +23,6 @@ test("createDisclosureRow and createStepPainter render native buttons with synce
       label: "思考",
       summary: "2s",
       detail: "Analyzing 16:9 focal balance.",
-      expandable: true,
-      open: true,
     });
     card.append(row);
 
@@ -51,15 +49,32 @@ test("createDisclosureRow and createStepPainter render native buttons with synce
     const livePre = must(/** @type {HTMLElement | null} */ (liveRow.querySelector("pre.tool-detail")));
     assert.equal(liveBtn.getAttribute("aria-controls"), livePre.id);
     assert.equal(liveBtn.getAttribute("aria-expanded"), "false");
+    assert.equal(liveBtn.disabled, true);
+    assert.notEqual(livePre.id, pre.id);
 
     paintStep({ tool: "plan", label: "规划", status: "done", detail: "1. Lock crop frame" }, 0);
     assert.equal(liveRow.classList.contains("is-open"), true);
     assert.equal(liveBtn.getAttribute("aria-expanded"), "true");
+    assert.equal(liveBtn.disabled, false);
+    const selection = must(dom.window.document.getSelection());
+    selection.setBaseAndExtent(must(livePre.firstChild), 3, must(livePre.firstChild), 7);
+    paintStep({ tool: "plan", status: "running", detail: "1. Lock crop frame\n2. Check" }, 0);
+    assert.equal(selection.toString(), "Lock");
 
     liveBtn.click();
     assert.equal(liveRow.classList.contains("is-open"), false);
     assert.equal(liveBtn.getAttribute("aria-expanded"), "false");
     assert.equal(liveRow.dataset.userToggle, "1");
+    paintStep({ tool: "plan", status: "done", detail: "Changed" }, 0);
+    assert.equal(livePre.hidden, true);
+    assert.equal(liveBtn.getAttribute("aria-expanded"), "false");
+    const nextTurn = dom.window.document.createElement("section");
+    card.append(nextTurn);
+    const paintNext = createStepPainter(nextTurn);
+    paintNext({ tool: "think", detail: "One" }, 0);
+    paintNext({ tool: "plan", detail: "Two" }, 1);
+    const ids = Array.from(card.querySelectorAll("pre"), (node) => node.id);
+    assert.equal(new Set(ids).size, 4);
   } finally {
     globalThis.document = previous;
     dom.window.close();
@@ -111,6 +126,16 @@ test("paintCanvasImage renders keyboard-accessible crop handle buttons that pres
     );
     west.dispatchEvent(new win.Event("pointerdown", { bubbles: true }));
     assert.deepEqual(drags, ["w"]);
+    for (const flags of [
+      { isComposing: true },
+      { keyCode: 229 },
+      { metaKey: true },
+      { ctrlKey: true },
+      { altKey: true },
+    ]) {
+      west.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, ...flags }));
+    }
+    assert.deepEqual(nudges, []);
 
     west.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
     west.dispatchEvent(
@@ -154,6 +179,8 @@ test("paintCanvasText exposes role=link and ARIA14 aria-label on linked text ele
     paintCanvasText(node, { ...base, href: undefined }, false);
     assert.equal(node.getAttribute("role"), null);
     assert.equal(node.getAttribute("aria-label"), null);
+    assert.equal(node.dataset.href, undefined);
+    assert.equal(node.classList.contains("is-link"), false);
   } finally {
     globalThis.document = previous;
     dom.window.close();

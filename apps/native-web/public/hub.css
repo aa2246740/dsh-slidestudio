@@ -1535,10 +1535,6 @@ img {
   cursor: inherit;
   border-radius: 6px;
 }
-.tool-main:focus-visible {
-  outline: 2px solid var(--a-600);
-  outline-offset: 2px;
-}
 .tool-row.is-running .tool-main > span {
   color: var(--n-950);
   font-weight: 500;
