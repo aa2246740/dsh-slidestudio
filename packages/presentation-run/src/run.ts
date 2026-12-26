@@ -1,12 +1,11 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { loadProject } from "@open-slidestudio/pptd-v2";
 import { loadReferenceCatalog, resolveRepoRoot } from "./catalog.js";
 import { listReferences } from "./list-references.js";
 import { inspectProjectCapabilities } from "./capabilities.js";
 import { assertChartEvidence } from "./chart-gate.js";
-import { exportEditablePptx, readVerifiedDelivery } from "./export-deck.js";
+import { exportEditablePptx } from "./export-deck.js";
 import { authorityRefusalReceipt, runContextAuthorized } from "./write-authority.js";
 import { listSourceReceipts, recordSourceReceipt, requireConsultAdoptBeforeWrite } from "./receipts.js";
 import type {
@@ -45,14 +44,11 @@ import { paletteSourceIds } from "./domain/design-aspects.js";
 import { writeJsonAtomic } from "./domain/atomic-file.js";
 import { parseCanonicalPagePlan, type CanonicalPlanPage } from "./domain/page-plan.js";
 import { forwardPlanFeedback } from "./domain/material-use.js";
-import {
-  currentVisualReviewsMissing,
-  ensureRunLedgerExecutionPolicy,
-  inspectRunLedger,
-  readRunLedger,
-} from "./domain/run-ledger.js";
+import { currentVisualReviewsMissing, ensureRunLedgerExecutionPolicy, readRunLedger } from "./domain/run-ledger.js";
 import { inspectGenerationActivity } from "./generation-activity.js";
 import { inspectProjectExecution } from "./execution-observation.js";
+import { ObservationConflict } from "./domain/project-snapshot.js";
+import { assertObservation, observeProjectSnapshot, type ProjectObservationSnapshot } from "./observation-snapshot.js";
 import { composeGateFailure } from "./domain/compose-gate-failure.js";
 import {
   canonicalizeAdoptedSourceIds,
@@ -74,9 +70,6 @@ function bindingPath(projectRoot: string): string {
 
 function writeBinding(input: BindingFile): void {
   const file = bindingPath(input.projectRoot);
-  // Skip the rewrite when the persisted content already matches: hydrate()
-  // re-persists the unchanged binding on every /slides/state poll, which turns
-  // the editor's heartbeat into a constant disk write for every open project.
   const content = `${JSON.stringify(input, null, 2)}\n`;
   try {
     if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === content) return;
@@ -134,13 +127,12 @@ export type PresentationRunDeps = {
 
 export function createPresentationRun(deps: PresentationRunDeps = {}): PresentationRun {
   const repoRoot = deps.repoRoot ?? resolveRepoRoot();
-  const epochs = new Map<string, string>();
   const byRun = new Map<RunId, BindingFile>();
 
-  const remember = (binding: BindingFile) => {
+  const remember = (binding: BindingFile, persist = true) => {
     byRun.set(binding.runId, binding);
     byRun.set(binding.sessionId, binding);
-    writeBinding(binding);
+    if (persist) writeBinding(binding);
   };
 
   const epochFor = (sessionId: string): string => {
@@ -157,12 +149,8 @@ export function createPresentationRun(deps: PresentationRunDeps = {}): Presentat
       }
     }
     const stored = fresh?.contextEpochId?.trim() || binding?.contextEpochId?.trim() || "";
-    if (stored) {
-      epochs.set(sessionId, stored);
-      return stored;
-    }
+    if (stored) return stored;
     const minted = `dsh-${crypto.randomUUID()}`;
-    epochs.set(sessionId, minted);
     const base = fresh ?? binding;
     if (base) remember({ ...base, contextEpochId: minted });
     return minted;
@@ -517,41 +505,60 @@ export function createPresentationRun(deps: PresentationRunDeps = {}): Presentat
       return invokeDomain(name, args, context);
     },
 
-    hydrate(projectRoot: string): RunHandle | undefined {
+    hydrate(projectRoot, poll) {
       const binding = readBinding(projectRoot);
       if (!binding) return undefined;
-      ensureRunLedgerExecutionPolicy(projectRoot, {
+      if (
+        typeof binding.projectRoot !== "string" ||
+        path.resolve(binding.projectRoot) !== path.resolve(projectRoot) ||
+        (poll && binding.sessionId !== poll.sessionId)
+      ) {
+        throw new ObservationConflict("presentation binding does not match project root or session");
+      }
+      const executionPolicy = {
         currentRenderedLayoutRequired: Boolean(binding.editorBaseUrl?.trim()),
         structuralReviewRequired: true,
-      });
-      remember(binding);
-      if (binding.contextEpochId?.trim()) {
-        epochs.set(binding.sessionId, binding.contextEpochId.trim());
-      }
+      };
+      const observation = poll
+        ? observeProjectSnapshot(projectRoot, {
+            contextEpochId: binding.contextEpochId?.trim() || undefined,
+            executionPolicy,
+            timeoutMs: 0,
+          })
+        : undefined;
+      if (!observation) ensureRunLedgerExecutionPolicy(projectRoot, executionPolicy);
+      remember(binding, false);
       return {
         runId: binding.runId,
         sessionId: binding.sessionId,
         projectRoot: binding.projectRoot,
+        ...(observation ? { observation } : {}),
       };
     },
 
-    async inspect(runId: RunId): Promise<RunInspection> {
-      const binding = lookup(runId);
-      const catalog = loadReferenceCatalog(repoRoot);
-      let pageCount = 0;
-      let title = "";
-      let pageOrder: string[] = [];
-      try {
-        const project = loadProject(binding.projectRoot);
-        pageCount = project.pages.length;
-        title = project.presentation.title ?? "";
-        pageOrder = project.pages.map((loaded) => path.basename(loaded.path).replace(/\.page$/i, ""));
-      } catch {
-        pageCount = 0;
+    async inspect(runId: RunId, observation?: ProjectObservationSnapshot): Promise<RunInspection> {
+      const cached = lookup(runId);
+      const binding = readBinding(cached.projectRoot) ?? cached;
+      if (
+        binding.sessionId !== cached.sessionId ||
+        path.resolve(binding.projectRoot) !== path.resolve(cached.projectRoot)
+      ) {
+        throw new ObservationConflict("presentation binding changed project root or session");
       }
-      const ledger = inspectRunLedger(binding.projectRoot);
+      const contextEpochId = binding.contextEpochId?.trim() || undefined;
+      if (observation) assertObservation(binding.projectRoot, observation, contextEpochId);
+      const catalog = loadReferenceCatalog(repoRoot);
+      const obs = observation ?? observeProjectSnapshot(binding.projectRoot, { contextEpochId });
+      const project = obs.project;
+      const pageCount = project ? project.pages.length : 0;
+      const title = project ? (project.presentation.title ?? "") : "";
+      const pageOrder = project
+        ? project.pages.map((loaded) => path.basename(loaded.path).replace(/\.page$/i, ""))
+        : [];
+      const ledger = obs.inspection;
       const composed = ledger.composed;
-      const exported = Boolean(readVerifiedDelivery(binding.projectRoot));
+      const { verifiedDelivery } = obs;
+      const exported = Boolean(verifiedDelivery);
       const authorityReading = readDesignAuthority(binding.projectRoot);
       const designAuthority = authorityReading.kind === "valid" ? authorityReading.authority : undefined;
       const designSystemId = effectiveCatalogPackId(
@@ -573,10 +580,10 @@ export function createPresentationRun(deps: PresentationRunDeps = {}): Presentat
         ...(designAuthority ? { designAuthority } : {}),
         receipts: listSourceReceipts(binding.projectRoot),
         catalog: { sourceFiles: catalog.sourceFiles, visualFiles: catalog.visualFiles },
-        capabilities: inspectProjectCapabilities(binding.projectRoot),
+        capabilities: obs.capability,
         composed,
         exported,
-        visualReviewMissing: currentVisualReviewsMissing(binding.projectRoot, pageCount),
+        visualReviewMissing: currentVisualReviewsMissing(binding.projectRoot, pageCount, process.env, obs),
         ledger,
         // inspection.pages tracks pages that exist now: a structurally deleted
         // page keeps its historical revision facts but must not look alive.
@@ -585,11 +592,12 @@ export function createPresentationRun(deps: PresentationRunDeps = {}): Presentat
         structuralReview: ledger.structuralReview,
         composeReady: ledger.composeReady,
         composeBlockers: ledger.composeBlockers,
-        activity: inspectGenerationActivity(binding.projectRoot),
+        activity: inspectGenerationActivity(binding.projectRoot, obs),
         execution: inspectProjectExecution({
           root: binding.projectRoot,
-          capability: inspectProjectCapabilities(binding.projectRoot),
-          verifiedDelivery: readVerifiedDelivery(binding.projectRoot),
+          capability: obs.capability,
+          verifiedDelivery,
+          observation: obs,
           binding: {
             provider: binding.provider,
             design:

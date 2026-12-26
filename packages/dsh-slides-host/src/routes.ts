@@ -18,30 +18,32 @@ import {
 } from "./assistant-conversation.js";
 import path from "node:path";
 import { userTurnMessage, type SlidesSessionHandle } from "./session-handle.js";
-import {
-  inspectProjectCapabilities,
-  inspectProjectExecution,
-  readVerifiedDelivery,
-  type PresentationRun,
-} from "@open-slidestudio/presentation-run";
+import type { PresentationRun } from "@open-slidestudio/presentation-run";
+import { canResumeGeneration, handleStatePoll } from "./state-poll.js";
 import { attachmentsStoreDir, MaterialVerificationError, verifySessionMaterials } from "@open-slidestudio/slides-tools";
 import { pickRequestedRasterFile, SliceSessionStore } from "./slice-session.js";
 import { connectionState, deleteHomeKey, saveHomeKey, slidesProviders } from "./providers.js";
 import { parseByokUpsert, readByokProviders, removeByokProvider, upsertByokProvider } from "./byok.js";
 import { loadProject } from "@open-slidestudio/pptd-v2";
-import { editorOrigin as defaultEditorOrigin, proxyToEditor, shouldProxyToEditor } from "./product-proxy.js";
+import {
+  editorOrigin as defaultEditorOrigin,
+  fetchSiteAllowed,
+  isLoopbackOrigin,
+  proxyToEditor,
+  rejectInvalidProductRequest,
+  requestHostAllowed,
+  shouldProxyToEditor,
+} from "./product-proxy.js";
 import { isForbiddenGenerateRoute, type SlidesLlmModel } from "./args.js";
 import { removeLocalProviderProfile, upsertLocalProviderProfile, type RuntimeModelCatalog } from "./local-models.js";
-import { clearRateLimitWait, isUnrecoverableFault, readAgentError, readRateLimitWait } from "./agent-fault.js";
+import { clearRateLimitWait, readAgentError } from "./agent-fault.js";
 import { recordAcceptedTurnAttachments, resolveEditorEditFollowupOptions } from "./context-summary.js";
-import { hasActiveLiveTurn, markInterruptedTurn } from "./interruption.js";
 import {
   assertExpectedAttempt,
   authorizeEditorEdit,
   beginAttempt,
   parseExpectedAttemptId,
   parseModelSelection,
-  readAttempt,
   SessionTransitionConflict,
   withSessionTransition,
 } from "./session-transition.js";
@@ -114,35 +116,6 @@ export type SlidesHostRuntime = {
   switchModel(sessionId: string, model: SlidesLlmModel, provider?: string, reasoningEffort?: string): Promise<void>;
   resolveAttachments?: (attachmentIds: readonly string[]) => Promise<readonly EditorAttachment[]>;
 };
-
-/** The read endpoint and recovery transition use the same live projection. */
-function currentExecution(
-  runtime: SlidesHostRuntime,
-  binding: NonNullable<ReturnType<SliceSessionStore["bindingFor"]>>,
-  phase: string,
-) {
-  const root = runtime.store.resolveRoot(binding);
-  const wait = readRateLimitWait(root);
-  const fault = readAgentError(root);
-  return inspectProjectExecution({
-    root,
-    agentBusy: runtime.agentBusy(binding.dshSessionId) || hasActiveLiveTurn(root, binding.dshSessionId),
-    retryScheduled: Boolean(wait && wait.nextRetryAt > Date.now()),
-    capability: inspectProjectCapabilities(root),
-    verifiedDelivery: readVerifiedDelivery(root),
-    currentAttemptId: readAttempt(root)?.attemptId ?? null,
-    terminalFault: fault
-      ? {
-          attemptId: fault.attemptId,
-          code: fault.code,
-          message: fault.detail,
-          phase,
-          recoverable: !isUnrecoverableFault(fault),
-        }
-      : undefined,
-    binding: { provider: binding.provider, design: binding.design },
-  });
-}
 
 /** A batch id is a receipt only while the project file still holds it preparing. */
 function pendingCommentSubmissionId(root: string, authorizationId: string): string | undefined {
@@ -382,7 +355,6 @@ export function turnTextWithReviewScope(
   return `${text}\n\n<editor_review_scope>\nServer-verified batch scope for ${scopes.length} comments across ${pageIds.size} page(s). Work only inside these pages and element sets, keep every other page untouched, and pass each page's own pageSha256 as its expectedPageSha256.\n${blocks.join("\n")}\n</editor_review_scope>`;
 }
 
-const LOOPBACK_HOST_RE = /^(?:127\.0\.0\.1|\[?::1\]?|localhost)(?::\d+)?$/i;
 const PROVIDER_ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
 
 /**
@@ -392,23 +364,16 @@ const PROVIDER_ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
  * non-JSON bodies.
  */
 function requestGuardFailure(req: IncomingMessage): string | undefined {
-  if (!LOOPBACK_HOST_RE.test(String(req.headers?.host ?? ""))) {
+  if (!requestHostAllowed(req, "")) {
     return "host not allowed";
   }
   const method = req.method ?? "GET";
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return undefined;
-  const site = String(req.headers?.["sec-fetch-site"] ?? "").toLowerCase();
-  if (site && site !== "same-origin" && site !== "same-site" && site !== "none") {
+  if (!fetchSiteAllowed(req.headers["sec-fetch-site"])) {
     return "cross-site request rejected";
   }
-  const origin = String(req.headers?.origin ?? "");
-  if (origin) {
-    try {
-      if (!LOOPBACK_HOST_RE.test(new URL(origin).host)) return "origin not allowed";
-    } catch {
-      return "origin not allowed";
-    }
-  }
+  const origin = req.headers.origin;
+  if (origin !== undefined && !isLoopbackOrigin(origin)) return "origin not allowed";
   const type = String(req.headers?.["content-type"] ?? "");
   // Browsers send `Content-Length: 0` on a bodyless POST (session stop); only a
   // request that actually carries bytes has a body whose type must be JSON.
@@ -435,6 +400,7 @@ function match(pathname: string, pattern: string): Record<string, string> | unde
 }
 
 export function handleProductRequest(runtime: SlidesHostRuntime, req: IncomingMessage, res: ServerResponse): boolean {
+  if (rejectInvalidProductRequest(req, res)) return true;
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const pathname = url.pathname;
   if (pathname === "/api/generate" || pathname === "/api/generate-status") {
@@ -610,41 +576,7 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
     }
     const stateParams = match(pathname, "/slides/state/:sessionId");
     if (req.method === "GET" && stateParams) {
-      const sessionId = stateParams.sessionId!;
-      const binding = runtime.store.bindingFor(sessionId);
-      // A dead turn outlives its agent only on disk: when nothing is busy, a
-      // trace turn still open means the process that owned it is gone. Mark it
-      // interrupted before projecting so the reader sees paused, not thinking.
-      const boundRoot = binding ? runtime.store.resolveRoot(binding) : undefined;
-      const liveBusy = runtime.agentBusy(sessionId) || Boolean(boundRoot && hasActiveLiveTurn(boundRoot, sessionId));
-      if (boundRoot && !liveBusy) {
-        try {
-          markInterruptedTurn(boundRoot);
-        } catch {
-          /* best-effort: observation must never fail on a trace write */
-        }
-      }
-      const snap = runtime.store.inspect(sessionId);
-      let inspection = undefined;
-      if (binding) {
-        runtime.presentation.hydrate(boundRoot!);
-        inspection = await runtime.presentation.inspect(sessionId);
-      }
-      const root = boundRoot;
-      const wait = root ? readRateLimitWait(root) : undefined;
-      const fault = root ? readAgentError(root) : undefined;
-      const attempt = root ? readAttempt(root) : undefined;
-      const execution = root && binding ? currentExecution(runtime, binding, snap.phase.kind) : undefined;
-      sendJson(res, 200, {
-        ...snap,
-        questions: binding ? (runtime.questions?.list(sessionId) ?? []) : [],
-        agentStatus: liveBusy ? "busy" : "idle",
-        kernel: "dsh",
-        hostDirected: false,
-        inspection,
-        execution,
-        attemptId: attempt?.attemptId ?? null,
-      });
+      await handleStatePoll(runtime, stateParams.sessionId!, res, principal);
       return;
     }
     const rasterParams = match(pathname, "/slides/raster/:sessionId/:pageId");
@@ -1012,11 +944,7 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
           const root = bound ? runtime.store.resolveRoot(bound) : undefined;
           if (root) assertExpectedAttempt(root, expectedAttemptId);
           if (body.resumeGeneration === true) {
-            const current = bound ? runtime.store.inspect(sessionId) : undefined;
-            const resumable =
-              current &&
-              (["paused", "failed"].includes(current.phase.kind) ||
-                (bound && currentExecution(runtime, bound, current.phase.kind).recovery.kind === "continue"));
+            const resumable = bound && canResumeGeneration(runtime, bound);
             if (runtime.agentBusy(sessionId) || !resumable) {
               throw new SessionTransitionConflict(
                 "generation_resume_conflict",
