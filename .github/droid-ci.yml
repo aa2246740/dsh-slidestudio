@@ -1,0 +1,42 @@
+# CI Steward configuration (droid-action v15 src/steward/config.ts schema).
+# Always read from the default branch, never from the pull request.
+retry:
+  mode: smart
+  max_per_job: 1 # reruns of one failed job for one commit
+
+fix:
+  enabled: true
+  max_attempts: 2 # consecutive fix commits from CI Steward
+  protected_paths:
+    - ".github/workflows/**"
+    - ".github/droid-ci.yml"
+    - ".factory/**"
+    - "REVIEW.md"
+    - "config/*-baseline.json"
+    - "config/bundle-budgets.json"
+    - "package-lock.json"
+    - "pnpm-lock.yaml"
+    - "**/pnpm-lock.yaml"
+    - "**/package-lock.json"
+  # Default scope is lint/types/tests/build, matched against job names and
+  # unnamed "Run <command>" steps. This repo's job ids (native, quality,
+  # pptx-parity, legacy, smoke-legacy, gate1-legacy, bundle-budget) would
+  # otherwise mostly fall outside the scope and stay diagnosis-only.
+  scope:
+    - lint
+    - types
+    - tests
+    - build
+    - native
+    - quality
+    - pptx
+    - legacy
+    - smoke
+    - gate1
+    - bundle
+
+skip:
+  draft_prs: true
+  labels: ["no-droid-ci"]
+
+max_runs_per_pr: 8 # all CI Steward invocations over the PR lifetime

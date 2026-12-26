@@ -1,0 +1,21 @@
+# Factory Droid review configuration (droid-action v15 schema).
+# Read from the base branch, so it applies once this file is merged to main.
+# Model: left to the review_depth preset (Factory keeps it on its recommended
+# model). review_model is a workflow input, not a key of this file.
+review_depth: deep
+
+auto_review:
+  enabled: true
+  security: false
+  triggers: [opened, reopened, synchronize, ready_for_review]
+  drafts: false
+
+review_incremental: true
+review_auto_resolve: true
+review_severity_threshold: P2
+
+# Fail the "Droid Review" check when an open finding is P1 or P0.
+fail_on_severity: P1
+
+# @droid fix commits to the PR branch (stacked PR if the branch is protected).
+fix_mode: commit
