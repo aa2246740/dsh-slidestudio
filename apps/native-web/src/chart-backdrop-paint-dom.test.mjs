@@ -93,7 +93,7 @@ function paintedChart(elements, background) {
     const model = renderModel(openSession(dir));
     const el = model.elements.find((item) => item.id === CHART_ID);
     assert.ok(el, "the render model carries the chart");
-    return paintChartSvg(el, chartContextOf(model, -1));
+    return paintChartSvg(el, chartContextOf(model, -1)).replace(/\bchart-(title|desc)-\d+\b/g, "chart-$1-0");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
