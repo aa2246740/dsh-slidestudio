@@ -1,4 +1,14 @@
-import { loadProject, projectManifestName, type PptdProject } from "@open-slidestudio/pptd-v2";
+import fs from "node:fs";
+import path from "node:path";
+import { loadProject, PptdError, type PptdProject } from "@open-slidestudio/pptd-v2";
+
+export class ObservationConflict extends Error {}
+
+export function assertObservationRoot(root: string, observation: { readonly root: string }): void {
+  if (path.resolve(root) !== path.resolve(observation.root)) {
+    throw new ObservationConflict("observation belongs to another project root");
+  }
+}
 
 export type LoadedProjectSnapshot =
   | { readonly kind: "missing" }
@@ -18,10 +28,11 @@ export function isLoadedProjectSnapshot(value: ProjectOrSnapshot | undefined): v
 
 /** Loads a project manifest and pages at most once, distinguishing missing vs unreadable decks. */
 export function loadProjectSnapshot(root: string): LoadedProjectSnapshot {
-  if (!projectManifestName(root)) return { kind: "missing" };
   try {
     return { kind: "loaded", project: loadProject(root) };
   } catch (error) {
+    if (error instanceof PptdError && error.message.startsWith("no .pptd under ")) return { kind: "missing" };
+    if (!fs.existsSync(root)) return { kind: "missing" };
     return { kind: "unreadable", error };
   }
 }

@@ -22,11 +22,12 @@ export type {
 export { projectExecution, type ProjectExecutionInput } from "./execution.js";
 export { inspectProjectExecution, type ProjectExecutionObservationInput } from "./execution-observation.js";
 export {
+  assertObservation,
   observeProjectSnapshot,
   type ObserveProjectSnapshotOptions,
   type ProjectObservationSnapshot,
 } from "./observation-snapshot.js";
-export { loadProjectSnapshot, type LoadedProjectSnapshot } from "./domain/project-snapshot.js";
+export { ObservationConflict, loadProjectSnapshot, type LoadedProjectSnapshot } from "./domain/project-snapshot.js";
 export { parseCanonicalPagePlan, TODO_EXHIBIT_KINDS, type CanonicalPlanPage } from "./domain/page-plan.js";
 export {
   canonicalPageId,

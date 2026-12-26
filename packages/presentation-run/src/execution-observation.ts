@@ -4,7 +4,8 @@ import { projectExecution, type ProjectExecutionInput } from "./execution.js";
 import { readRunLedger, inspectRunLedger } from "./domain/run-ledger.js";
 import { resolveProjectPageIdentities } from "./domain/page-identity.js";
 import { loadProjectSnapshot } from "./domain/project-snapshot.js";
-import type { ProjectObservationSnapshot } from "./observation-snapshot.js";
+import { ObservationConflict } from "./domain/project-snapshot.js";
+import { assertObservation, type ProjectObservationSnapshot } from "./observation-snapshot.js";
 
 export type ProjectExecutionObservationInput = Omit<ProjectExecutionInput, "identity" | "inspection"> & {
   readonly root: string;
@@ -15,10 +16,14 @@ export type ProjectExecutionObservationInput = Omit<ProjectExecutionInput, "iden
 /** IO boundary. Delivery is never inferred from an arbitrary existing export report. */
 export function inspectProjectExecution(input: ProjectExecutionObservationInput) {
   if (input.observation) {
-    const ledger = input.ledger ?? input.observation.ledger;
+    assertObservation(input.root, input.observation, input.contextEpochId);
+    if (input.ledger && input.ledger !== input.observation.ledger)
+      throw new ObservationConflict("incompatible observation ledger");
+    const { ledger, capability } = input.observation;
     return projectExecution({
       ...input,
       ledger,
+      capability,
       identity: input.observation.identity,
       inspection: input.observation.inspection,
     });
@@ -33,7 +38,7 @@ export function inspectProjectExecution(input: ProjectExecutionObservationInput)
         projectSnapshot.kind === "loaded"
           ? resolveProjectPageIdentities(projectSnapshot.project)
           : resolveProjectPageIdentities(input.root),
-      inspection: inspectRunLedger(input.root, input.contextEpochId, process.env, ledger, {
+      inspection: inspectRunLedger(input.root, input.contextEpochId, process.env, ledger ?? null, {
         projectSnapshot,
         capability: input.capability,
       }),

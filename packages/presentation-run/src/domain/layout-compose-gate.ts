@@ -2,7 +2,7 @@ import { layoutReferenceIssues, type PptdProject } from "@open-slidestudio/pptd-
 import { persistPageKey } from "./page-identity.js";
 import { renderedLayoutBlocksCompose } from "./layout-qa.js";
 import { rasterGateKey, type LedgerFactIndex } from "./ledger-fact-index.js";
-import type { PageEvidenceStatus, RasterFact, RunLedgerV1 } from "./run-ledger.js";
+import type { PageEvidenceStatus } from "./run-ledger.js";
 
 /**
  * Compose blockers for masters and layouts (masters-layouts §3.20). A layout edit makes the pages
@@ -12,29 +12,17 @@ import type { PageEvidenceStatus, RasterFact, RunLedgerV1 } from "./run-ledger.j
 
 /** The rendered-layout blocker of each page whose current raster is not stale. */
 export function renderedLayoutBlockers(
-  ledger: RunLedgerV1,
   pages: readonly PageEvidenceStatus[],
   currentRenderedLayoutRequired: boolean,
   layoutGateVersion: string,
-  factIndex?: LedgerFactIndex,
+  factIndex: LedgerFactIndex,
 ): string[] {
   const blockers: string[] = [];
   for (const page of pages) {
     if (page.chromeStale) continue;
-    const raster = factIndex
-      ? factIndex.latestRasterByPageRevGate.get(
-          rasterGateKey(page.pageId, page.revision, page.pageSha256, layoutGateVersion),
-        )
-      : [...ledger.facts]
-          .reverse()
-          .find(
-            (fact): fact is RasterFact =>
-              fact.type === "page.raster-committed" &&
-              fact.pageId === page.pageId &&
-              fact.revision === page.revision &&
-              fact.pageSha256 === page.pageSha256 &&
-              fact.layoutGateVersion === layoutGateVersion,
-          );
+    const raster = factIndex.latestRasterByPageRevGate.get(
+      rasterGateKey(page.pageId, page.revision, page.pageSha256, layoutGateVersion),
+    );
     const layout = raster?.layoutStatus ?? "missing";
     if (renderedLayoutBlocksCompose(layout, currentRenderedLayoutRequired)) {
       const codes = (raster?.layoutIssues ?? [])
@@ -49,27 +37,14 @@ export function renderedLayoutBlockers(
   return blockers;
 }
 
-function hasLayoutRevision(
-  ledger: RunLedgerV1,
-  scope: "master" | "layout",
-  layoutId: string,
-  factIndex?: LedgerFactIndex,
-): boolean {
-  if (factIndex) return factIndex.layoutRevisions.has(`${scope}:${layoutId}`);
-  return ledger.facts.some(
-    (fact) => fact.type === "layout.revision-committed" && fact.scope === scope && fact.layoutId === layoutId,
-  );
-}
-
 /**
  * Unresolved layoutIds, layouts and referenced masters with no agent or editor revision, and pages
  * whose chrome changed since their last render. A page with an unresolved layout reports only that.
  */
 export function layoutComposeBlockers(
   project: PptdProject | undefined,
-  ledger: RunLedgerV1,
   pages: readonly PageEvidenceStatus[],
-  factIndex?: LedgerFactIndex,
+  factIndex: LedgerFactIndex,
 ): string[] {
   if (!project) return [];
   const blockers: string[] = [];
@@ -82,7 +57,7 @@ export function layoutComposeBlockers(
     blockers.push(`${pageId}: ${issue.detail}`);
   }
   for (const layout of project.presentation.layouts ?? []) {
-    if (!hasLayoutRevision(ledger, "layout", layout.id, factIndex)) {
+    if (!factIndex.layoutRevisions.has(`layout:${layout.id}`)) {
       blockers.push(`版式「${layout.name}」还没有定义记录，请先定义该版式后再合成`);
     }
   }
@@ -91,7 +66,7 @@ export function layoutComposeBlockers(
     (project.presentation.layouts ?? []).flatMap((layout) => (layout.masterId === undefined ? [] : [layout.masterId])),
   );
   for (const master of project.presentation.masters ?? []) {
-    if (referencedMasters.has(master.id) && !hasLayoutRevision(ledger, "master", master.id, factIndex)) {
+    if (referencedMasters.has(master.id) && !factIndex.layoutRevisions.has(`master:${master.id}`)) {
       blockers.push(`母版「${master.name}」还没有定义记录，请先定义该母版后再合成`);
     }
   }

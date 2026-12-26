@@ -141,6 +141,7 @@ export {
   loadProjectCover,
   saveProject,
   withProjectWriteLock,
+  ProjectLockTimeout,
   createEmptyProject,
   titleOnlyCoverPage,
   listComposedPage,

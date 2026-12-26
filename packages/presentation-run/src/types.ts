@@ -239,6 +239,9 @@ export type PresentationRun = {
   open(input: OpenRunInput): Promise<RunHandle>;
   execute(command: PresentationCommand, context: CommandContext): Promise<CommandReceipt>;
   inspect(runId: RunId, observation?: ProjectObservationSnapshot): Promise<RunInspection>;
-  hydrate(projectRoot: string): RunHandle | undefined;
+  hydrate(
+    projectRoot: string,
+    poll?: { sessionId: string },
+  ): (RunHandle & { readonly observation?: ProjectObservationSnapshot }) | undefined;
   epochFor(sessionId: string): string;
 };

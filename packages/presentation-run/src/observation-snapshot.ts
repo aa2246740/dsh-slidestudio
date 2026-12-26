@@ -1,27 +1,49 @@
 import fs from "node:fs";
 import path from "node:path";
-import { withProjectWriteLock, type PptdProject } from "@open-slidestudio/pptd-v2";
+import { ProjectLockTimeout, withProjectWriteLock, type PptdProject } from "@open-slidestudio/pptd-v2";
 import { inspectProjectCapabilities } from "./capabilities.js";
 import { resolveProjectPageIdentities, type ProjectIdentityResolution } from "./domain/page-identity.js";
-import { loadProjectSnapshot, type LoadedProjectSnapshot } from "./domain/project-snapshot.js";
-import { inspectRunLedger, readRunLedger, type RunLedgerInspection, type RunLedgerV1 } from "./domain/run-ledger.js";
-import type { CapabilitySnapshot } from "./types.js";
+import {
+  assertObservationRoot,
+  loadProjectSnapshot,
+  ObservationConflict,
+  type LoadedProjectSnapshot,
+} from "./domain/project-snapshot.js";
+import {
+  ensureRunLedgerExecutionPolicy,
+  inspectRunLedger,
+  readRunLedger,
+  type RunLedgerInspection,
+  type RunLedgerV1,
+} from "./domain/run-ledger.js";
+import { readVerifiedDelivery } from "./export-deck.js";
+import type { CapabilitySnapshot, ExecutionDelivery } from "./types.js";
 
 export type ProjectObservationSnapshot = Readonly<{
   root: string;
-  projectSnapshot: LoadedProjectSnapshot;
   project: PptdProject | undefined;
   ledger: RunLedgerV1 | undefined;
   identity: ProjectIdentityResolution;
   capability: CapabilitySnapshot;
   inspection: RunLedgerInspection;
+  verifiedDelivery: ExecutionDelivery | null;
 }>;
 
 export type ObserveProjectSnapshotOptions = Readonly<{
   contextEpochId?: string;
   env?: NodeJS.ProcessEnv;
   capability?: CapabilitySnapshot;
+  executionPolicy?: RunLedgerV1["sourcePack"]["executionPolicy"];
+  timeoutMs?: number;
 }>;
+
+export function assertObservation(root: string, observation: ProjectObservationSnapshot, contextEpochId?: string) {
+  assertObservationRoot(root, observation);
+  const { inspection } = observation;
+  if (inspection.initialized && contextEpochId !== undefined && (inspection.contextEpochId ?? "") !== contextEpochId) {
+    throw new ObservationConflict("observation belongs to another context epoch");
+  }
+}
 
 function identityFromSnapshot(root: string, snapshot: LoadedProjectSnapshot): ProjectIdentityResolution {
   if (snapshot.kind === "loaded") return resolveProjectPageIdentities(snapshot.project);
@@ -32,42 +54,51 @@ function identityFromSnapshot(root: string, snapshot: LoadedProjectSnapshot): Pr
     };
   }
   const abs = path.resolve(root);
-  const isDir = fs.existsSync(abs) && fs.statSync(abs).isDirectory();
+  const isDir = fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory();
   return {
     kind: "unreadable",
     detail: isDir ? `no .pptd under ${abs}` : `manifest must be a .pptd file: ${abs}`,
   };
 }
 
-/**
- * Loads the project, reads `run-ledger.v1.json`, resolves page identities, and
- * runs `inspectRunLedger` once under `withProjectWriteLock` when `root` exists.
- * Missing roots are never created as a side effect of observation.
- */
 export function observeProjectSnapshot(
   root: string,
   options: ObserveProjectSnapshotOptions = {},
 ): ProjectObservationSnapshot {
   const env = options.env ?? process.env;
+  let entered = false;
   const observe = (): ProjectObservationSnapshot => {
+    entered = true;
+    const ledger = options.executionPolicy
+      ? ensureRunLedgerExecutionPolicy(root, options.executionPolicy)
+      : readRunLedger(root);
     const projectSnapshot = loadProjectSnapshot(root);
-    const project = projectSnapshot.kind === "loaded" ? projectSnapshot.project : undefined;
-    const ledger = readRunLedger(root);
     const capability = options.capability ?? inspectProjectCapabilities(root, env);
-    const identity = identityFromSnapshot(root, projectSnapshot);
-    const inspection = inspectRunLedger(root, options.contextEpochId, env, ledger, {
+    const inspection = inspectRunLedger(root, options.contextEpochId, env, ledger ?? null, {
       projectSnapshot,
       capability,
     });
     return {
       root,
-      projectSnapshot,
-      project,
+      project: projectSnapshot.kind === "loaded" ? projectSnapshot.project : undefined,
       ledger,
-      identity,
+      identity: identityFromSnapshot(root, projectSnapshot),
       capability,
       inspection,
+      verifiedDelivery: readVerifiedDelivery(root, ledger ?? null),
     };
   };
-  return fs.existsSync(root) && fs.statSync(root).isDirectory() ? withProjectWriteLock(root, observe) : observe();
+  if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) return observe();
+  try {
+    return withProjectWriteLock(root, observe, { existingOnly: true, timeoutMs: options.timeoutMs });
+  } catch (error) {
+    // A read-only mount cannot create a lock. Never retry errors from inside the observation.
+    if (entered || !["EACCES", "EROFS", "EPERM", "ENOENT"].includes((error as NodeJS.ErrnoException).code ?? ""))
+      throw error;
+    const lock = path.join(root, ".pptd-write.lock");
+    if (fs.existsSync(lock)) throw new ProjectLockTimeout("project is being written");
+    const result = observe();
+    if (fs.existsSync(lock)) throw new ProjectLockTimeout("project is being written");
+    return result;
+  }
 }

@@ -28,25 +28,31 @@ export type LedgerFactIndex = Readonly<{
 }>;
 
 export function referenceChunkKey(sourceId: string, fileSha256: string, chunkIndex: number): string {
-  return `${sourceId}\0${fileSha256}\0${chunkIndex}`;
+  return JSON.stringify([sourceId, fileSha256, chunkIndex]);
 }
 
 export function pageRevisionKey(revision: number, pageSha256: string): string {
-  return `${revision}\0${pageSha256}`;
+  return JSON.stringify([revision, pageSha256]);
 }
 
-export function rasterGateKey(pageId: string, revision: number, pageSha256: string, layoutGateVersion: string): string {
-  return `${pageId}\0${revision}\0${pageSha256}\0${layoutGateVersion}`;
+export function rasterGateKey(
+  pageId: string,
+  revision: number,
+  pageSha256: string,
+  layoutGateVersion: string | undefined,
+): string {
+  return JSON.stringify([pageId, revision, pageSha256, layoutGateVersion]);
 }
 
 export function rasterShaKey(pageId: string, revision: number, pageSha256: string, rasterSha256: string): string {
-  return `${pageId}\0${revision}\0${pageSha256}\0${rasterSha256}`;
+  return JSON.stringify([pageId, revision, pageSha256, rasterSha256]);
 }
 
 function indexTodoPlan(todo: TodoFact | undefined): ReadonlyMap<string, CanonicalPlanPage> | undefined {
-  if (!todo?.pagePlan) return undefined;
+  if (!Array.isArray(todo?.pagePlan)) return undefined;
   const map = new Map<string, CanonicalPlanPage>();
   for (const item of todo.pagePlan) {
+    if (typeof item?.pageId !== "string") continue;
     const key = persistPageKey(item.pageId);
     if (!map.has(key)) map.set(key, item);
   }
@@ -60,7 +66,7 @@ function exhibitContractKeyFromPlan(
 ): string {
   const item = planByPageId?.get(pageId);
   // Historical id-only plans cannot prove exhibit equality across replanning.
-  if (!item?.exhibits) return `legacy:${todo?.todoSha256 ?? "unplanned"}`;
+  if (!Array.isArray(item?.exhibits)) return `legacy:${todo?.todoSha256 ?? "unplanned"}`;
   return JSON.stringify([...new Set(item.exhibits.length ? item.exhibits : ["none"])].sort());
 }
 
@@ -152,7 +158,7 @@ export function indexLedgerFacts(ledger: RunLedgerV1): LedgerFactIndex {
         break;
       case "page.raster-committed":
         latestRasterByPageRevGate.set(
-          rasterGateKey(fact.pageId, fact.revision, fact.pageSha256, fact.layoutGateVersion ?? ""),
+          rasterGateKey(fact.pageId, fact.revision, fact.pageSha256, fact.layoutGateVersion),
           fact,
         );
         latestRasterByPageRevSha.set(
@@ -179,7 +185,7 @@ export function indexLedgerFacts(ledger: RunLedgerV1): LedgerFactIndex {
         layoutRevisions.add(`${fact.scope}:${fact.layoutId}`);
         break;
       case "web-search.executed":
-        if (fact.ok) hasSuccessfulWebSearch = true;
+        if (fact.ok === true) hasSuccessfulWebSearch = true;
         break;
       default:
         break;

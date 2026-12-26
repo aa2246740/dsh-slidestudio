@@ -1,17 +1,25 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
-import { createEmptyProject, saveProject } from "@open-slidestudio/pptd-v2";
+import { describe, it, type TestContext } from "node:test";
+import { calculateMaterialFingerprint, createEmptyProject, loadProject, saveProject } from "@open-slidestudio/pptd-v2";
 import {
   createPresentationRun,
   ensureRunLedger,
   inspectProjectCapabilities,
   inspectProjectExecution,
-  pageRevisionSha256,
+  currentVisualReviewsMissing,
+  inspectGenerationActivitySnapshot,
+  observeProjectSnapshot,
+  persistPresentationRunProvider,
+  readRunLedger,
+  type RunInspection,
+  type ExecutionProjection,
   readVerifiedDelivery,
+  recordExportSucceeded,
   recordPageRevision,
   recordTodo,
 } from "@open-slidestudio/presentation-run";
@@ -83,7 +91,7 @@ function makeBoundSession(pageCount = 6) {
   recordTodo(root, ctx, plan);
   for (const loaded of project.pages) {
     const pageId = path.basename(loaded.path, ".page");
-    recordPageRevision(root, ctx, pageId, pageRevisionSha256(loaded.page, pageId));
+    recordPageRevision(root, ctx, pageId, loaded.page);
   }
 
   const presentation = createPresentationRun();
@@ -134,6 +142,21 @@ function pollState(
   });
 }
 
+async function openSession(t: TestContext) {
+  const test = makeBoundSession(2);
+  const { workspaceRoot, presentation, root, sessionId, binding } = test;
+  t.after(() => fs.rmSync(workspaceRoot, { recursive: true, force: true }));
+  await presentation.open({
+    projectRoot: root,
+    sessionId,
+    brief: "Poll Snapshot Deck",
+    editorBaseUrl: "http://127.0.0.1:55200",
+    provider: binding.provider,
+    design: binding.design,
+  });
+  return test;
+}
+
 describe("GET /slides/state/:sessionId shared snapshot regression", () => {
   it("loads project at most once, inspects ledger at most once, and writes zero ledger files per poll", async () => {
     const { workspaceRoot, root, sessionId, store, presentation, runtime, binding } = makeBoundSession(6);
@@ -148,6 +171,7 @@ describe("GET /slides/state/:sessionId shared snapshot regression", () => {
       });
 
       let manifestReads = 0;
+      let ledgerReads = 0;
       const pageReads = new Map<string, number>();
       let ledgerLockOpens = 0;
       let ledgerWrites = 0;
@@ -168,6 +192,7 @@ describe("GET /slides/state/:sessionId shared snapshot regression", () => {
 
       fs.readFileSync = ((...args: Parameters<typeof fs.readFileSync>) => {
         const target = String(args[0]);
+        if (target.endsWith("run-ledger.v1.json")) ledgerReads += 1;
         if (target.endsWith("deck.pptd")) manifestReads += 1;
         if (target.endsWith(".page")) {
           const base = path.basename(target);
@@ -202,6 +227,7 @@ describe("GET /slides/state/:sessionId shared snapshot regression", () => {
       }
 
       assert.equal(response.status, 200);
+      assert.equal(ledgerReads, 1, "hydrate, inspection and delivery must share one ledger");
       assert.equal(manifestReads, 1, `expected at most 1 loadProject (deck.pptd read), got ${manifestReads}`);
       assert.equal(pageReads.size, 6, "expected each of the 6 pages to be read once");
       for (const [file, count] of pageReads.entries()) {
@@ -230,6 +256,208 @@ describe("GET /slides/state/:sessionId shared snapshot regression", () => {
       assert.deepEqual(response.body.execution, JSON.parse(JSON.stringify(standaloneExecution)));
     } finally {
       fs.rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("shares a fresh session epoch and disk contents across each poll", async (t) => {
+    const { root, sessionId, runtime, presentation, store } = await openSession(t);
+    const ledgerPath = path.join(root, "_agent/run-ledger.v1.json");
+    const ledger = JSON.parse(fs.readFileSync(ledgerPath, "utf8"));
+    ledger.sourcePack.requirements = [
+      { sourceId: "guide", fileSha256: "guide-hash", chunkIndexes: [0], reason: "skill" },
+    ];
+    ledger.facts.push({
+      type: "reference.chunk-returned",
+      sourceId: "guide",
+      fileSha256: "guide-hash",
+      chunkIndex: 0,
+      contextEpochId: presentation.epochFor(sessionId),
+      chunkSha256: "chunk",
+      factId: "read",
+      at: ledger.updatedAt,
+    });
+    fs.writeFileSync(ledgerPath, JSON.stringify(ledger));
+    const mtime = fs.statSync(ledgerPath).mtimeMs;
+    const before = await pollState(runtime, sessionId);
+    assert.equal((before.body.inspection as RunInspection).ledger.referencesComplete, true);
+    const old = observeProjectSnapshot(root, { contextEpochId: presentation.epochFor(sessionId) });
+    const provider = { providerId: "offline", modelId: "new" };
+    assert.equal(persistPresentationRunProvider(root, provider), true);
+    store.updateProvider(sessionId, provider);
+    const epoch = presentation.epochFor(sessionId);
+    assert.notEqual(old.inspection.contextEpochId, epoch);
+    const project = loadProject(root);
+    project.presentation.title = "Changed on disk";
+    saveProject(project);
+    const after = await pollState(runtime, sessionId);
+    assert.equal(after.status, 200);
+    const inspection = after.body.inspection as RunInspection;
+    assert.equal(inspection.title, "Changed on disk");
+    assert.equal(inspection.ledger.contextEpochId, epoch);
+    assert.equal(inspection.ledger.referencesComplete, false);
+    for (const execution of [inspection.execution, after.body.execution as ExecutionProjection]) {
+      assert.ok(execution?.blockers.some((b) => b.code === "missing_references"));
+    }
+    assert.equal(fs.statSync(ledgerPath).mtimeMs, mtime);
+    assert.equal((await presentation.inspect(sessionId)).ledger.contextEpochId, epoch);
+    await assert.rejects(presentation.inspect(sessionId, old), /epoch/);
+    assert.throws(
+      () => inspectProjectExecution({ root, contextEpochId: epoch, observation: old, capability: old.capability }),
+      /epoch/,
+    );
+  });
+
+  it("refuses snapshots from another project and incompatible ledger overrides", async (t) => {
+    const first = await openSession(t);
+    const second = await openSession(t);
+    const other = observeProjectSnapshot(second.root);
+    const { root, sessionId, presentation, store } = first;
+    await assert.rejects(presentation.inspect(sessionId, other), /root/);
+    assert.throws(() => store.inspect(sessionId, other), /root/);
+    assert.throws(() => inspectGenerationActivitySnapshot(root, other), /root/);
+    assert.throws(() => currentVisualReviewsMissing(root, 2, process.env, other), /root/);
+    const input = { root, observation: other, capability: other.capability };
+    assert.throws(() => inspectProjectExecution(input), /root/);
+    assert.throws(
+      () => inspectProjectExecution({ ...input, root: second.root, ledger: readRunLedger(root) }),
+      /ledger/,
+    );
+  });
+
+  it("verifies an export receipt once per poll and rechecks its artifact on the next one", async (t) => {
+    const { root, runtime, presentation, sessionId } = await openSession(t);
+    const artifactPath = "_agent/test.pptx";
+    const reportPath = "_agent/test-report.json";
+    const artifact = "receipt fixture";
+    const report = JSON.stringify({ ok: true, bytes: artifact.length, slideCount: 2 });
+    const digest = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
+    fs.writeFileSync(path.join(root, artifactPath), artifact);
+    fs.writeFileSync(path.join(root, reportPath), report);
+    recordExportSucceeded(
+      root,
+      { commandId: "export", contextEpochId: presentation.epochFor(sessionId) },
+      {
+        commandId: "export",
+        producer: "agent-tool",
+        slideCount: 2,
+        artifactPath,
+        artifactBytes: artifact.length,
+        artifactSha256: digest(artifact),
+        reportPath,
+        reportSha256: digest(report),
+        materialFingerprint: calculateMaterialFingerprint(root),
+      },
+    );
+    let reads = 0;
+    const read = fs.readFileSync;
+    fs.readFileSync = ((...args: Parameters<typeof fs.readFileSync>) => {
+      if (args[0] === path.join(root, artifactPath)) reads++;
+      return read(...args);
+    }) as typeof fs.readFileSync;
+    try {
+      const first = await pollState(runtime, sessionId);
+      assert.equal((first.body.inspection as RunInspection).exported, true);
+      assert.equal(reads, 1);
+      fs.writeFileSync(path.join(root, artifactPath), "changed");
+      const second = await pollState(runtime, sessionId);
+      assert.equal((second.body.inspection as RunInspection).exported, false);
+      assert.equal(reads, 2);
+    } finally {
+      fs.readFileSync = read;
+    }
+  });
+
+  it("rejects mismatched bindings without writing to the other project", async (t) => {
+    const { root, runtime, sessionId } = await openSession(t);
+    const other = await openSession(t);
+    const bindingPath = path.join(root, "_agent/presentation-run.v1.json");
+    const otherPath = path.join(other.root, "_agent/presentation-run.v1.json");
+    const original = fs.readFileSync(otherPath, "utf8");
+    const binding = JSON.parse(fs.readFileSync(bindingPath, "utf8"));
+    fs.writeFileSync(bindingPath, JSON.stringify({ ...binding, projectRoot: other.root }));
+    const response = await pollState(runtime, sessionId);
+    assert.equal(response.status, 409);
+    assert.equal(fs.readFileSync(otherPath, "utf8"), original);
+  });
+
+  it("quarantines a corrupt ledger exactly once, without reviving stale inspection data", async (t) => {
+    const { root, runtime, sessionId } = await openSession(t);
+    const dir = path.join(root, "_agent");
+    const file = path.join(dir, "run-ledger.v1.json");
+    fs.writeFileSync(file, "{bad");
+    for (let i = 0; i < 2; i++) {
+      const response = await pollState(runtime, sessionId);
+      assert.equal(response.status, 200);
+      assert.equal((response.body.inspection as RunInspection).ledger.initialized, false);
+      assert.deepEqual(response.body.phase, { kind: "awaiting-project" });
+    }
+    assert.equal(fs.existsSync(file), false);
+    assert.equal(fs.readdirSync(dir).filter((name) => name.startsWith("run-ledger.v1.json.corrupt-")).length, 1);
+  });
+
+  it("rejects conflicting execution policy without changing the ledger", async (t) => {
+    const { root, runtime, sessionId } = await openSession(t);
+    const file = path.join(root, "_agent/run-ledger.v1.json");
+    const ledger = JSON.parse(fs.readFileSync(file, "utf8"));
+    ledger.sourcePack.executionPolicy.structuralReviewRequired = false;
+    const data = JSON.stringify(ledger);
+    fs.writeFileSync(file, data);
+    const response = await pollState(runtime, sessionId);
+    assert.equal(response.status, 409);
+    assert.match(String(response.body.error), /execution policy changed/);
+    assert.equal(fs.readFileSync(file, "utf8"), data);
+  });
+
+  it("does not recreate missing roots or bypass a denied ACL", async (t) => {
+    const { root, runtime, sessionId } = await openSession(t);
+    fs.rmSync(root, { recursive: true, force: true });
+    const response = await pollState(runtime, sessionId);
+    assert.equal(response.status, 403);
+    assert.equal(observeProjectSnapshot(root).identity.kind, "unreadable");
+    assert.equal(fs.existsSync(root), false);
+  });
+
+  it("does not use a cached binding after its file disappears", async (t) => {
+    const { root, runtime, sessionId } = await openSession(t);
+    fs.unlinkSync(path.join(root, "_agent/presentation-run.v1.json"));
+    const response = await pollState(runtime, sessionId);
+    assert.equal(response.status, 200);
+    assert.equal(response.body.inspection, undefined);
+    assert.equal((response.body.project as { pageCount: number }).pageCount, 2);
+  });
+
+  it("can read a read-only deck and recover a stale lock", async (t) => {
+    const { root, runtime, sessionId } = await openSession(t);
+    const lock = path.join(root, ".pptd-write.lock");
+    fs.mkdirSync(lock);
+    fs.writeFileSync(path.join(lock, "owner.json"), JSON.stringify({ pid: -1 }));
+    assert.equal((await pollState(runtime, sessionId)).status, 200);
+    assert.equal(fs.existsSync(lock), false);
+    fs.chmodSync(root, 0o555);
+    try {
+      const response = await pollState(runtime, sessionId);
+      assert.equal(response.status, 200);
+      assert.equal((response.body.inspection as RunInspection).pageCount, 2);
+    } finally {
+      fs.chmodSync(root, 0o755);
+    }
+  });
+
+  it("yields to a live writer and returns a retryable failure rather than reading a partial save", async (t) => {
+    const { root, runtime, sessionId } = await openSession(t);
+    const lock = path.join(root, ".pptd-write.lock");
+    fs.mkdirSync(lock);
+    fs.writeFileSync(path.join(lock, "owner.json"), JSON.stringify({ pid: process.pid }));
+    const response = await pollState(runtime, sessionId);
+    assert.equal(response.status, 503);
+    assert.equal(response.body.inspection, undefined);
+    assert.ok(fs.existsSync(lock));
+    const release = setTimeout(() => fs.rmSync(lock, { recursive: true }), 10);
+    try {
+      assert.equal((await pollState(runtime, sessionId)).status, 200);
+      assert.equal(fs.existsSync(lock), false);
+    } finally {
+      clearTimeout(release);
     }
   });
 

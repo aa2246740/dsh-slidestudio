@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createEmptyProject, loadProject } from "@open-slidestudio/pptd-v2";
 import {
+  assertObservation,
   readRunLedger,
   inspectRunLedger,
   stableSha256,
@@ -254,11 +255,12 @@ export class SliceSessionStore {
       };
     }
     const root = this.resolveRoot(binding);
+    if (observation) assertObservation(root, observation);
     let title = "";
     let pageCount = 0;
     let deckSha256 = "";
     let loadedProject = observation?.project;
-    if (binding.attached || fs.existsSync(path.join(root, "deck.pptd"))) {
+    if (observation || binding.attached || fs.existsSync(path.join(root, "deck.pptd"))) {
       try {
         const project = observation ? observation.project : loadProject(root);
         loadedProject = project;
@@ -389,10 +391,7 @@ function resolveDerivedPhaseState(
   loadedProject?: ProjectObservationSnapshot["project"],
 ) {
   const composed = observation ? observation.inspection.composed : inspectRunLedger(root).composed;
-  const project = observation ? observation.project : loadedProject;
-  const lastLoaded = fs.existsSync(path.join(root, "deck.pptd"))
-    ? (observation ? project : (project ?? loadProject(root)))?.pages.at(-1)
-    : undefined;
+  const lastLoaded = (observation ? observation.project : loadedProject)?.pages.at(-1);
   return { composed, lastLoaded };
 }
 

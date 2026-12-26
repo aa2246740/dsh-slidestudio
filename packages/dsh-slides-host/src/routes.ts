@@ -18,14 +18,8 @@ import {
 } from "./assistant-conversation.js";
 import path from "node:path";
 import { userTurnMessage, type SlidesSessionHandle } from "./session-handle.js";
-import {
-  inspectProjectCapabilities,
-  inspectProjectExecution,
-  observeProjectSnapshot,
-  readVerifiedDelivery,
-  type PresentationRun,
-  type ProjectObservationSnapshot,
-} from "@open-slidestudio/presentation-run";
+import type { PresentationRun } from "@open-slidestudio/presentation-run";
+import { canResumeGeneration, handleStatePoll } from "./state-poll.js";
 import { attachmentsStoreDir, MaterialVerificationError, verifySessionMaterials } from "@open-slidestudio/slides-tools";
 import { pickRequestedRasterFile, SliceSessionStore } from "./slice-session.js";
 import { connectionState, deleteHomeKey, saveHomeKey, slidesProviders } from "./providers.js";
@@ -34,16 +28,14 @@ import { loadProject } from "@open-slidestudio/pptd-v2";
 import { editorOrigin as defaultEditorOrigin, proxyToEditor, shouldProxyToEditor } from "./product-proxy.js";
 import { isForbiddenGenerateRoute, type SlidesLlmModel } from "./args.js";
 import { removeLocalProviderProfile, upsertLocalProviderProfile, type RuntimeModelCatalog } from "./local-models.js";
-import { clearRateLimitWait, isUnrecoverableFault, readAgentError, readRateLimitWait } from "./agent-fault.js";
+import { clearRateLimitWait, readAgentError } from "./agent-fault.js";
 import { recordAcceptedTurnAttachments, resolveEditorEditFollowupOptions } from "./context-summary.js";
-import { hasActiveLiveTurn, markInterruptedTurn } from "./interruption.js";
 import {
   assertExpectedAttempt,
   authorizeEditorEdit,
   beginAttempt,
   parseExpectedAttemptId,
   parseModelSelection,
-  readAttempt,
   SessionTransitionConflict,
   withSessionTransition,
 } from "./session-transition.js";
@@ -116,69 +108,6 @@ export type SlidesHostRuntime = {
   switchModel(sessionId: string, model: SlidesLlmModel, provider?: string, reasoningEffort?: string): Promise<void>;
   resolveAttachments?: (attachmentIds: readonly string[]) => Promise<readonly EditorAttachment[]>;
 };
-
-/** The read endpoint and recovery transition use the same live projection. */
-function currentExecution(
-  runtime: SlidesHostRuntime,
-  binding: NonNullable<ReturnType<SliceSessionStore["bindingFor"]>>,
-  phase: string,
-  observation?: ProjectObservationSnapshot,
-) {
-  const root = runtime.store.resolveRoot(binding);
-  const wait = readRateLimitWait(root);
-  const fault = readAgentError(root);
-  return inspectProjectExecution({
-    root,
-    agentBusy: runtime.agentBusy(binding.dshSessionId) || hasActiveLiveTurn(root, binding.dshSessionId),
-    retryScheduled: Boolean(wait && wait.nextRetryAt > Date.now()),
-    capability: observation?.capability ?? inspectProjectCapabilities(root),
-    verifiedDelivery: readVerifiedDelivery(root),
-    currentAttemptId: readAttempt(root)?.attemptId ?? null,
-    observation,
-    terminalFault: fault
-      ? {
-          attemptId: fault.attemptId,
-          code: fault.code,
-          message: fault.detail,
-          phase,
-          recoverable: !isUnrecoverableFault(fault),
-        }
-      : undefined,
-    binding: { provider: binding.provider, design: binding.design },
-  });
-}
-
-async function handleStatePoll(runtime: SlidesHostRuntime, sessionId: string, res: ServerResponse): Promise<void> {
-  const binding = runtime.store.bindingFor(sessionId);
-  // A dead turn outlives its agent only on disk: when nothing is busy, a
-  // trace turn still open means the process that owned it is gone. Mark it
-  // interrupted before projecting so the reader sees paused, not thinking.
-  const boundRoot = binding ? runtime.store.resolveRoot(binding) : undefined;
-  const liveBusy = runtime.agentBusy(sessionId) || Boolean(boundRoot && hasActiveLiveTurn(boundRoot, sessionId));
-  if (boundRoot && !liveBusy) {
-    try {
-      markInterruptedTurn(boundRoot);
-    } catch {
-      /* best-effort: observation must never fail on a trace write */
-    }
-  }
-  if (binding) runtime.presentation.hydrate(boundRoot!);
-  const observation = boundRoot ? observeProjectSnapshot(boundRoot) : undefined;
-  const snap = runtime.store.inspect(sessionId, observation);
-  const inspection = binding ? await runtime.presentation.inspect(sessionId, observation) : undefined;
-  const attempt = boundRoot ? readAttempt(boundRoot) : undefined;
-  const execution = boundRoot && binding ? currentExecution(runtime, binding, snap.phase.kind, observation) : undefined;
-  sendJson(res, 200, {
-    ...snap,
-    questions: binding ? (runtime.questions?.list(sessionId) ?? []) : [],
-    agentStatus: liveBusy ? "busy" : "idle",
-    kernel: "dsh",
-    hostDirected: false,
-    inspection,
-    execution,
-    attemptId: attempt?.attemptId ?? null,
-  });
-}
 
 /** A batch id is a receipt only while the project file still holds it preparing. */
 function pendingCommentSubmissionId(root: string, authorizationId: string): string | undefined {
@@ -646,7 +575,7 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
     }
     const stateParams = match(pathname, "/slides/state/:sessionId");
     if (req.method === "GET" && stateParams) {
-      await handleStatePoll(runtime, stateParams.sessionId!, res);
+      await handleStatePoll(runtime, stateParams.sessionId!, res, principal);
       return;
     }
     const rasterParams = match(pathname, "/slides/raster/:sessionId/:pageId");
@@ -1014,11 +943,7 @@ export function handleSlidesRequest(runtime: SlidesHostRuntime, req: IncomingMes
           const root = bound ? runtime.store.resolveRoot(bound) : undefined;
           if (root) assertExpectedAttempt(root, expectedAttemptId);
           if (body.resumeGeneration === true) {
-            const current = bound ? runtime.store.inspect(sessionId) : undefined;
-            const resumable =
-              current &&
-              (["paused", "failed"].includes(current.phase.kind) ||
-                (bound && currentExecution(runtime, bound, current.phase.kind).recovery.kind === "continue"));
+            const resumable = bound && canResumeGeneration(runtime, bound);
             if (runtime.agentBusy(sessionId) || !resumable) {
               throw new SessionTransitionConflict(
                 "generation_resume_conflict",

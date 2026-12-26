@@ -27,7 +27,6 @@ import {
   type TodoFact,
   type VisualReviewFact,
 } from "./run-ledger.js";
-import { pageRevisionSha256 } from "./hashing.js";
 import { loadProjectSnapshot } from "./project-snapshot.js";
 
 function makeTempProject(pageCount = 2) {
@@ -294,17 +293,7 @@ describe("run-ledger write-on-change and snapshot indexing", () => {
       recordTodo(root, ctx, plan);
       const revFacts: PageRevisionFact[] = project.pages.map((loaded) => {
         const pageId = path.basename(loaded.path, ".page");
-        const sha = pageRevisionSha256(loaded.page, pageId);
-        recordPageRevision(root, ctx, pageId, sha);
-        return {
-          type: "page.revision-committed",
-          factId: `rev:${pageId}`,
-          at: "2026-01-01T00:00:00.000Z",
-          contextEpochId: "epoch-1",
-          pageId,
-          revision: 1,
-          pageSha256: sha,
-        };
+        return recordPageRevision(root, ctx, pageId, loaded.page);
       });
 
       const [p1, p2, p3, p4] = revFacts as [PageRevisionFact, PageRevisionFact, PageRevisionFact, PageRevisionFact];
@@ -373,8 +362,88 @@ describe("run-ledger write-on-change and snapshot indexing", () => {
       assert.equal(actual.find((p) => p.pageId === p4.pageId)?.visualReview, "missing");
 
       const standalone = inspectRunLedger(root);
+      assert.equal(standalone.structuralReview, "pass");
+      assert.equal(standalone.pages.find((p) => p.pageId === p2.pageId)?.visualReview, "revise");
       const preloaded = inspectRunLedger(root, undefined, process.env, ledger, { project: loadProject(root) });
       assert.equal(JSON.stringify(preloaded), JSON.stringify(standalone));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves strict reference and revision types and legacy plans during indexing", () => {
+    const { root, project } = makeTempProject(1);
+    try {
+      const ledger = ensureRunLedger(root, {
+        manifestSha256: "m1",
+        requirementsId: "r1",
+        requirements: [{ sourceId: "guide", fileSha256: "file", chunkIndexes: [0], reason: "skill" }],
+      });
+      const ctx = { commandId: "cmd", contextEpochId: "epoch" };
+      const page = recordPageRevision(root, ctx, "cover", project.pages[0]!.page);
+      const reference = {
+        type: "reference.chunk-returned",
+        factId: "f",
+        at: ledger.createdAt,
+        contextEpochId: "epoch",
+        sourceId: "guide",
+        fileSha256: "file",
+        chunkIndex: 0,
+        chunkSha256: "hash",
+      };
+      const raster = makeRasterFact(page, "render", "r1");
+      const inspect = (...facts: unknown[]) => {
+        fs.writeFileSync(path.join(root, RUN_LEDGER_REL), JSON.stringify({ ...ledger, facts }));
+        return inspectRunLedger(root, "epoch");
+      };
+      assert.equal(inspect({ ...reference, chunkIndex: "0" }).referencesComplete, false);
+      assert.equal(inspect({ ...reference, contextEpochId: "earlier" }).referencesComplete, false);
+      assert.equal(inspect({ ...reference, type: "reference.chunk-prepared" }).referencesComplete, false);
+      assert.equal(inspect({ ...reference, type: "reference.epoch-carried" }).referencesComplete, true);
+      assert.equal(
+        inspect(reference, { ...reference, contextEpochId: "later", chunkSha256: "other" }).referencesComplete,
+        true,
+      );
+      assert.equal(inspect(page, { ...raster, revision: "1" }).pages[0]?.raster, false);
+      assert.equal(inspect(page, raster, { ...raster, layoutStatus: "fail" }).pages[0]?.layout, "fail");
+      const incomplete = { type: "todo.committed", pagePlan: [{ title: "legacy" }], itemCount: 1 };
+      assert.equal(inspect(incomplete).composeReady, false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("distinguishes missing, renamed and broken manifests without crediting a deleted page", () => {
+    const { root, project, plan } = makeTempProject(2);
+    try {
+      ensureRunLedger(root, { manifestSha256: "m", requirementsId: "r", requirements: [] });
+      const ctx = { commandId: "cmd", contextEpochId: "epoch" };
+      recordTodo(root, ctx, plan);
+      for (const loaded of project.pages)
+        recordPageRevision(root, ctx, path.basename(loaded.path, ".page"), loaded.page);
+      const file = path.join(root, "deck.pptd");
+      const renamed = path.join(root, "custom.pptd");
+      fs.renameSync(file, renamed);
+      assert.equal(loadProjectSnapshot(root).kind, "loaded");
+      fs.renameSync(renamed, file);
+      project.pages.pop();
+      saveProject(project);
+      const loaded = inspectRunLedger(root);
+      assert.deepEqual(
+        loaded.pages.map((page) => page.pageId),
+        ["cover"],
+      );
+      assert.ok(loaded.composeBlockers.includes("todo missing pages: slide-2"));
+      fs.unlinkSync(file);
+      const missing = inspectRunLedger(root);
+      assert.equal(missing.pages.length, 2);
+      assert.ok(missing.composeBlockers.includes("todo missing pages: cover,slide-2"));
+      assert.ok(!missing.composeBlockers.some((b) => b.startsWith("project unreadable:")));
+      fs.writeFileSync(file, "[bad");
+      const broken = inspectRunLedger(root);
+      assert.equal(broken.pages.length, 2);
+      assert.ok(broken.composeBlockers.includes("页面计划覆盖检查失败：无法读取磁盘文稿。"));
+      assert.ok(broken.composeBlockers.some((b) => b.startsWith("project unreadable:")));
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

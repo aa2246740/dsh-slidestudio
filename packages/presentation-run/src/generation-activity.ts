@@ -9,7 +9,7 @@ import { projectExecution } from "./execution.js";
 import { resolveProjectPageIdentities } from "./domain/page-identity.js";
 import { inspectProjectCapabilities } from "./capabilities.js";
 import type { ExecutionProjection } from "./types.js";
-import type { ProjectObservationSnapshot } from "./observation-snapshot.js";
+import { assertObservation, type ProjectObservationSnapshot } from "./observation-snapshot.js";
 import { readProduceTraceEvents } from "./generation-activity-trace.js";
 
 export { generationActivityEventsFromTraceRows, readProduceTraceEvents } from "./generation-activity-trace.js";
@@ -447,10 +447,7 @@ export function generationActivityFromLedger(
 }
 
 /** Reads only durable artifacts, so completed runs remain replayable after a server restart. */
-export function inspectGenerationActivity(
-  root: string,
-  observation?: Pick<ProjectObservationSnapshot, "ledger" | "inspection" | "identity" | "capability">,
-): GenerationActivity {
+export function inspectGenerationActivity(root: string, observation?: ProjectObservationSnapshot): GenerationActivity {
   return inspectGenerationActivitySnapshot(root, observation).activity;
 }
 
@@ -461,11 +458,13 @@ export function inspectGenerationActivity(
  */
 export function inspectGenerationActivitySnapshot(
   root: string,
-  observation?: Pick<ProjectObservationSnapshot, "ledger" | "inspection" | "identity" | "capability">,
+  observation?: ProjectObservationSnapshot,
 ): GenerationActivitySnapshot {
+  if (observation) assertObservation(root, observation);
   const ledger = observation ? observation.ledger : readRunLedger(root);
   const capability = observation?.capability ?? inspectProjectCapabilities(root);
-  const inspection = observation?.inspection ?? inspectRunLedger(root, undefined, process.env, ledger, { capability });
+  const inspection =
+    observation?.inspection ?? inspectRunLedger(root, undefined, process.env, ledger ?? null, { capability });
   const activity = generationActivityFromLedger(ledger, inspection);
   const live = readProduceTraceEvents(root);
   const execution = projectExecution({

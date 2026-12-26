@@ -23,6 +23,8 @@ import { diskProject, pageChromes } from "./page-chrome.js";
 import { composeLayoutChromes, composePageChromes } from "./compose-chromes.js";
 import { layoutComposeBlockers, renderedLayoutBlockers } from "./layout-compose-gate.js";
 import {
+  assertObservationRoot,
+  ObservationConflict,
   loadProjectSnapshot,
   type LoadedProjectSnapshot,
   type ProjectOrSnapshot,
@@ -476,14 +478,14 @@ export function ensureRunLedgerExecutionPolicy(
   const existingPolicy = existing.sourcePack.executionPolicy;
   if (existingPolicy) {
     if (stableSha256(existingPolicy) !== stableSha256(executionPolicy)) {
-      throw new Error("run ledger execution policy changed for an active run");
+      throw new ObservationConflict("run ledger execution policy changed for an active run");
     }
     return existing;
   }
   return mutateLedger(root, (current) => {
     const currentPolicy = current.sourcePack.executionPolicy;
     if (currentPolicy && stableSha256(currentPolicy) !== stableSha256(executionPolicy)) {
-      throw new Error("run ledger execution policy changed for an active run");
+      throw new ObservationConflict("run ledger execution policy changed for an active run");
     }
     if (currentPolicy) return current;
     return {
@@ -782,10 +784,12 @@ export function currentVisualReviewsMissing(
   pageCount: number,
   env: NodeJS.ProcessEnv = process.env,
   observation?: Readonly<{
+    root: string;
     capability?: CapabilitySnapshot;
     inspection?: RunLedgerInspection;
   }>,
 ): boolean {
+  if (observation) assertObservationRoot(root, observation);
   if (pageCount < 1) return false;
   const capability = observation?.capability ?? inspectProjectCapabilities(root, env);
   if (capability.vision.mode === "none") return false;
@@ -834,10 +838,11 @@ export function inspectRunLedger(
   root: string,
   contextEpochId?: string,
   env: NodeJS.ProcessEnv = process.env,
-  ledgerOverride?: RunLedgerV1,
+  ledgerOverride?: RunLedgerV1 | null,
   options?: InspectRunLedgerOptions,
 ): RunLedgerInspection {
-  const ledger = ledgerOverride ?? readRunLedger(root);
+  // An observed absence is authoritative for this request, even if a writer creates the ledger next.
+  const ledger = ledgerOverride === undefined ? readRunLedger(root) : ledgerOverride;
   if (!ledger) {
     return {
       initialized: false,
@@ -895,14 +900,13 @@ export function inspectRunLedger(
   blockers.push(...leftoverComposeBlockers(root, projectSnapshot));
   blockers.push(
     ...renderedLayoutBlockers(
-      ledger,
       pages,
       currentRenderedLayoutRequired,
       RENDERED_LAYOUT_GATE_VERSION,
       factIndex,
     ),
   );
-  blockers.push(...layoutComposeBlockers(project, ledger, pages, factIndex));
+  blockers.push(...layoutComposeBlockers(project, pages, factIndex));
   // Plan coverage is kernel-agnostic: a text-only model still owes an explicit
   // todo and every planned page on disk. Only the image-delivery and visual
   // review ceremony is excused when the model cannot see images.
