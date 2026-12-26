@@ -1,5 +1,6 @@
 import type { GenerationActivity } from "./generation-activity.js";
 import type { RunLedgerInspection } from "./domain/run-ledger.js";
+import type { ProjectObservationSnapshot } from "./observation-snapshot.js";
 
 import type { DesignAuthority } from "./domain/design-authority.js";
 
@@ -237,7 +238,10 @@ export type InspectCapabilitiesInput = {
 export type PresentationRun = {
   open(input: OpenRunInput): Promise<RunHandle>;
   execute(command: PresentationCommand, context: CommandContext): Promise<CommandReceipt>;
-  inspect(runId: RunId): Promise<RunInspection>;
-  hydrate(projectRoot: string): RunHandle | undefined;
+  inspect(runId: RunId, observation?: ProjectObservationSnapshot): Promise<RunInspection>;
+  hydrate(
+    projectRoot: string,
+    poll?: { sessionId: string },
+  ): (RunHandle & { readonly observation?: ProjectObservationSnapshot }) | undefined;
   epochFor(sessionId: string): string;
 };

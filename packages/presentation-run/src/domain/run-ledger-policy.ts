@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadProject, projectManifestName } from "@open-slidestudio/pptd-v2";
 import {
   composedPageLeftoverIssues,
   persistPageKey,
@@ -8,16 +7,21 @@ import {
   writePageSchemaIssues,
 } from "./layout-qa.js";
 import { packColorSourceIds, runtimeDesignSystemId } from "./pack-color-context.js";
+import { resolveProjectSnapshot, type ProjectOrSnapshot } from "./project-snapshot.js";
 import type { SkillPageInput } from "./skill-pages.js";
 import { packColorWriteContext } from "./theme-pack.js";
 import type { RunLedgerV1 } from "./run-ledger.js";
 
-export function leftoverComposeBlockers(root: string): string[] {
-  if (!projectManifestName(root)) return [];
+export function leftoverComposeBlockers(root: string, projectOrSnapshot?: ProjectOrSnapshot): string[] {
+  const snapshot = resolveProjectSnapshot(root, projectOrSnapshot);
+  if (snapshot.kind === "missing") return [];
+  if (snapshot.kind === "unreadable") {
+    return [`project unreadable: ${snapshot.error instanceof Error ? snapshot.error.message : String(snapshot.error)}`];
+  }
   try {
     const seen = new Set<string>();
     const blockers: string[] = [];
-    for (const issue of composedPageLeftoverIssues(loadProject(root).pages)) {
+    for (const issue of composedPageLeftoverIssues(snapshot.project.pages)) {
       if (seen.has(issue.message)) continue;
       seen.add(issue.message);
       blockers.push(issue.message);
@@ -28,11 +32,18 @@ export function leftoverComposeBlockers(root: string): string[] {
   }
 }
 
-export function yamlStructureBlockers(root: string): string[] {
+export function yamlStructureBlockers(root: string, projectOrSnapshot?: ProjectOrSnapshot): string[] {
   const blockers: string[] = [];
-  if (!projectManifestName(root)) return blockers;
+  const snapshot = resolveProjectSnapshot(root, projectOrSnapshot);
+  if (snapshot.kind === "missing") return blockers;
+  if (snapshot.kind === "unreadable") {
+    blockers.push(
+      `project unreadable: ${snapshot.error instanceof Error ? snapshot.error.message : String(snapshot.error)}`,
+    );
+    return blockers;
+  }
   try {
-    const project = loadProject(root);
+    const project = snapshot.project;
     const last = project.pages.at(-1);
     const lastBasename = last ? path.basename(last.path, ".page") : undefined;
     const diskPageCount = project.pages.length;

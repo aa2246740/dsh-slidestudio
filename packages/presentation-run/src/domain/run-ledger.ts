@@ -1,11 +1,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { loadProject } from "@open-slidestudio/pptd-v2";
+import { loadProject, type PptdProject } from "@open-slidestudio/pptd-v2";
 import { parseCanonicalPagePlan, type CanonicalPlanPage } from "./page-plan.js";
 import { currentDiskPageFacts, planCoverageBlockers } from "./plan-coverage.js";
 import { isCloserPage, isPlaceholderReviewIssue, pageHasReadableCopy } from "./layout-qa.js";
 import { inspectProjectCapabilities } from "../capabilities.js";
+import type { CapabilitySnapshot } from "../types.js";
 import { executionPolicyFor, leftoverComposeBlockers, yamlStructureBlockers } from "./run-ledger-policy.js";
 import { latestPageFacts } from "./page-revision-ledger.js";
 import type { LayoutRevisionFact } from "./layout-ledger.js";
@@ -13,19 +14,26 @@ import type { TemplateComponentUsedFact } from "./template-component-ledger.js";
 import {
   MISSING_HOSTED_WEB_SEARCH_RECEIPT,
   hostedResearchNeedsWebSearchReceipt,
-  ledgerHasSuccessfulWebSearch,
 } from "./hosted-web-search.js";
 import { spinWait, writeFileAtomic } from "./atomic-file.js";
 import { bytesSha256, stableSha256 } from "./hashing.js";
+import { indexLedgerFacts, referenceChunkKey } from "./ledger-fact-index.js";
 import { inspectPageEvidence } from "./page-evidence.js";
-import { diskProject, layoutChromes, pageChromes } from "./page-chrome.js";
+import { diskProject, pageChromes } from "./page-chrome.js";
 import { composeLayoutChromes, composePageChromes } from "./compose-chromes.js";
 import { layoutComposeBlockers, renderedLayoutBlockers } from "./layout-compose-gate.js";
+import {
+  assertObservationRoot,
+  ObservationConflict,
+  loadProjectSnapshot,
+  type LoadedProjectSnapshot,
+  type ProjectOrSnapshot,
+} from "./project-snapshot.js";
 import type { MaterialChunkFact, MaterialReadFact } from "./material-read-progress.js";
 export type { MaterialChunkFact } from "./material-read-progress.js";
 import type { MaterialFiguresFact, PageProvenanceFact } from "./material-figures.js";
 export type { MaterialFiguresFact, PageProvenanceFact } from "./material-figures.js";
-import { isReferenceReadFact, type ReferenceChunkPreparedFact, type ReferenceEpochCarriedFact } from "./reference-facts.js";
+import { type ReferenceChunkPreparedFact, type ReferenceEpochCarriedFact } from "./reference-facts.js";
 export type { ReferenceChunkPreparedFact, ReferenceEpochCarriedFact } from "./reference-facts.js";
 import { OPENKIMI_SECTIONED_REFERENCE_LAYOUT } from "./openkimi-pptd-sections.js";
 
@@ -434,7 +442,7 @@ export function mutateLedger(
     const current = readRunLedger(root);
     if (!current) throw new Error("run ledger is not initialized");
     const next = apply(current);
-    writeLedger(root, next);
+    if (next !== current) writeLedger(root, next);
     return next;
   } finally {
     release();
@@ -467,10 +475,17 @@ export function ensureRunLedgerExecutionPolicy(
 ): RunLedgerV1 | undefined {
   const existing = readRunLedger(root);
   if (!existing) return undefined;
+  const existingPolicy = existing.sourcePack.executionPolicy;
+  if (existingPolicy) {
+    if (stableSha256(existingPolicy) !== stableSha256(executionPolicy)) {
+      throw new ObservationConflict("run ledger execution policy changed for an active run");
+    }
+    return existing;
+  }
   return mutateLedger(root, (current) => {
     const currentPolicy = current.sourcePack.executionPolicy;
     if (currentPolicy && stableSha256(currentPolicy) !== stableSha256(executionPolicy)) {
-      throw new Error("run ledger execution policy changed for an active run");
+      throw new ObservationConflict("run ledger execution policy changed for an active run");
     }
     if (currentPolicy) return current;
     return {
@@ -711,12 +726,20 @@ export function recordVisualReview(
   return fact;
 }
 
-export function currentRevisionSnapshot(ledger: RunLedgerV1, root: string): Record<string, string> {
+function revisionSnapshotFromPages(pages: Iterable<PageRevisionFact>): Record<string, string> {
   return Object.fromEntries(
-    [...currentDiskPageFacts(root, ledger).values()]
+    [...pages]
       .sort((a, b) => a.pageId.localeCompare(b.pageId))
       .map((page) => [page.pageId, page.pageSha256]),
   );
+}
+
+export function currentRevisionSnapshot(
+  ledger: RunLedgerV1,
+  root: string,
+  projectOrSnapshot?: ProjectOrSnapshot,
+): Record<string, string> {
+  return revisionSnapshotFromPages(currentDiskPageFacts(root, ledger, projectOrSnapshot).values());
 }
 
 export function recordStructuralReview(
@@ -749,26 +772,77 @@ export function sameRevisionSnapshot(
   return stableSha256(expected) === stableSha256(actual);
 }
 
+export type InspectRunLedgerOptions = Readonly<{
+  project?: PptdProject;
+  projectSnapshot?: LoadedProjectSnapshot;
+  capability?: CapabilitySnapshot;
+}>;
+
 /** True when a vision reviewer is configured and a current page still lacks an image-backed pass. */
 export function currentVisualReviewsMissing(
   root: string,
   pageCount: number,
   env: NodeJS.ProcessEnv = process.env,
+  observation?: Readonly<{
+    root: string;
+    capability?: CapabilitySnapshot;
+    inspection?: RunLedgerInspection;
+  }>,
 ): boolean {
+  if (observation) assertObservationRoot(root, observation);
   if (pageCount < 1) return false;
-  if (inspectProjectCapabilities(root, env).vision.mode === "none") return false;
-  const inspection = inspectRunLedger(root, undefined, env);
+  const capability = observation?.capability ?? inspectProjectCapabilities(root, env);
+  if (capability.vision.mode === "none") return false;
+  const inspection =
+    observation?.inspection ?? inspectRunLedger(root, undefined, env, undefined, { capability });
   if (inspection.pages.length === 0) return true;
   return inspection.pages.some((page) => page.visualReview !== "pass");
+}
+
+function findMatchingStructuralReview(
+  reviews: readonly StructuralReviewFact[],
+  revisionSnapshotSha: string,
+): StructuralReviewFact | undefined {
+  for (let i = reviews.length - 1; i >= 0; i -= 1) {
+    const fact = reviews[i]!;
+    if (
+      fact.reviewGateVersion === STRUCTURAL_REVIEW_GATE_VERSION &&
+      stableSha256(fact.pageRevisions) === revisionSnapshotSha
+    ) {
+      return fact;
+    }
+  }
+  return undefined;
+}
+
+function findMatchingComposedFact(
+  facts: readonly DeckComposedFact[],
+  epoch: string,
+  revisionSnapshotSha: string,
+  layoutChromeNowSha: string,
+): DeckComposedFact | undefined {
+  for (let i = facts.length - 1; i >= 0; i -= 1) {
+    const fact = facts[i]!;
+    if (
+      (!epoch || fact.contextEpochId === epoch) &&
+      stableSha256(fact.pageRevisions) === revisionSnapshotSha &&
+      stableSha256(fact.pageChromes ?? {}) === layoutChromeNowSha
+    ) {
+      return fact;
+    }
+  }
+  return undefined;
 }
 
 export function inspectRunLedger(
   root: string,
   contextEpochId?: string,
   env: NodeJS.ProcessEnv = process.env,
-  ledgerOverride?: RunLedgerV1,
+  ledgerOverride?: RunLedgerV1 | null,
+  options?: InspectRunLedgerOptions,
 ): RunLedgerInspection {
-  const ledger = ledgerOverride ?? readRunLedger(root);
+  // An observed absence is authoritative for this request, even if a writer creates the ledger next.
+  const ledger = ledgerOverride === undefined ? readRunLedger(root) : ledgerOverride;
   if (!ledger) {
     return {
       initialized: false,
@@ -783,56 +857,37 @@ export function inspectRunLedger(
       composed: false,
     };
   }
-  const epoch =
-    contextEpochId ??
-    [...ledger.facts]
-      .reverse()
-      .map((fact) => ("contextEpochId" in fact ? fact.contextEpochId : ""))
-      .find((candidate) => Boolean(candidate)) ??
-    "";
-  const reads = new Set(
-    ledger.facts
-      .filter(isReferenceReadFact)
-      .map((fact) => `${fact.sourceId}:${fact.fileSha256}:${fact.chunkIndex}:${fact.chunkSha256}`),
-  );
+  const factIndex = indexLedgerFacts(ledger);
+  const epoch = contextEpochId ?? factIndex.latestContextEpochId;
   const missingReferenceChunks: { sourceId: string; chunkIndex: number }[] = [];
   for (const requirement of ledger.sourcePack.requirements) {
     for (const chunkIndex of requirement.chunkIndexes) {
-      const match = ledger.facts.some(
-        (fact) =>
-          isReferenceReadFact(fact) &&
-          (!epoch || fact.contextEpochId === epoch) &&
-          fact.sourceId === requirement.sourceId &&
-          fact.fileSha256 === requirement.fileSha256 &&
-          fact.chunkIndex === chunkIndex &&
-          reads.has(`${fact.sourceId}:${fact.fileSha256}:${fact.chunkIndex}:${fact.chunkSha256}`),
+      const epochs = factIndex.referenceReadEpochsByChunk.get(
+        referenceChunkKey(requirement.sourceId, requirement.fileSha256, chunkIndex),
       );
+      const match = Boolean(epochs && (!epoch || epochs.has(epoch)));
       if (!match) missingReferenceChunks.push({ sourceId: requirement.sourceId, chunkIndex });
     }
   }
-  const todo = [...ledger.facts]
-    .reverse()
-    .find((fact): fact is TodoFact => fact.type === "todo.committed");
-  const currentPages = currentDiskPageFacts(root, ledger);
-  const project = diskProject(root);
+  const todo = factIndex.latestTodo;
+  const projectSnapshot: LoadedProjectSnapshot =
+    options?.projectSnapshot ??
+    (options?.project ? { kind: "loaded", project: options.project } : loadProjectSnapshot(root));
+  const project = projectSnapshot.kind === "loaded" ? projectSnapshot.project : undefined;
+  const currentPages = currentDiskPageFacts(root, ledger, projectSnapshot, factIndex);
   const chromes = pageChromes(project);
   const pages = inspectPageEvidence(
     ledger,
     currentPages.values(),
     RENDERED_LAYOUT_GATE_VERSION,
     chromes,
+    factIndex,
   );
-  const revisionSnapshot = currentRevisionSnapshot(ledger, root);
-  const structural = [...ledger.facts]
-    .reverse()
-    .find(
-      (fact): fact is StructuralReviewFact =>
-        fact.type === "deck.structural-review-recorded" &&
-        fact.reviewGateVersion === STRUCTURAL_REVIEW_GATE_VERSION &&
-        sameRevisionSnapshot(fact.pageRevisions, revisionSnapshot),
-    );
+  const revisionSnapshot = revisionSnapshotFromPages(currentPages.values());
+  const revisionSnapshotSha = stableSha256(revisionSnapshot);
+  const structural = findMatchingStructuralReview(factIndex.structuralReviews, revisionSnapshotSha);
   const blockers: string[] = [];
-  const capability = inspectProjectCapabilities(root, env);
+  const capability = options?.capability ?? inspectProjectCapabilities(root, env);
   const claimVisual = capability.vision.mode !== "none";
   const executionPolicy = executionPolicyFor(root, ledger);
   const currentRenderedLayoutRequired = executionPolicy.currentRenderedLayoutRequired;
@@ -841,24 +896,24 @@ export function inspectRunLedger(
   if (missingReferenceChunks.length) {
     blockers.push(`${missingReferenceChunks.length} required source chunks unread`);
   }
-  blockers.push(...yamlStructureBlockers(root));
-  blockers.push(...leftoverComposeBlockers(root));
+  blockers.push(...yamlStructureBlockers(root, projectSnapshot));
+  blockers.push(...leftoverComposeBlockers(root, projectSnapshot));
   blockers.push(
     ...renderedLayoutBlockers(
-      ledger,
       pages,
       currentRenderedLayoutRequired,
       RENDERED_LAYOUT_GATE_VERSION,
+      factIndex,
     ),
   );
-  blockers.push(...layoutComposeBlockers(project, ledger, pages));
+  blockers.push(...layoutComposeBlockers(project, pages, factIndex));
   // Plan coverage is kernel-agnostic: a text-only model still owes an explicit
   // todo and every planned page on disk. Only the image-delivery and visual
   // review ceremony is excused when the model cannot see images.
   if (!todo) blockers.push("write_todo missing");
   if (todo) {
     if (Array.isArray(todo.pageIds) && todo.pageIds.length) {
-      blockers.push(...planCoverageBlockers(root, todo, currentPages));
+      blockers.push(...planCoverageBlockers(root, todo, currentPages, projectSnapshot));
     } else if (pages.length !== todo.itemCount) {
       blockers.push(
         `todo has ${todo.itemCount} pages but ${pages.length} current page revisions exist`,
@@ -879,22 +934,19 @@ export function inspectRunLedger(
     else if (!structural.ok) blockers.push("current structural review failed");
   }
   if (
-    hostedResearchNeedsWebSearchReceipt(inspectProjectCapabilities(root, env).research) &&
-    !ledgerHasSuccessfulWebSearch(ledger)
+    hostedResearchNeedsWebSearchReceipt(capability.research) &&
+    !factIndex.hasSuccessfulWebSearch
   ) {
     blockers.push(MISSING_HOSTED_WEB_SEARCH_RECEIPT);
   }
   // A layout edit leaves page revisions alone, so the layout chrome is part of what was composed.
-  const layoutChromeNow = composeLayoutChromes(chromes, root);
-  const composedFact = [...ledger.facts]
-    .reverse()
-    .find(
-      (fact): fact is DeckComposedFact =>
-        fact.type === "deck.composed" &&
-        (!epoch || fact.contextEpochId === epoch) &&
-        sameRevisionSnapshot(fact.pageRevisions, revisionSnapshot) &&
-        stableSha256(fact.pageChromes ?? {}) === stableSha256(layoutChromeNow),
-    );
+  const layoutChromeNowSha = stableSha256(composeLayoutChromes(chromes, root));
+  const composedFact = findMatchingComposedFact(
+    factIndex.composedFacts,
+    epoch,
+    revisionSnapshotSha,
+    layoutChromeNowSha,
+  );
   return {
     initialized: true,
     contextEpochId: epoch || undefined,

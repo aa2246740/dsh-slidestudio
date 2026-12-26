@@ -1,46 +1,15 @@
-import { persistPageKey } from "./page-identity.js";
-import type {
-  ImageEmittedFact,
-  PageEvidenceStatus,
-  PageRevisionFact,
-  RasterFact,
-  RunLedgerV1,
-  TodoFact,
-  VisualReviewFact,
-} from "./run-ledger.js";
-
-function exhibitContractKey(todo: TodoFact | undefined, pageId: string): string {
-  const item = todo?.pagePlan?.find((page) => persistPageKey(page.pageId) === pageId);
-  // Historical id-only plans cannot prove exhibit equality across replanning.
-  if (!item?.exhibits) return `legacy:${todo?.todoSha256 ?? "unplanned"}`;
-  return JSON.stringify([...new Set(item.exhibits.length ? item.exhibits : ["none"])].sort());
-}
+import {
+  indexLedgerFacts,
+  pageRevisionKey,
+  rasterGateKey,
+  rasterShaKey,
+  type LedgerFactIndex,
+} from "./ledger-fact-index.js";
+import type { PageEvidenceStatus, PageRevisionFact, RasterFact, RunLedgerV1, VisualReviewFact } from "./run-ledger.js";
 
 /** Rasters from before layouts were recorded carry no chrome and show "none". */
 export function rasterChrome(raster: Pick<RasterFact, "chromeSha256">): string {
   return raster.chromeSha256 ?? "none";
-}
-
-/** Latest verdict wins; changed declarations retire evidence, not historical facts. */
-function effectiveReview(ledger: RunLedgerV1, page: PageRevisionFact): VisualReviewFact | undefined {
-  let todo: TodoFact | undefined;
-  let review: VisualReviewFact | undefined;
-  for (const fact of ledger.facts) {
-    if (fact.type === "todo.committed") {
-      if (exhibitContractKey(todo, page.pageId) !== exhibitContractKey(fact, page.pageId)) {
-        review = undefined;
-      }
-      todo = fact;
-    } else if (
-      fact.type === "page.visual-review-recorded" &&
-      fact.pageId === page.pageId &&
-      fact.revision === page.revision &&
-      fact.pageSha256 === page.pageSha256
-    ) {
-      review = fact;
-    }
-  }
-  return review;
 }
 
 /**
@@ -51,18 +20,23 @@ export function reviewCoversRaster(
   ledger: RunLedgerV1,
   review: Pick<VisualReviewFact, "pageId" | "revision" | "pageSha256" | "rasterSha256">,
   raster: RasterFact,
+  factIndex?: LedgerFactIndex,
 ): boolean {
   if (review.rasterSha256 === raster.rasterSha256) return true;
-  const reviewed = [...ledger.facts]
-    .reverse()
-    .find(
-      (fact): fact is RasterFact =>
-        fact.type === "page.raster-committed" &&
-        fact.rasterSha256 === review.rasterSha256 &&
-        fact.pageId === review.pageId &&
-        fact.revision === review.revision &&
-        fact.pageSha256 === review.pageSha256,
-    );
+  const reviewed = factIndex
+    ? factIndex.latestRasterByPageRevSha.get(
+        rasterShaKey(review.pageId, review.revision, review.pageSha256, review.rasterSha256),
+      )
+    : [...ledger.facts]
+        .reverse()
+        .find(
+          (fact): fact is RasterFact =>
+            fact.type === "page.raster-committed" &&
+            fact.rasterSha256 === review.rasterSha256 &&
+            fact.pageId === review.pageId &&
+            fact.revision === review.revision &&
+            fact.pageSha256 === review.pageSha256,
+        );
   return reviewed !== undefined && rasterChrome(reviewed) !== rasterChrome(raster);
 }
 
@@ -72,37 +46,25 @@ export function inspectPageEvidence(
   currentPages: Iterable<PageRevisionFact>,
   layoutGateVersion: string,
   chromes: ReadonlyMap<string, string>,
+  factIndex?: LedgerFactIndex,
 ): PageEvidenceStatus[] {
+  const index = factIndex ?? indexLedgerFacts(ledger);
   const pages: PageEvidenceStatus[] = [];
   for (const page of currentPages) {
-    const latest = [...ledger.facts]
-      .reverse()
-      .find(
-        (fact): fact is RasterFact =>
-          fact.type === "page.raster-committed" &&
-          fact.pageId === page.pageId &&
-          fact.revision === page.revision &&
-          fact.pageSha256 === page.pageSha256 &&
-          fact.layoutGateVersion === layoutGateVersion,
-      );
+    const latest = index.latestRasterByPageRevGate.get(
+      rasterGateKey(page.pageId, page.revision, page.pageSha256, layoutGateVersion),
+    );
     // A raster rendered under other chrome shows a layout the deck has since changed.
     const shownChrome = chromes.get(page.pageId);
     const chromeStale = latest !== undefined && shownChrome !== undefined && rasterChrome(latest) !== shownChrome;
     const raster = chromeStale ? undefined : latest;
     const emitted = raster
-      ? [...ledger.facts]
-          .reverse()
-          .find(
-            (fact): fact is ImageEmittedFact =>
-              fact.type === "page.image-content-emitted" &&
-              fact.pageId === page.pageId &&
-              fact.revision === page.revision &&
-              fact.pageSha256 === page.pageSha256 &&
-              fact.rasterSha256 === raster.rasterSha256,
-          )
+      ? index.latestEmittedByPageRevRaster.get(
+          rasterShaKey(page.pageId, page.revision, page.pageSha256, raster.rasterSha256),
+        )
       : undefined;
-    const review = effectiveReview(ledger, page);
-    const covered = Boolean(emitted && review && raster && reviewCoversRaster(ledger, review, raster));
+    const review = index.effectiveReviewsByPage.get(page.pageId)?.get(pageRevisionKey(page.revision, page.pageSha256));
+    const covered = Boolean(emitted && review && raster && reviewCoversRaster(ledger, review, raster, index));
     const visualReview = review?.verdict === "revise" ? "revise" : covered && review ? review.verdict : "missing";
     pages.push({
       pageId: page.pageId,

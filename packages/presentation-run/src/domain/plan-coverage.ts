@@ -1,8 +1,9 @@
-import { loadProject, projectManifestName } from "@open-slidestudio/pptd-v2";
 import { pageCountFits, pageCountPlanHint, pageCountRequirementFromBrief } from "./page-count-requirement.js";
 import { effectivePageCountRequirement } from "./conversation-requirements.js";
 import { persistPageKey } from "./page-identity.js";
 import type { LayoutReview } from "./layout-qa.js";
+import type { LedgerFactIndex } from "./ledger-fact-index.js";
+import { resolveProjectSnapshot, type ProjectOrSnapshot } from "./project-snapshot.js";
 import type { PageRevisionFact, RunLedgerV1, TodoFact } from "./run-ledger.js";
 
 type PlanPage = { pageId?: string; title?: string };
@@ -18,15 +19,17 @@ function plannedIds(todo: Plan): string[] {
   return [...new Set(pages.map(persistPageKey).filter(Boolean))];
 }
 
-function diskIds(root: string): string[] {
-  if (!projectManifestName(root)) return [];
-  return loadProject(root).pages.map((page) => persistPageKey(page.path));
+function diskIds(root: string, projectOrSnapshot?: ProjectOrSnapshot): string[] {
+  const snapshot = resolveProjectSnapshot(root, projectOrSnapshot);
+  if (snapshot.kind === "missing") return [];
+  if (snapshot.kind === "unreadable") throw snapshot.error;
+  return snapshot.project.pages.map((page) => persistPageKey(page.path));
 }
 
 /** Compare the agent's latest plan with disk SSOT; never reconcile either side. */
-export function planCoverage(root: string, todo: Plan): PlanCoverage {
+export function planCoverage(root: string, todo: Plan, projectOrSnapshot?: ProjectOrSnapshot): PlanCoverage {
   const planned = plannedIds(todo);
-  const current = diskIds(root);
+  const current = diskIds(root, projectOrSnapshot);
   return {
     missing: planned.filter((id) => !current.includes(id)),
     extra: current.filter((id) => !planned.includes(id)),
@@ -37,9 +40,10 @@ export function planCoverageBlockers(
   root: string,
   todo: Pick<TodoFact, "pageIds" | "pagePlan">,
   revisions: ReadonlyMap<string, PageRevisionFact>,
+  projectOrSnapshot?: ProjectOrSnapshot,
 ): string[] {
   try {
-    const coverage = planCoverage(root, todo);
+    const coverage = planCoverage(root, todo, projectOrSnapshot);
     const missing = [...new Set([...coverage.missing, ...plannedIds(todo).filter((id) => !revisions.has(id))])];
     return [
       ...(missing.length ? [`todo missing pages: ${missing.join(",")}`] : []),
@@ -102,14 +106,24 @@ export function reviewPlanCoverage(root: string | undefined, todo: readonly Plan
 }
 
 /** Deleted pages retain historical facts, but no longer participate in current gates. */
-export function currentDiskPageFacts(root: string, ledger: RunLedgerV1) {
+export function currentDiskPageFacts(
+  root: string,
+  ledger: RunLedgerV1,
+  projectOrSnapshot?: ProjectOrSnapshot,
+  factIndex?: LedgerFactIndex,
+) {
   let current: Set<string> | undefined;
-  try {
-    if (projectManifestName(root)) current = new Set(diskIds(root));
-  } catch {
-    // Preserve evidence for diagnostics; the YAML gate separately refuses unreadable projects.
+  const snapshot = resolveProjectSnapshot(root, projectOrSnapshot);
+  if (snapshot.kind === "loaded") {
+    current = new Set(snapshot.project.pages.map((page) => persistPageKey(page.path)));
   }
   const facts = new Map<string, PageRevisionFact>();
+  if (factIndex) {
+    for (const [pageId, fact] of factIndex.latestRevisionByKey.entries()) {
+      if (!current || current.has(pageId)) facts.set(pageId, fact);
+    }
+    return facts;
+  }
   for (const fact of ledger.facts) {
     if (fact.type !== "page.revision-committed") continue;
     const pageId = persistPageKey(fact.pageId);

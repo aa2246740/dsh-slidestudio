@@ -187,44 +187,42 @@ export function applyImageCropDisplay(node, el) {
 /** @param {HTMLElement | null} node @param {NonNullable<RenderElement["crop"]>} c */
 export function paintCropChromeStyles(node, c) {
   if (!node) return;
-  const l = c.left || 0;
-  const t = c.top || 0;
-  const r = c.right || 0;
-  const b = c.bottom || 0;
-  const frame = /** @type {HTMLElement | null} */ (node.querySelector(".crop-frame"));
-  if (frame) {
-    frame.style.left = `${l * 100}%`;
-    frame.style.top = `${t * 100}%`;
-    frame.style.right = `${r * 100}%`;
-    frame.style.bottom = `${b * 100}%`;
+  const [left, top, right, bottom] = [c.left, c.top, c.right, c.bottom].map((v) => `${(v || 0) * 100}%`);
+  /** @param {string} selector @param {Partial<CSSStyleDeclaration>} style */
+  const place = (selector, style) => {
+    const layer = /** @type {HTMLElement | null} */ (node.querySelector(selector));
+    if (layer) Object.assign(layer.style, style);
+  };
+  place(".crop-frame", { left, top, right, bottom });
+  place(".crop-dim-t", { left: "0", top: "0", right: "0", height: top });
+  place(".crop-dim-b", { left: "0", bottom: "0", right: "0", height: bottom });
+  place(".crop-dim-l", { left: "0", top, bottom, width: left });
+  place(".crop-dim-r", { right: "0", top, bottom, width: right });
+}
+
+/** @param {HTMLElement} node @param {RenderElement} el @param {boolean} editing */
+export function syncCanvasLink(node, el, editing) {
+  const href = !editing && el.href;
+  node.classList.toggle("is-link", Boolean(href));
+  if (!href) {
+    delete node.dataset.href;
+    delete node.dataset.tip;
+    node.removeAttribute("title");
+    node.removeAttribute("role");
+    node.removeAttribute("aria-label");
+    return;
   }
-  const tDim = /** @type {HTMLElement | null} */ (node.querySelector(".crop-dim-t"));
-  if (tDim) tDim.style.height = `${t * 100}%`;
-  const bDim = /** @type {HTMLElement | null} */ (node.querySelector(".crop-dim-b"));
-  if (bDim) bDim.style.height = `${b * 100}%`;
-  const lDim = /** @type {HTMLElement | null} */ (node.querySelector(".crop-dim-l"));
-  if (lDim) {
-    lDim.style.width = `${l * 100}%`;
-    lDim.style.top = `${t * 100}%`;
-    lDim.style.bottom = `${b * 100}%`;
-  }
-  const rDim = /** @type {HTMLElement | null} */ (node.querySelector(".crop-dim-r"));
-  if (rDim) {
-    rDim.style.width = `${r * 100}%`;
-    rDim.style.top = `${t * 100}%`;
-    rDim.style.bottom = `${b * 100}%`;
-  }
+  node.dataset.href = node.title = href;
+  node.setAttribute("role", "link");
+  const text = node.textContent?.trim();
+  const link = t("链接：{p0}", { p0: href });
+  node.setAttribute("aria-label", text ? `${text} (${link})` : link);
 }
 
 /** @param {HTMLElement} node @param {RenderElement} el @param {boolean} liveRich */
 export function paintCanvasText(node, el, liveRich) {
   const [ha, va] = el.align || ["left", "top"];
   applyTextStyleToNode(node, el, liveRich);
-  if (el.href) {
-    node.dataset.href = el.href;
-    node.title = el.href;
-    node.classList.add("is-link");
-  }
   if (el.wrap === false) {
     node.style.whiteSpace = "nowrap";
     // Match Office/WPS wrap="none" semantics so single-line display numerals are never clipped mid-glyph.
@@ -256,6 +254,7 @@ export function paintCanvasText(node, el, liveRich) {
     fillNodeFromRuns(text, runs ?? [{ text: String(el.text ?? "") }]);
     node.append(text);
   }
+  syncCanvasLink(node, el, liveRich);
   applyParagraphSpacing(node, el);
 }
 

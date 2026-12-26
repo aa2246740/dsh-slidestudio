@@ -9,6 +9,7 @@ import { projectExecution } from "./execution.js";
 import { resolveProjectPageIdentities } from "./domain/page-identity.js";
 import { inspectProjectCapabilities } from "./capabilities.js";
 import type { ExecutionProjection } from "./types.js";
+import { assertObservation, type ProjectObservationSnapshot } from "./observation-snapshot.js";
 import { readProduceTraceEvents } from "./generation-activity-trace.js";
 
 export { generationActivityEventsFromTraceRows, readProduceTraceEvents } from "./generation-activity-trace.js";
@@ -446,8 +447,8 @@ export function generationActivityFromLedger(
 }
 
 /** Reads only durable artifacts, so completed runs remain replayable after a server restart. */
-export function inspectGenerationActivity(root: string): GenerationActivity {
-  return inspectGenerationActivitySnapshot(root).activity;
+export function inspectGenerationActivity(root: string, observation?: ProjectObservationSnapshot): GenerationActivity {
+  return inspectGenerationActivitySnapshot(root, observation).activity;
 }
 
 /**
@@ -455,16 +456,21 @@ export function inspectGenerationActivity(root: string): GenerationActivity {
  * same immutable fact snapshot. This avoids exposing a mixed old/new response
  * while the generator atomically appends its next fact.
  */
-export function inspectGenerationActivitySnapshot(root: string): GenerationActivitySnapshot {
-  const ledger = readRunLedger(root);
-  const inspection = inspectRunLedger(root, undefined, process.env, ledger);
+export function inspectGenerationActivitySnapshot(
+  root: string,
+  observation?: ProjectObservationSnapshot,
+): GenerationActivitySnapshot {
+  if (observation) assertObservation(root, observation);
+  const ledger = observation ? observation.ledger : readRunLedger(root);
+  const capability = observation?.capability ?? inspectProjectCapabilities(root);
+  const inspection =
+    observation?.inspection ?? inspectRunLedger(root, undefined, process.env, ledger ?? null, { capability });
   const activity = generationActivityFromLedger(ledger, inspection);
   const live = readProduceTraceEvents(root);
-  const capability = inspectProjectCapabilities(root);
   const execution = projectExecution({
     ledger,
     inspection,
-    identity: resolveProjectPageIdentities(root),
+    identity: observation?.identity ?? resolveProjectPageIdentities(root),
     capability,
   });
   return {
