@@ -54,7 +54,7 @@ export function stepTableCell(rows, row, col, dr, dc) {
 export function findTableCell(table, row, col) {
   if (!table) return null;
   const direct = /** @type {HTMLTableCellElement | null} */ (
-    table.querySelector(`th[data-row="${row}"][data-col="${col}"], td[data-row="${row}"][data-col="${col}"]`)
+    table.querySelector(`:is(th, td)[data-row="${row}"][data-col="${col}"]`)
   );
   if (direct) return direct;
   for (const td of table.querySelectorAll("th, td")) {
@@ -186,28 +186,59 @@ function buildTableCell(cell, ri, ci, tableBorderColor, rowH, density, range, op
 /** @param {HTMLTableElement} table @param {string} caption */
 function appendTableCaption(table, caption) {
   if (!caption) return;
-  const captionEl = document.createElement("caption");
+  const captionEl = table.createCaption();
   captionEl.className = "sr-only";
   captionEl.textContent = caption;
-  table.append(captionEl);
+}
+
+/** @param {HTMLTableElement} table @param {RenderElement} el @param {number} rowCount @param {number} avgRowH @returns {TableDensity} */
+function applyTableDensity(table, el, rowCount, avgRowH) {
+  const style = el.templateTableStyle;
+  const unit = style?.scaleFont === false ? 1 : 4 / 3;
+  if (style?.fontPt !== undefined) table.style.fontSize = style.fontPt * unit + "px";
+  const dense = avgRowH > 0 && avgRowH < 24;
+  const border = Math.ceil((style?.borderWidthPt ?? 0.75) * unit);
+  if (dense) {
+    const denseFont = Math.max(8, Math.min(11.5, Math.round(avgRowH * 0.52 * 2) / 2));
+    table.classList.add("is-dense");
+    const requested = style?.fontPt === undefined ? denseFont : style.fontPt * unit;
+    table.style.fontSize = Math.min(requested, Math.max(1, (avgRowH - border - 1) / 1.12)) + "px";
+  }
+  return { dense, border, rowCount, tableFontPx: parseFloat(table.style.fontSize), style, unit };
 }
 
 /**
  * @param {HTMLTableElement} table
+ * @param {RenderElement} el
+ * @param {TableBuildOpts} opts
  * @param {TableRows} rows
+ * @param {string} tableBorderColor
  * @param {boolean} hasHeaderRow
- * @param {{ tableBorderColor: string; avgRowH: number; rowHeights: number[] | null; rowSum: number; tableH: number; density: TableDensity; range: CellRange; opts: TableBuildOpts; covered: Map<string, CellCoord> }} ctx
  */
-function appendTableSections(table, rows, hasHeaderRow, ctx) {
-  const { tableBorderColor, avgRowH, rowHeights, rowSum, tableH, density, range, opts, covered } = ctx;
+function appendTableSections(table, el, opts, rows, tableBorderColor, hasHeaderRow) {
+  const tableH = Number(el.bounds?.[3]) || 0;
   const rowCount = rows.length;
-  const row0SpansDown = Boolean(rows[0]?.some((cell) => Number(cell.rowSpan) > 1));
-  const thead = hasHeaderRow && rowCount > 0 && !row0SpansDown ? document.createElement("thead") : null;
-  const tbody = document.createElement("tbody");
+  const avgRowH = tableH > 0 && rowCount > 0 ? tableH / rowCount : 0;
+  const density = applyTableDensity(table, el, rowCount, avgRowH);
+  const rowHeights = Array.isArray(el.rowHeights) && el.rowHeights.length === rowCount ? el.rowHeights : null;
+  const rowSum = rowHeights
+    ? rowHeights.reduce((sum, height) => sum + (Number(height) > 0 ? Number(height) : 0), 0)
+    : 0;
+  const covered = tableCoveredOrigins(rows);
+  const range = {
+    r1: Math.min(opts.anchor.row, opts.active.row),
+    r2: Math.max(opts.anchor.row, opts.active.row),
+    c1: Math.min(opts.anchor.col, opts.active.col),
+    c2: Math.max(opts.anchor.col, opts.active.col),
+  };
+  // A row span cannot cross row groups. Keep spanning headers in the body.
+  const row0SpansDown = rows[0]?.some((cell) => Number(cell.rowSpan) > 1);
+  const thead = hasHeaderRow && rowCount && !row0SpansDown ? table.createTHead() : null;
+  const tbody = table.createTBody();
 
   rows.forEach((row, ri) => {
-    const tr = document.createElement("tr");
     const isHeader = hasHeaderRow && ri === 0;
+    const tr = (isHeader && thead ? thead : tbody).insertRow();
     let rowH = avgRowH;
     const rh = rowHeights && rowSum > 0 && tableH > 0 ? Number(rowHeights[ri]) : 0;
     if (rh > 0) {
@@ -224,11 +255,7 @@ function appendTableSections(table, rows, hasHeaderRow, ctx) {
       };
       tr.append(buildTableCell(bounded, ri, ci, tableBorderColor, rowH, density, range, opts, isHeader));
     });
-    if (thead && ri === 0) thead.append(tr);
-    else tbody.append(tr);
   });
-  if (thead) table.append(thead);
-  table.append(tbody);
 }
 
 /** @param {RenderElement} el @param {TableBuildOpts} opts @returns {HTMLTableElement} */
@@ -249,43 +276,6 @@ export function buildCanvasTable(el, opts) {
   if (el.fontFamily) table.style.fontFamily = el.fontFamily;
   appendTableColgroup(table, el);
 
-  const tableH = Number(el.bounds?.[3]) || 0;
-  const rowCount = rows.length;
-  const avgRowH = tableH > 0 && rowCount > 0 ? tableH / rowCount : 0;
-  const style = el.templateTableStyle;
-  const unit = style?.scaleFont === false ? 1 : 4 / 3;
-  if (style?.fontPt !== undefined) table.style.fontSize = style.fontPt * unit + "px";
-  const dense = avgRowH > 0 && avgRowH < 24;
-  const border = Math.ceil((style?.borderWidthPt ?? 0.75) * unit);
-  if (dense) {
-    const denseFont = Math.max(8, Math.min(11.5, Math.round(avgRowH * 0.52 * 2) / 2));
-    table.classList.add("is-dense");
-    const requested = style?.fontPt === undefined ? denseFont : style.fontPt * unit;
-    table.style.fontSize = Math.min(requested, Math.max(1, (avgRowH - border - 1) / 1.12)) + "px";
-  }
-  const density = { dense, border, rowCount, tableFontPx: parseFloat(table.style.fontSize), style, unit };
-
-  const rowHeights = Array.isArray(el.rowHeights) && el.rowHeights.length === rowCount ? el.rowHeights : null;
-  const rowSum = rowHeights
-    ? rowHeights.reduce((sum, height) => sum + (Number(height) > 0 ? Number(height) : 0), 0)
-    : 0;
-  const covered = tableCoveredOrigins(rows);
-  const range = {
-    r1: Math.min(opts.anchor.row, opts.active.row),
-    r2: Math.max(opts.anchor.row, opts.active.row),
-    c1: Math.min(opts.anchor.col, opts.active.col),
-    c2: Math.max(opts.anchor.col, opts.active.col),
-  };
-  appendTableSections(table, rows, hasHeaderRow, {
-    tableBorderColor,
-    avgRowH,
-    rowHeights,
-    rowSum,
-    tableH,
-    density,
-    range,
-    opts,
-    covered,
-  });
+  appendTableSections(table, el, opts, rows, tableBorderColor, hasHeaderRow);
   return table;
 }

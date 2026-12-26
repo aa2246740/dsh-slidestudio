@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import * as chartRuntime from "@open-slidestudio/pptd-v2";
+import * as canvas from "@open-slidestudio/canvas-session";
+import { a11yCommandAction } from "./a11y-commands.mjs";
 import { buildChartFallbackDescription, chartA11y, iconA11y, imageA11y, tableA11y } from "../public/canvas-a11y.js";
 import { buildCanvasTable, findTableCell, syncTableSelection } from "../public/table-paint.js";
 import { paintCanvasImage } from "../public/canvas-image-paint.js";
@@ -63,11 +68,77 @@ test("canvas-a11y helpers compute informative and decorative metadata consistent
   const b = chartA11y({ id: "c/2", chartType: "line" });
   const anon1 = chartA11y({ chartType: "line" });
   const anon2 = chartA11y({ chartType: "line" });
-  assert.equal(a.titleId, aRepeat.titleId);
+  assert.notEqual(a.titleId, aRepeat.titleId);
+  assert.notEqual(a.descId, aRepeat.descId);
   assert.notEqual(a.titleId, b.titleId);
   assert.notEqual(a.descId, b.descId);
   assert.notEqual(anon1.titleId, anon2.titleId);
   assert.notEqual(anon1.descId, anon2.descId);
+});
+
+test("each copy of one chart references only its own SVG title and description", () => {
+  /** @type {import("../types/app/chart-paint.js").ChartRenderElement} */
+  const chart = {
+    id: "shared",
+    type: "chart",
+    bounds: [0, 0, 360, 200],
+    rotation: 0,
+    opacity: 1,
+    chartType: "bar",
+    chartTitle: "<Q1> & Q2",
+    chartData: { cols: ["Time", "A"], rows: [["Q1", 2]] },
+    chartSeries: [{ type: "bar", name: "A" }],
+  };
+  const copies = ["rail", "slide", "present-slide"].map((description) =>
+    paintChartSvg({ ...chart, description }, { elements: [], backgroundCss: "#fff", focusRow: -1 }),
+  );
+  const { document } = new JSDOM(copies.join("")).window;
+  assert.equal(document.querySelectorAll("svg").length, 3);
+  for (const svg of document.querySelectorAll("svg")) {
+    for (const [attr, tag] of [
+      ["aria-labelledby", "title"],
+      ["aria-describedby", "desc"],
+    ]) {
+      const id = svg.getAttribute(attr);
+      assert.ok(id);
+      assert.equal(document.getElementById(id), svg.querySelector(tag));
+    }
+    assert.equal(svg.querySelector("title")?.textContent, chart.chartTitle);
+  }
+});
+
+test("accessibility commands refuse malformed values and wrong targets without changing history", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "slide-a11y-command-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const project = chartRuntime.createEmptyProject(dir);
+  project.presentation.pages = ["pages/01.page"];
+  project.pages = [
+    {
+      path: "pages/01.page",
+      page: {
+        elements: [
+          { elementId: "t", elementType: "table", bounds: [0, 0, 100, 50], rows: [[{ text: "A" }]], columnWidths: [1] },
+        ],
+      },
+    },
+  ];
+  chartRuntime.saveProject(project);
+  const session = canvas.openSession(dir, {
+    allowedControlIds: ["element.table.a11y.set", "element.image.a11y.set", "element.chart.a11y.set"],
+  });
+  canvas.selectElement(session, "t");
+  for (const [cmd, body] of /** @type {Array<[string, Record<string, unknown>]>} */ ([
+    ["setTableHeaderRow", { headerRow: "false" }],
+    ["setTableHeaderRow", {}],
+    ["setTableCaption", { caption: ["not a string"] }],
+    ["setTableCaption", {}],
+    ["setElementAlt", { alt: "invalid selection" }],
+    ["setElementDecorative", { decorative: true }],
+    ["setChartDescription", { description: "invalid selection" }],
+  ])) {
+    assert.throws(() => a11yCommandAction({ canvas }, body, session, cmd)?.(), /must be|does not support|not chart/);
+  }
+  assert.equal(session.undoStack.length, 0);
 });
 
 test("table renderer emits sr-only caption, thead/th scope=col, headerRow=false, and th/td selection", () => {
@@ -116,6 +187,9 @@ test("table renderer emits sr-only caption, thead/th scope=col, headerRow=false,
     assert.equal(noHeader.querySelector("thead"), null);
     assert.equal(noHeader.querySelectorAll("th").length, 0);
     assert.equal(noHeader.querySelectorAll("tbody > tr > td").length, 4);
+    const single = buildCanvasTable({ ...baseEl, tableRows: [baseEl.tableRows[0]], headerRow: false }, opts);
+    assert.equal(single.querySelector("thead, th, .is-header"), null);
+    assert.equal(single.rows[0].cells.length, 2);
   } finally {
     globalThis.document = prev;
     dom.window.close();

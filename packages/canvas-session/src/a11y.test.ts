@@ -86,6 +86,11 @@ test("accessibility fields round-trip through pptd-v2 save/load and renderModel"
     const session = openSession(dir, { allowedControlIds: A11Y_CONTROLS });
 
     // Baseline: existing decks without accessibility metadata render cleanly.
+    const pageFile = path.join(dir, "pages/page-1.yaml");
+    assert.doesNotMatch(
+      fs.readFileSync(pageFile, "utf8"),
+      /\b(alt|decorative|description|headerRow|caption):|undefined/,
+    );
     const initial = renderModel(session);
     const img0 = initial.elements.find((e) => e.id === "img-1");
     const ico0 = initial.elements.find((e) => e.id === "ico-1");
@@ -114,6 +119,10 @@ test("accessibility fields round-trip through pptd-v2 save/load and renderModel"
     setTableHeaderRow(session, "element.table.a11y.set", false);
 
     saveProject(session.project);
+    const yaml = fs.readFileSync(pageFile, "utf8");
+    assert.match(yaml, /headerRow: false/);
+    assert.match(yaml, /decorative: false/);
+    assert.doesNotMatch(yaml, /undefined/);
     const reloaded = openSession(dir, { allowedControlIds: A11Y_CONTROLS });
     const model = renderModel(reloaded);
 
@@ -132,6 +141,29 @@ test("accessibility fields round-trip through pptd-v2 save/load and renderModel"
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("unchanged metadata does not consume undo or discard redo, including implicit defaults", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oss-a11y-noop-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  makeProject(dir);
+  const session = openSession(dir, { allowedControlIds: A11Y_CONTROLS });
+  selectElement(session, "img-1");
+  setElementAlt(session, "element.image.a11y.set", "Team");
+  setElementAlt(session, "element.image.a11y.set", "  Team ");
+  setElementDecorative(session, "element.image.a11y.set", false);
+  assert.equal(session.undoStack.length, 1);
+  undo(session);
+  setElementAlt(session, "element.image.a11y.set", null);
+  selectElement(session, "cht-1");
+  setChartDescription(session, "element.chart.a11y.set", "  ");
+  selectElement(session, "tbl-1");
+  setTableCaption(session, "element.table.a11y.set", null);
+  setTableHeaderRow(session, "element.table.a11y.set", true);
+  assert.equal(session.undoStack.length, 0);
+  assert.equal(session.redoStack.length, 1);
+  redo(session);
+  assert.equal(renderModel(session).elements.find((el) => el.id === "img-1")?.alt, "Team");
 });
 
 test("accessibility session commands support undo/redo and reject mismatched element types", () => {

@@ -1,5 +1,5 @@
 import { fillNodeFromRuns, escapeHtmlText } from "./rich-text-editor.js";
-import { escapeA11yAttr, iconA11y } from "./canvas-a11y.js";
+import { iconA11y } from "./canvas-a11y.js";
 import { record } from "./generation-data.js";
 import { t } from "./i18n.js";
 /** @typedef {import("@open-slidestudio/canvas-session").RenderElement} RenderElement */
@@ -62,7 +62,7 @@ export function paintIconSvg(el) {
   const a11y = iconA11y(el);
   const attrs = a11y.decorative
     ? 'aria-hidden="true" focusable="false"'
-    : `role="img" aria-label="${escapeA11yAttr(a11y.label)}"`;
+    : `role="img" aria-label="${escapeHtmlText(a11y.label)}"`;
   return `<svg viewBox="0 0 24 24" width="100%" height="100%" ${attrs}><path fill="${fill}" d="${path}"/></svg>`;
 }
 
@@ -81,7 +81,7 @@ export function paintFaIcon(el, faUnicode) {
   if (a11y.decorative) {
     return `<span class="fa-icon" aria-hidden="true" style="${style}">&#x${escapeHtmlText(uni)};</span>`;
   }
-  return `<span class="fa-icon" role="img" aria-label="${escapeA11yAttr(a11y.label)}" style="${style}"><span aria-hidden="true">&#x${escapeHtmlText(uni)};</span></span>`;
+  return `<span class="fa-icon" role="img" aria-label="${escapeHtmlText(a11y.label)}" style="${style}"><span aria-hidden="true">&#x${escapeHtmlText(uni)};</span></span>`;
 }
 
 /** @param {RenderElement} el @param {(src: string | undefined) => string} mediaUrl */

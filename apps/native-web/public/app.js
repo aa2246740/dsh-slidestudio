@@ -835,6 +835,7 @@ async function flushPendingNotes() {
 
 /** Commit editor-local values before changing context or reading PPTD from disk. */
 async function settlePendingEdits() {
+  if (document.activeElement instanceof HTMLElement && document.activeElement.matches("#ctx-bar .a11y-field")) document.activeElement.blur();
   if (editingId) await commitTextEdit();
   if (editingCell) await commitTableEdit();
   while (pendingNotes) await flushPendingNotes();
@@ -1317,6 +1318,7 @@ function paintSlide(target, m, opts = {}) {
         active: tableCell,
         onSelectCell(ev, ri, ci) {
           ev.stopPropagation();
+          if (ev.currentTarget.isContentEditable) return;
           if (editingCell) {
             void commitTableEdit().catch((error) =>
               showToast(t(`保存表格失败：{p0}`, { p0: error instanceof Error ? error.message : String(error) })));
@@ -1387,8 +1389,8 @@ function paintSlide(target, m, opts = {}) {
         dragClickClaimId = "";
         if (ev.target.classList?.contains("handle")) return;
         if (editingId === el.id) return;
-        const fromCell = Boolean(ev.target.closest?.("td, th"));
-        if (fromCell && (editingCell || ev.target.closest("td, th")?.isContentEditable)) return;
+        const fromCell = ev.target.closest?.("td, th");
+        if (fromCell && (editingCell || fromCell.isContentEditable)) return;
         if (editingCell) {
           void commitTableEdit().catch((error) =>
             showToast(t(`保存表格失败：{p0}`, { p0: error instanceof Error ? error.message : String(error) })));
@@ -4618,7 +4620,7 @@ document.addEventListener(
       void commitTextEdit().catch((error) =>
         showToast(t(`保存文字失败：{p0}`, { p0: error instanceof Error ? error.message : String(error) })));
     }
-    if (editingCell && !target.closest?.("td[contenteditable=true]") && !isCtxChrome(target)) {
+    if (editingCell && !target.closest?.(".is-editing-cell") && !isCtxChrome(target)) {
       void commitTableEdit().catch((error) =>
         showToast(t(`保存表格失败：{p0}`, { p0: error instanceof Error ? error.message : String(error) })));
     }

@@ -21,7 +21,6 @@ import {
   type Bounds,
   type Fill,
   type PptdElement,
-  type PptdProject,
   type TextElement,
   type ShapeElement,
   type ImageElement,
@@ -48,8 +47,8 @@ import { assertShadowValid } from "./shadow-model.js";
 import { connectorPairs, defaultSmartArtLabels, nodePositions } from "./smartart-geometry.js";
 import { applyShapeKind, assertShapeKind } from "./shape-model.js";
 import { insertedChartFill } from "./page-surface.js";
-import { assertControl, clampPageIndex, currentPage, type CanvasSession, type Selection } from "./session-model.js";
-import { pushUndo, undo, redo } from "./undo-stack.js";
+import { assertControl, clampPageIndex, currentPage, type CanvasSession } from "./session-model.js";
+import { pushUndo } from "./undo-stack.js";
 import { assertNoGraphicsOnLayout, assertPageSurface } from "./layout-surface.js";
 
 export { currentPage, pageCount, type CanvasSession, type EditSurface, type Selection } from "./session-model.js";
@@ -1665,16 +1664,26 @@ export function setImageFit(session: CanvasSession, controlId: string, mode: "fi
   (el as ImageElement).fit = { mode };
 }
 
+function setAccessibleText(
+  session: CanvasSession,
+  element: { alt?: string; description?: string; caption?: string },
+  key: "alt" | "description" | "caption",
+  value: string | null,
+): void {
+  const text = value?.trim() || undefined;
+  if (element[key] === text) return;
+  pushUndo(session);
+  if (text) element[key] = text;
+  else delete element[key];
+}
+
 export function setElementAlt(session: CanvasSession, controlId: string, alt: string | null): void {
   assertControl(session, controlId);
   const el = mutableElement(session);
   if (el.elementType !== "image" && el.elementType !== "icon") {
     throw new Error("selected element does not support alt text");
   }
-  pushUndo(session);
-  const trimmed = typeof alt === "string" ? alt.trim() : "";
-  if (trimmed) (el as ImageElement | IconElement).alt = trimmed;
-  else delete (el as ImageElement | IconElement).alt;
+  setAccessibleText(session, el as ImageElement | IconElement, "alt", alt);
 }
 
 export function setElementDecorative(session: CanvasSession, controlId: string, decorative: boolean): void {
@@ -1683,43 +1692,36 @@ export function setElementDecorative(session: CanvasSession, controlId: string, 
   if (el.elementType !== "image" && el.elementType !== "icon") {
     throw new Error("selected element does not support decorative flag");
   }
+  const target = el as ImageElement | IconElement;
+  // An icon's implicit default depends on the alt text; an explicit false must survive clearing it.
+  if ((target.decorative ?? (target.elementType === "icon" && !target.alt?.trim())) === decorative) return;
   pushUndo(session);
-  const next = Boolean(decorative);
-  if (next) {
-    (el as ImageElement | IconElement).decorative = true;
-  } else if (el.elementType === "icon") {
-    (el as IconElement).decorative = false;
-  } else {
-    delete (el as ImageElement).decorative;
-  }
+  if (decorative || target.elementType === "icon") target.decorative = decorative;
+  else delete target.decorative;
 }
 
 export function setChartDescription(session: CanvasSession, controlId: string, description: string | null): void {
   assertControl(session, controlId);
   const el = mutableElement(session);
   if (el.elementType !== "chart") throw new Error("selected element is not chart");
-  pushUndo(session);
-  const trimmed = typeof description === "string" ? description.trim() : "";
-  if (trimmed) (el as ChartElement).description = trimmed;
-  else delete (el as ChartElement).description;
+  setAccessibleText(session, el as ChartElement, "description", description);
 }
 
 export function setTableCaption(session: CanvasSession, controlId: string, caption: string | null): void {
   assertControl(session, controlId);
   const el = mutableElement(session);
   if (el.elementType !== "table") throw new Error("selected element is not table");
-  pushUndo(session);
-  const trimmed = typeof caption === "string" ? caption.trim() : "";
-  if (trimmed) (el as TableElement).caption = trimmed;
-  else delete (el as TableElement).caption;
+  setAccessibleText(session, el as TableElement, "caption", caption);
 }
 
 export function setTableHeaderRow(session: CanvasSession, controlId: string, headerRow: boolean): void {
   assertControl(session, controlId);
   const el = mutableElement(session);
   if (el.elementType !== "table") throw new Error("selected element is not table");
+  const table = el as TableElement;
+  if ((table.headerRow !== false) === headerRow) return;
   pushUndo(session);
-  (el as TableElement).headerRow = Boolean(headerRow);
+  table.headerRow = headerRow;
 }
 
 export function setTableCellText(

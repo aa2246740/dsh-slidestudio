@@ -1,5 +1,5 @@
 import { escapeHtmlText } from "./rich-text-editor.js";
-import { chartA11y, escapeA11yAttr, escapeA11yText } from "./canvas-a11y.js";
+import { chartA11y } from "./canvas-a11y.js";
 
 /** @typedef {import("@open-slidestudio/canvas-session").RenderElement} RenderElement */
 /** @typedef {import("@open-slidestudio/pptd-v2").CategoricalChartModel} CategoricalChartModel */
@@ -288,7 +288,7 @@ const SLIDE_FONT_STACK = "Arial, '微软雅黑', 'Microsoft YaHei', 'PingFang SC
 /** @param {number} w @param {number} h @param {string} body @param {Partial<RenderElement>} [el] */
 export function chartSvgShell(w, h, body, el) {
   const { titleId, descId, title, desc } = chartA11y(el);
-  return `<svg role="img" aria-labelledby="${escapeA11yAttr(titleId)}" aria-describedby="${escapeA11yAttr(descId)}" viewBox="0 0 ${w} ${h}" width="100%" height="100%" font-family="${SLIDE_FONT_STACK}"><title id="${escapeA11yAttr(titleId)}">${escapeA11yText(title)}</title><desc id="${escapeA11yAttr(descId)}">${escapeA11yText(desc)}</desc>${body}</svg>`;
+  return `<svg role="img" aria-labelledby="${titleId}" aria-describedby="${descId}" viewBox="0 0 ${w} ${h}" width="100%" height="100%" font-family="${SLIDE_FONT_STACK}"><title id="${titleId}">${escapeHtmlText(title)}</title><desc id="${descId}">${escapeHtmlText(desc)}</desc>${body}</svg>`;
 }
 
 /** @param {ChartLayout} layout @param {{x?: string, y?: string, secondaryY?: string}} axis @param {string} ink @param {boolean} [secondary] @param {number} [px] */

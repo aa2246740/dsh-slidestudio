@@ -1,52 +1,16 @@
-/**
- * Shared canvas accessibility helpers reused across table, chart, image, and icon renderers
- * in both editor and presentation views.
- */
 /** @typedef {import("@open-slidestudio/canvas-session").RenderElement} RenderElement */
 
 let a11yUidCounter = 0;
 
 /** @param {unknown} value */
-export function trimA11yText(value) {
+function trimA11yText(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-/** @param {unknown} value */
-export function escapeA11yText(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
-/** @param {unknown} value */
-export function escapeA11yAttr(value) {
-  return escapeA11yText(value).replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-}
-
-/** @param {string | undefined} rawId */
-function safeIdToken(rawId) {
-  const token = String(rawId || "el").replace(/[^a-zA-Z0-9_-]/g, "-");
-  return token || "el";
-}
-
 /** @param {string | undefined} type */
-export function chartTypeLabel(type) {
-  const key = String(type || "bar").toLowerCase();
-  /** @type {Record<string, string>} */
-  const labels = {
-    bar: "Bar",
-    column: "Column",
-    line: "Line",
-    area: "Area",
-    pie: "Pie",
-    doughnut: "Doughnut",
-    radar: "Radar",
-    scatter: "Scatter",
-    waterfall: "Waterfall",
-    combo: "Combo",
-  };
-  return labels[key] || (key ? key[0].toUpperCase() + key.slice(1) : "Chart");
+function chartTypeLabel(type) {
+  const key = (type || "bar").toLowerCase();
+  return key.charAt(0).toUpperCase() + key.slice(1);
 }
 
 /** @param {Partial<RenderElement> | null | undefined} el */
@@ -77,13 +41,13 @@ export function buildChartFallbackDescription(el) {
   const title = trimA11yText(el?.chartTitle);
   const series = chartSeriesNames(el);
   const rows = Array.isArray(el?.chartData?.rows) ? el.chartData.rows : [];
-  const categories = rows.map((row) => trimA11yText(row?.[0] == null ? "" : String(row[0]))).filter(Boolean);
+  const categories = rows.map((row) => String(row?.[0] ?? "").trim()).filter(Boolean);
   /** @type {string[]} */
   const parts = [title ? `${kind} titled ${title}` : kind];
   if (series.length) {
     const shown = series.slice(0, 4).join(", ");
     const extra = series.length > 4 ? ` (+${series.length - 4} more)` : "";
-    parts.push(`${series.length} ${series.length === 1 ? "series" : "series"}: ${shown}${extra}`);
+    parts.push(`${series.length} series: ${shown}${extra}`);
   }
   if (rows.length) {
     const sample = categories.slice(0, 4).join(", ");
@@ -100,8 +64,8 @@ export function buildChartFallbackDescription(el) {
  * @param {Partial<RenderElement> | null | undefined} el
  */
 export function chartA11y(el) {
-  const rawId = trimA11yText(el?.id);
-  const suffix = rawId ? safeIdToken(rawId) : `el-${++a11yUidCounter}`;
+  // The rail, canvas and presentation can render the same element in one document.
+  const suffix = ++a11yUidCounter;
   const title = trimA11yText(el?.chartTitle) || `${chartTypeLabel(el?.chartType)} chart`;
   const desc = trimA11yText(el?.description) || buildChartFallbackDescription(el);
   return {

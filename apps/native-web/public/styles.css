@@ -3415,24 +3415,20 @@ body.is-presenting #ctx-menu {
 .el.text.is-link {
   cursor: pointer;
 }
-.el.table.selected .el-table td.is-cell,
-.el.table.selected .el-table th.is-cell {
+.el.table.selected .el-table :is(td, th).is-cell {
   outline: 2px solid var(--a-500);
   outline-offset: -2px;
 }
-.el.table.selected .el-table td.is-cell-range,
-.el.table.selected .el-table th.is-cell-range {
+.el.table.selected .el-table :is(td, th).is-cell-range {
   outline: 1px solid var(--a-300);
   outline-offset: -1px;
   background: rgb(var(--accent-rgb) / 0.08);
 }
-.el-table td.is-header,
-.el-table th.is-header {
+.el-table :is(td, th).is-header {
   background: #f3f4f6;
   font-weight: 600;
 }
-.el-table td.is-editing-cell,
-.el-table th.is-editing-cell {
+.el-table :is(td, th).is-editing-cell {
   outline: 2px solid var(--a-600);
   outline-offset: -2px;
   cursor: text;
@@ -3542,8 +3538,12 @@ body.is-presenting #ctx-menu {
   font-size: 13px;
   background: #fff;
 }
-.el-table td,
-.el-table th {
+/* Keep one sizing group: separate row groups redistribute spare height and resolve percentages independently. */
+.el-table > thead,
+.el-table > thead + tbody {
+  display: contents;
+}
+.el-table :is(td, th) {
   border: 1px solid #d1d5db;
   padding: 4px 6px;
 }
@@ -3551,14 +3551,12 @@ body.is-presenting #ctx-menu {
   text-align: inherit;
   font-weight: inherit;
 }
-.el-table.is-dense td,
-.el-table.is-dense th {
+.el-table.is-dense :is(td, th) {
   padding: 1px 2px;
   white-space: nowrap;
   overflow: hidden;
 }
-.el-table.is-dense td.is-header,
-.el-table.is-dense th.is-header {
+.el-table.is-dense :is(td, th).is-header {
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -3567,26 +3565,20 @@ body.is-presenting #ctx-menu {
 .el.table.selected {
   cursor: grab;
 }
-.el.table.selected td,
-.el.table.selected th {
+.el.table.selected :is(td, th) {
   cursor: grab;
 }
-.el.table.selected td.is-editing-cell,
-.el.table.selected th.is-editing-cell {
+.el.table.selected :is(td, th).is-editing-cell {
   cursor: text;
 }
-.el-table td:hover,
-.el-table th:hover {
+.el-table :is(td, th):hover {
   background: var(--n-50);
 }
-.el-table td.is-header:hover,
-.el-table th.is-header:hover {
+.el-table :is(td, th).is-header:hover {
   background: var(--n-100);
 }
-.el-table td.is-cell:hover,
-.el-table th.is-cell:hover,
-.el-table td.is-cell-range:hover,
-.el-table th.is-cell-range:hover {
+.el-table :is(td, th).is-cell:hover,
+.el-table :is(td, th).is-cell-range:hover {
   background: rgb(var(--accent-rgb) / 0.1);
 }
 .marquee {
@@ -4665,25 +4657,11 @@ body.is-presenting #ctx-menu {
   grid-template-columns: minmax(0, 1fr);
   gap: 5px;
 }
-#property-panel .property-direct-field > textarea.a11y-textarea {
+#property-panel .property-direct-field > textarea.a11y-field {
   padding: 6px 8px;
   line-height: 1.45;
   resize: vertical;
   min-height: 52px;
-}
-#property-panel .a11y-checkbox-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  color: var(--ink);
-  font-size: 12px;
-}
-#property-panel .a11y-checkbox-row input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: var(--a-600);
 }
 #property-panel .property-direct-field > input[type="color"] {
   padding: 3px;
