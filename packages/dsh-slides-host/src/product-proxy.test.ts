@@ -1,17 +1,10 @@
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { isAllowedHost, proxyToEditor, redirectRootToProductHome } from "./product-proxy.js";
+import { createServer, request, type IncomingMessage, type Server } from "node:http";
+import { isAllowedHost, proxyToEditor, shouldProxyToEditor } from "./product-proxy.js";
 import { handleProductRequest, type SlidesHostRuntime } from "./routes.js";
 
-type ProxiedRequest = {
-  method: string | undefined;
-  path: string | undefined;
-  host: string | undefined;
-  origin: string | undefined;
-};
-
-async function listen(server: Server): Promise<string> {
+async function listen(t: TestContext, server: Server): Promise<string> {
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
@@ -19,23 +12,22 @@ async function listen(server: Server): Promise<string> {
       resolve();
     });
   });
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      }),
+  );
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Expected a loopback TCP listener");
   return `http://127.0.0.1:${address.port}`;
-}
-
-async function close(server: Server): Promise<void> {
-  if (!server.listening) return;
-  await new Promise<void>((resolve, reject) => {
-    server.close((error) => (error ? reject(error) : resolve()));
-  });
 }
 
 function sendRequest(
   frontOrigin: string,
   method: string,
   requestPath: string,
-  headers: Record<string, string>,
+  headers: Record<string, string> | string[],
 ): Promise<{
   statusCode: number | undefined;
   headers: Record<string, string | string[] | undefined>;
@@ -55,174 +47,263 @@ function sendRequest(
   });
 }
 
-describe("product proxy loopback Host and Origin validation", () => {
-  it("allows loopback hosts and explicit SLIDESTUDIO_ALLOWED_HOSTS entries only", () => {
-    assert.equal(isAllowedHost("127.0.0.1", ""), true);
-    assert.equal(isAllowedHost("127.0.0.1:13080", ""), true);
-    assert.equal(isAllowedHost("localhost", ""), true);
-    assert.equal(isAllowedHost("localhost:13080", ""), true);
-    assert.equal(isAllowedHost("[::1]", ""), true);
-    assert.equal(isAllowedHost("[::1]:13080", ""), true);
-    assert.equal(isAllowedHost("", ""), false);
-    assert.equal(isAllowedHost(undefined, ""), false);
-    assert.equal(isAllowedHost("rebind.example:13080", ""), false);
-    assert.equal(isAllowedHost("127.0.0.1.rebind.example:13080", ""), false);
-    assert.equal(isAllowedHost("dev.internal:13080", "dev.internal"), true);
-    assert.equal(isAllowedHost("other.internal:13080", "dev.internal"), false);
+function setEnv(t: TestContext, key: string, value: string) {
+  const previous = process.env[key];
+  process.env[key] = value;
+  t.after(() => {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  });
+}
+
+async function proxyServers(t: TestContext, entry: "direct" | "product" = "direct") {
+  const requests: IncomingMessage[] = [];
+  const upstream = createServer((req, res) => {
+    requests.push(req);
+    res.writeHead(202, { "content-type": "text/plain" });
+    res.end("upstream response");
+  });
+  const upstreamOrigin = await listen(t, upstream);
+  setEnv(t, "SLIDESTUDIO_ALLOWED_HOSTS", " , Dev.Example:8080 , , * , *.example, ");
+  setEnv(t, "SLIDESTUDIO_EDITOR_URL", upstreamOrigin);
+  const runtime = { workspaceRoot: process.cwd() } as unknown as SlidesHostRuntime;
+  const front = createServer((req, res) => {
+    if (entry === "direct") return proxyToEditor(req, res, upstreamOrigin);
+    if (!handleProductRequest(runtime, req, res) && !res.headersSent) {
+      res.writeHead(404);
+      res.end("not found");
+    }
+  });
+  const frontOrigin = await listen(t, front);
+  return { frontOrigin, upstreamOrigin, requests, host: new URL(frontOrigin).host };
+}
+
+describe("product proxy", () => {
+  it("does not proxy generate or Pi routes to the editor sidecar", () => {
+    assert.equal(shouldProxyToEditor("/api/generate"), false);
+    assert.equal(shouldProxyToEditor("/api/pi/auth"), false);
+    assert.equal(shouldProxyToEditor("/app/hub.html"), true);
+    assert.equal(shouldProxyToEditor("/app/api/export"), true);
+    assert.equal(shouldProxyToEditor("/api/export"), true);
   });
 
-  it("rejects missing or non-loopback Host headers on redirectRootToProductHome", () => {
-    for (const headers of [{}, { host: "rebind.example:13080" }] as Record<string, string>[]) {
-      const sent = {
-        status: 0,
-        headers: {} as Record<string, string | string[] | undefined>,
-        body: "",
-        headersSent: false,
-      };
-      const req = { method: "GET", url: "/?token=launch", headers } as IncomingMessage;
-      const res = {
-        get headersSent() {
-          return sent.headersSent;
-        },
-        writeHead(status: number, outHeaders?: Record<string, string | string[] | undefined>) {
-          sent.status = status;
-          sent.headers = outHeaders ?? {};
-          sent.headersSent = true;
-        },
-        end(body?: string) {
-          sent.body = body ?? "";
-        },
-      };
-      let authorized = false;
-      redirectRootToProductHome(req, res as unknown as ServerResponse, () => {
-        authorized = true;
-        return true;
-      });
-      assert.equal(authorized, false);
-      assert.equal(sent.status, 421);
-      assert.equal(sent.headers["cache-control"], "no-store");
-      assert.equal(sent.body, JSON.stringify({ error: "host not allowed" }));
+  it("accepts canonical loopback names, bracketed IPv6 and valid optional ports", () => {
+    for (const host of ["127.0.0.1", "localhost", "LOCALHOST", "[::1]", "[0:0:0:0:0:0:0:1]"]) {
+      for (const suffix of ["", ":13080", ":65535"])
+        assert.equal(isAllowedHost(host + suffix, ""), true, host + suffix);
     }
   });
 
-  it("rejects DNS-rebound GET and POST requests in proxyToEditor before contacting upstream", async () => {
-    const requests: ProxiedRequest[] = [];
-    const upstream = createServer((req, res) => {
-      requests.push({
-        method: req.method,
-        path: req.url,
-        host: req.headers.host,
-        origin: req.headers.origin,
-      });
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true }));
-    });
-    const upstreamOrigin = await listen(upstream);
-    const front = createServer((req, res) => proxyToEditor(req, res, upstreamOrigin));
-    try {
-      const frontOrigin = await listen(front);
-      const port = new URL(frontOrigin).port;
-      const rebindHost = `rebind.example:${port}`;
-      const rebindOrigin = `http://${rebindHost}`;
-
-      const getResponse = await sendRequest(frontOrigin, "GET", "/app/api/health", {
-        host: rebindHost,
-        origin: rebindOrigin,
-        "sec-fetch-site": "same-origin",
-      });
-      assert.equal(getResponse.statusCode, 421);
-      assert.equal(getResponse.headers["cache-control"], "no-store");
-      assert.equal(getResponse.body, JSON.stringify({ error: "host not allowed" }));
-
-      const postResponse = await sendRequest(frontOrigin, "POST", "/app/api/open", {
-        host: rebindHost,
-        origin: rebindOrigin,
-        "sec-fetch-site": "same-origin",
-        "content-type": "application/json",
-      });
-      assert.equal(postResponse.statusCode, 421);
-      assert.equal(postResponse.headers["cache-control"], "no-store");
-      assert.equal(postResponse.body, JSON.stringify({ error: "host not allowed" }));
-
-      const badOriginPost = await sendRequest(frontOrigin, "POST", "/app/api/open", {
-        host: `127.0.0.1:${port}`,
-        origin: rebindOrigin,
-        "sec-fetch-site": "same-origin",
-        "content-type": "application/json",
-      });
-      assert.equal(badOriginPost.statusCode, 403);
-      assert.equal(badOriginPost.headers["cache-control"], "no-store");
-      assert.equal(badOriginPost.body, JSON.stringify({ error: "cross-site mutation rejected" }));
-      assert.equal(requests.length, 0);
-    } finally {
-      await close(front);
-      await close(upstream);
+  it("rejects malformed, empty, multi-valued and non-loopback hosts", () => {
+    for (const host of [
+      undefined,
+      "",
+      " ",
+      ["localhost"],
+      ["localhost", "localhost"],
+      "localhost.",
+      "localhost,localhost",
+      "localhost localhost",
+      "127.0.0.1.rebind.example:13080",
+      "127.1",
+      "0.0.0.0",
+      "::1",
+      "[::1",
+      "::1]",
+      "[::2]",
+      "[::1]:",
+      "127.0.0.1:abc",
+      "127.0.0.1:99999",
+      "localhost:0",
+    ]) {
+      assert.equal(isAllowedHost(host, ""), false, JSON.stringify(host));
     }
   });
 
-  it("enforces loopback Host validation at handleProductRequest entry and preserves loopback proxying", async () => {
-    const requests: ProxiedRequest[] = [];
-    const upstream = createServer((req, res) => {
-      requests.push({
-        method: req.method,
-        path: req.url,
-        host: req.headers.host,
-        origin: req.headers.origin,
-      });
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true }));
-    });
-    const upstreamOrigin = await listen(upstream);
-    const previousEditorUrl = process.env.SLIDESTUDIO_EDITOR_URL;
-    process.env.SLIDESTUDIO_EDITOR_URL = upstreamOrigin;
-    const runtime = { workspaceRoot: process.cwd() } as unknown as SlidesHostRuntime;
-    const front = createServer((req, res) => {
-      if (!handleProductRequest(runtime, req, res) && !res.headersSent) {
-        res.writeHead(404);
-        res.end("not found");
-      }
-    });
-    try {
-      const frontOrigin = await listen(front);
-      const port = new URL(frontOrigin).port;
-      const rebindHost = `rebind.example:${port}`;
-      const rebindOrigin = `http://${rebindHost}`;
+  it("matches exact case-insensitive allowlist entries without expanding wildcards or port scope", () => {
+    const allowed = " ,, Dev.Internal , APP.internal:8080 , *, *.internal ,";
+    for (const host of ["DEV.INTERNAL", "dev.internal:13080", "App.Internal:8080"]) {
+      assert.equal(isAllowedHost(host, allowed), true, host);
+    }
+    for (const host of ["app.internal", "app.internal:80", "dev.internal:65536", "other.internal", "*", "*.internal"]) {
+      assert.equal(isAllowedHost(host, allowed), false, host);
+    }
+  });
 
-      const badGet = await sendRequest(frontOrigin, "GET", "/app/api/health", {
-        host: rebindHost,
-        origin: rebindOrigin,
-        "sec-fetch-site": "same-origin",
-      });
-      assert.equal(badGet.statusCode, 421);
-      assert.equal(badGet.headers["cache-control"], "no-store");
-
-      const badPost = await sendRequest(frontOrigin, "POST", "/app/api/open", {
-        host: rebindHost,
-        origin: rebindOrigin,
-        "sec-fetch-site": "same-origin",
-        "content-type": "application/json",
-      });
-      assert.equal(badPost.statusCode, 421);
-      assert.equal(badPost.headers["cache-control"], "no-store");
-      assert.equal(requests.length, 0);
-
-      for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]) {
-        const okGet = await sendRequest(frontOrigin, "GET", "/app/hub.html", { host });
-        assert.equal(okGet.statusCode, 200);
-        const okPost = await sendRequest(frontOrigin, "POST", "/app/api/open", {
-          host,
-          origin: `http://${host}`,
+  for (const entry of ["direct", "product"] as const) {
+    it(`rejects disallowed Hosts before forwarding any method via ${entry}`, async (t) => {
+      const { frontOrigin, requests } = await proxyServers(t, entry);
+      for (const method of ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]) {
+        const response = await sendRequest(frontOrigin, method, "/app/api/open", {
+          host: "rebind.example:13080",
+          origin: "http://rebind.example:13080",
           "sec-fetch-site": "same-origin",
-          "content-type": "application/json",
+          "x-forwarded-host": "localhost",
+          forwarded: "host=localhost",
         });
-        assert.equal(okPost.statusCode, 200);
+        assert.equal(response.statusCode, 421, method);
+        assert.equal(response.headers["cache-control"], "no-store");
+        if (method !== "HEAD") assert.equal(response.body, JSON.stringify({ error: "host not allowed" }));
       }
-      assert.equal(requests.length, 6);
-    } finally {
-      if (previousEditorUrl === undefined) delete process.env.SLIDESTUDIO_EDITOR_URL;
-      else process.env.SLIDESTUDIO_EDITOR_URL = previousEditorUrl;
-      await close(front);
-      await close(upstream);
+      assert.equal(requests.length, 0);
+    });
+
+    it(`rejects duplicate Host fields even when Node exposes only the first via ${entry}`, async (t) => {
+      const { frontOrigin, requests } = await proxyServers(t, entry);
+      const response = await sendRequest(frontOrigin, "GET", "/app/api/health", [
+        "Host",
+        "localhost",
+        "Host",
+        "rebind.example",
+      ]);
+      assert.equal(response.statusCode, 421);
+      assert.equal(requests.length, 0);
+    });
+
+    it(`rejects bad Origins before rewriting or forwarding via ${entry}`, async (t) => {
+      const { frontOrigin, requests, host } = await proxyServers(t, entry);
+      for (const method of ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]) {
+        const response = await sendRequest(frontOrigin, method, "/app/api/reviews/ai-lock/status", {
+          host,
+          origin: "http://rebind.example",
+          "sec-fetch-site": "same-origin",
+        });
+        assert.equal(response.statusCode, 403, method);
+        assert.equal(response.headers["cache-control"], "no-store");
+      }
+      assert.equal(requests.length, 0);
+    });
+  }
+
+  it("validates the product entry even on retired routes that never call the proxy", async (t) => {
+    const { frontOrigin, requests, host } = await proxyServers(t, "product");
+    for (const path of ["/api/generate", "/api/pi/auth"]) {
+      assert.equal((await sendRequest(frontOrigin, "POST", path, { host: "rebind.example" })).statusCode, 421);
+      assert.equal((await sendRequest(frontOrigin, "POST", path, { host, origin: "null" })).statusCode, 403);
+      assert.equal((await sendRequest(frontOrigin, "POST", path, { host })).statusCode, 410);
     }
+    assert.equal(requests.length, 0);
+  });
+
+  it("rejects mutations from a different Origin without contacting the editor", async (t) => {
+    const { frontOrigin, requests, host } = await proxyServers(t);
+    const port = Number(new URL(frontOrigin).port);
+    const otherPort = port === 65535 ? port - 1 : port + 1;
+    for (const origin of [
+      `http://127.0.0.1:${otherPort}`,
+      `http://localhost:${port}`,
+      "null",
+      "",
+      `https://${host}`,
+      `ftp://${host}`,
+      `http://user@${host}`,
+      `${frontOrigin}/`,
+      `${frontOrigin}/path`,
+      `${frontOrigin}?q`,
+      `${frontOrigin}#fragment`,
+      `${frontOrigin}, ${frontOrigin}`,
+    ]) {
+      const response = await sendRequest(frontOrigin, "POST", "/app/api/open", {
+        host,
+        origin,
+        "sec-fetch-site": "same-origin",
+        "x-forwarded-proto": "https",
+      });
+      assert.equal(response.statusCode, 403, origin);
+      assert.equal(response.body, JSON.stringify({ error: "cross-site mutation rejected" }));
+    }
+    assert.equal(requests.length, 0);
+  });
+
+  it("rejects cross-site fetch mutations without contacting the editor", async (t) => {
+    const { frontOrigin, requests, host } = await proxyServers(t);
+    for (const site of ["cross-site", "unexpected"]) {
+      const response = await sendRequest(frontOrigin, "POST", "/app/api/open", {
+        host,
+        origin: frontOrigin,
+        "sec-fetch-site": site,
+      });
+      assert.equal(response.statusCode, 403);
+      assert.equal(response.body, JSON.stringify({ error: "cross-site mutation rejected" }));
+    }
+    assert.equal(requests.length, 0);
+  });
+
+  it("checks Referer on writes without Origin and keeps non-browser callers working", async (t) => {
+    const { frontOrigin, requests, host } = await proxyServers(t);
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const response = await sendRequest(frontOrigin, method, "/app/api/open", {
+        host,
+        referer: "http://other.example/page",
+      });
+      assert.equal(response.statusCode, 403, method);
+    }
+    assert.equal(requests.length, 0);
+    for (const headers of [{ host }, { host, referer: `${frontOrigin}/app/?view=1` }] as Record<string, string>[]) {
+      assert.equal((await sendRequest(frontOrigin, "POST", "/app/api/open", headers)).statusCode, 202);
+    }
+  });
+
+  it("rewrites same-origin mutations to the editor origin and preserves the upstream response", async (t) => {
+    const { frontOrigin, upstreamOrigin, requests, host } = await proxyServers(t, "product");
+    for (const [authority, origin] of [
+      [host, frontOrigin],
+      ["LOCALHOST:13080", "http://localhost:13080"],
+      ["127.0.0.1:80", "http://127.0.0.1"],
+      ["localhost", "http://localhost:80"],
+      ["[::1]", "http://[::1]"],
+      ["[0:0:0:0:0:0:0:1]:13080", "http://[::1]:13080"],
+      ["dev.example:8080", "http://DEV.example:8080"],
+    ] as const) {
+      const response = await sendRequest(frontOrigin, "POST", "/app/api/open", {
+        host: authority,
+        origin,
+        "sec-fetch-site": "same-origin",
+      });
+      assert.equal(response.statusCode, 202, authority);
+      assert.equal(response.body, "upstream response");
+      const received = requests.at(-1)!;
+      assert.equal(received.method, "POST");
+      assert.equal(received.url, "/api/open");
+      assert.equal(received.headers.host, new URL(upstreamOrigin).host);
+      assert.equal(received.headers.origin, upstreamOrigin);
+    }
+  });
+
+  it("ignores forwarded authorities and strips them before the upstream hop", async (t) => {
+    const { frontOrigin, requests, host } = await proxyServers(t);
+    for (const site of ["same-origin", "same-site", "none"]) {
+      const response = await sendRequest(frontOrigin, "PATCH", "/app/api/open", {
+        host,
+        origin: frontOrigin,
+        "sec-fetch-site": site,
+        "x-forwarded-host": "other.example",
+        forwarded: "host=other.example;proto=https",
+        "x-forwarded-proto": "https",
+      });
+      assert.equal(response.statusCode, 202);
+      const received = requests.at(-1)!;
+      assert.equal(received.headers["x-forwarded-host"], undefined);
+      assert.equal(received.headers.forwarded, undefined);
+      assert.equal(received.headers["x-forwarded-proto"], undefined);
+    }
+  });
+
+  it("preserves ordinary navigation but never forwards an upgrade", async (t) => {
+    const { frontOrigin, host, requests } = await proxyServers(t, "product");
+    for (const method of ["GET", "HEAD", "OPTIONS"]) {
+      const response = await sendRequest(frontOrigin, method, "/app/hub.html", {
+        host,
+        referer: "https://other.example/",
+      });
+      assert.equal(response.statusCode, 202);
+    }
+    const response = await sendRequest(frontOrigin, "GET", "/app/hub.html", {
+      host,
+      upgrade: "websocket",
+      connection: "Upgrade",
+    });
+    assert.equal(response.statusCode, 400);
+    assert.equal(requests.length, 3);
   });
 });

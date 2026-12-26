@@ -29,59 +29,95 @@ const HOP = new Set([
   "transfer-encoding",
   "upgrade",
 ]);
-const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-export const LOOPBACK_HOST_RE = /^(?:127\.0\.0\.1|\[?::1\]?|localhost)(?::\d+)?$/i;
+function parseAuthority(value: unknown, scheme: string): URL | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\[[\da-f:.]+\]|[a-z\d._-]+)(?::(\d{1,5}))?$/i.exec(value);
+  if (!match || Number(match[2]) === 0) return null;
+  const url = URL.parse(`${scheme}://${value}`);
+  // Normalize IPv6 and default ports, but do not turn abbreviated or numeric IPv4 aliases into loopback.
+  if (!value.startsWith("[") && url?.hostname !== match[1]?.toLowerCase()) return null;
+  return url;
+}
 
-/**
- * Standalone product routes listen on loopback only. Reject any request whose
- * Host is missing or outside loopback (and any explicit SLIDESTUDIO_ALLOWED_HOSTS
- * allowlist) before rewriting Host/Origin or forwarding to the editor sidecar.
- */
+function parseOrigin(value: unknown): URL | null {
+  const parts = typeof value === "string" && /^(https?):\/\/(.+)$/i.exec(value);
+  return parts ? parseAuthority(parts[2], parts[1]!) : null;
+}
+
+export function isLoopbackOrigin(value: unknown): boolean {
+  const origin = parseOrigin(value);
+  return origin !== null && LOOPBACK_HOSTS.has(origin.hostname);
+}
+
 export function isAllowedHost(
   hostHeader: unknown,
   allowedHostsEnv: string | undefined = process.env.SLIDESTUDIO_ALLOWED_HOSTS,
 ): boolean {
-  const host = String(hostHeader ?? "").trim();
-  if (!host) return false;
-  if (LOOPBACK_HOST_RE.test(host)) return true;
-  const extra = (allowedHostsEnv ?? "")
-    .split(",")
-    .map((entry) => entry.trim().toLowerCase())
-    .filter(Boolean);
-  if (extra.length === 0) return false;
-  const lower = host.toLowerCase();
-  const hostname = lower.replace(/:\d+$/, "");
-  return extra.includes(lower) || extra.includes(hostname);
+  if (typeof hostHeader !== "string") return false;
+  const host = hostHeader.toLowerCase();
+  const url = parseAuthority(host, "http");
+  if (!url) return false;
+  if (LOOPBACK_HOSTS.has(url.hostname)) return true;
+  return (allowedHostsEnv ?? "").split(",").some((entry) => {
+    const allowed = entry.trim().toLowerCase();
+    return allowed === host || allowed === url.hostname;
+  });
 }
 
-export function rejectDisallowedHost(req: IncomingMessage, res: ServerResponse): boolean {
-  if (isAllowedHost(req.headers?.host)) return false;
-  res.writeHead(421, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-  res.end(JSON.stringify({ error: "host not allowed" }));
-  return true;
+export function requestHostAllowed(req: IncomingMessage, allowedHostsEnv?: string): boolean {
+  // Node normally discards duplicate Host fields from req.headers.
+  return (req.headersDistinct?.host?.length ?? 1) === 1 && isAllowedHost(req.headers?.host, allowedHostsEnv);
 }
 
-/**
- * The editor proxy runs before the host request guard, so it owns the
- * browser-to-host CSRF check: a mutation must come from this host's own origin
- * (same rule as the sidecar) and satisfy the loopback host allowlist, and only
- * then is it presented to the sidecar as same-origin.
- */
-function crossSiteMutation(req: IncomingMessage): boolean {
-  if (!MUTATING.has(req.method ?? "GET")) return false;
-  const site = String(req.headers?.["sec-fetch-site"] ?? "").toLowerCase();
-  if (site && site !== "same-origin" && site !== "same-site" && site !== "none") return true;
-  const origin = String(req.headers?.origin ?? "").trim();
-  if (!origin) return false;
-  try {
-    const originHost = new URL(origin).host;
-    if (!isAllowedHost(originHost)) return true;
-    const reqHost = String(req.headers?.host ?? "").trim();
-    return originHost.toLowerCase() !== reqHost.toLowerCase();
-  } catch {
-    return true;
+export function fetchSiteAllowed(site: unknown): boolean {
+  return (
+    site === undefined ||
+    (typeof site === "string" && ["same-origin", "same-site", "none"].includes(site.toLowerCase()))
+  );
+}
+
+function productOriginAllowed(req: IncomingMessage, mutating: boolean): boolean {
+  const { origin, referer, "sec-fetch-site": site } = req.headers;
+  if (mutating && !fetchSiteAllowed(site)) return false;
+  // The editor checks Origin even on GET for review lock status.
+  // Ordinary navigations may have an external Referer, and CLI clients send neither header.
+  if (origin === undefined && (!mutating || referer === undefined)) return true;
+  const scheme = req.socket && "encrypted" in req.socket && req.socket.encrypted ? "https" : "http";
+  const expected = URL.parse(`${scheme}://${req.headers.host}`);
+  if (!expected) return false;
+  if (origin !== undefined) return parseOrigin(origin)?.origin === expected.origin;
+  return sameOriginReferer(req, expected);
+}
+
+function sameOriginReferer(req: IncomingMessage, expected: URL): boolean {
+  const referer = req.headers.referer;
+  if (
+    typeof referer !== "string" ||
+    !/^https?:\/\//i.test(referer) ||
+    (req.headersDistinct?.referer?.length ?? 1) > 1
+  ) {
+    return false;
   }
+  const source = URL.parse(referer);
+  return !!source && !source.username && !source.password && source.origin === expected.origin;
+}
+
+export function rejectInvalidProductRequest(req: IncomingMessage, res: ServerResponse): boolean {
+  const reject = (status: number, error: string) => {
+    res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    res.end(JSON.stringify({ error }));
+    return true;
+  };
+  if (!requestHostAllowed(req)) return reject(421, "host not allowed");
+  const mutating = !SAFE_METHODS.has(req.method ?? "GET");
+  if (!productOriginAllowed(req, mutating)) {
+    return reject(403, mutating ? "cross-site mutation rejected" : "origin not allowed");
+  }
+  if (req.headers.upgrade !== undefined) return reject(400, "upgrade not supported");
+  return false;
 }
 
 export function shouldProxyToEditor(pathname: string): boolean {
@@ -117,7 +153,7 @@ export function redirectRootToProductHome(
   res: ServerResponse,
   authorizeIndex?: (req: IncomingMessage, res: ServerResponse) => boolean,
 ): void {
-  if (rejectDisallowedHost(req, res)) return;
+  if (rejectInvalidProductRequest(req, res)) return;
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { allow: "GET, HEAD", "cache-control": "no-store" });
     res.end();
@@ -138,19 +174,15 @@ export function editorPath(pathname: string): string {
   return pathname;
 }
 
-export function proxyToEditor(req: IncomingMessage, res: ServerResponse, origin = editorOrigin()): void {
-  if (rejectDisallowedHost(req, res)) return;
-  if (crossSiteMutation(req)) {
-    res.writeHead(403, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-    res.end(JSON.stringify({ error: "cross-site mutation rejected" }));
-    return;
-  }
-  const target = new URL(origin);
+export function proxyToEditor(req: IncomingMessage, res: ServerResponse, origin?: string): void {
+  if (rejectInvalidProductRequest(req, res)) return;
+  const target = new URL(origin ?? editorOrigin());
   const incoming = new URL(req.url ?? "/", "http://127.0.0.1");
   const targetPath = `${editorPath(incoming.pathname)}${incoming.search}`;
   const headers: http.OutgoingHttpHeaders = {};
   for (const [key, value] of Object.entries(req.headers)) {
-    if (HOP.has(key.toLowerCase())) continue;
+    const name = key.toLowerCase();
+    if (HOP.has(name) || name === "forwarded" || name.startsWith("x-forwarded-")) continue;
     headers[key] = value;
   }
   // The product host and sidecar must travel as a pair. The upstream stays
@@ -195,7 +227,7 @@ export function proxyToEditor(req: IncomingMessage, res: ServerResponse, origin 
     }
     const body = JSON.stringify({
       error: "editor sidecar unavailable",
-      origin,
+      origin: target.origin,
     });
     res.writeHead(503, { "content-type": "application/json; charset=utf-8" });
     res.end(body);

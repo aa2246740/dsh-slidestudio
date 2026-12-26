@@ -31,9 +31,11 @@ import { parseByokUpsert, readByokProviders, removeByokProvider, upsertByokProvi
 import { loadProject } from "@open-slidestudio/pptd-v2";
 import {
   editorOrigin as defaultEditorOrigin,
-  LOOPBACK_HOST_RE,
+  fetchSiteAllowed,
+  isLoopbackOrigin,
   proxyToEditor,
-  rejectDisallowedHost,
+  rejectInvalidProductRequest,
+  requestHostAllowed,
   shouldProxyToEditor,
 } from "./product-proxy.js";
 import { isForbiddenGenerateRoute, type SlidesLlmModel } from "./args.js";
@@ -397,23 +399,16 @@ const PROVIDER_ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
  * non-JSON bodies.
  */
 function requestGuardFailure(req: IncomingMessage): string | undefined {
-  if (!LOOPBACK_HOST_RE.test(String(req.headers?.host ?? ""))) {
+  if (!requestHostAllowed(req, "")) {
     return "host not allowed";
   }
   const method = req.method ?? "GET";
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return undefined;
-  const site = String(req.headers?.["sec-fetch-site"] ?? "").toLowerCase();
-  if (site && site !== "same-origin" && site !== "same-site" && site !== "none") {
+  if (!fetchSiteAllowed(req.headers["sec-fetch-site"])) {
     return "cross-site request rejected";
   }
-  const origin = String(req.headers?.origin ?? "");
-  if (origin) {
-    try {
-      if (!LOOPBACK_HOST_RE.test(new URL(origin).host)) return "origin not allowed";
-    } catch {
-      return "origin not allowed";
-    }
-  }
+  const origin = req.headers.origin;
+  if (origin !== undefined && !isLoopbackOrigin(origin)) return "origin not allowed";
   const type = String(req.headers?.["content-type"] ?? "");
   // Browsers send `Content-Length: 0` on a bodyless POST (session stop); only a
   // request that actually carries bytes has a body whose type must be JSON.
@@ -440,7 +435,7 @@ function match(pathname: string, pattern: string): Record<string, string> | unde
 }
 
 export function handleProductRequest(runtime: SlidesHostRuntime, req: IncomingMessage, res: ServerResponse): boolean {
-  if (rejectDisallowedHost(req, res)) return true;
+  if (rejectInvalidProductRequest(req, res)) return true;
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const pathname = url.pathname;
   if (pathname === "/api/generate" || pathname === "/api/generate-status") {

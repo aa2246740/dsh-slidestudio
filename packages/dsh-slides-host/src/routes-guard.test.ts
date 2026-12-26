@@ -40,6 +40,26 @@ function invoke(
   });
 }
 
+it("requires a well-formed loopback Host and Origin even when proxy aliases are configured", async (t) => {
+  const previous = process.env.SLIDESTUDIO_ALLOWED_HOSTS;
+  process.env.SLIDESTUDIO_ALLOWED_HOSTS = "dev.example";
+  t.after(() => {
+    if (previous === undefined) delete process.env.SLIDESTUDIO_ALLOWED_HOSTS;
+    else process.env.SLIDESTUDIO_ALLOWED_HOSTS = previous;
+  });
+  for (const host of ["dev.example", "localhost:99999", "[::1", "localhost,localhost"]) {
+    const result = await invoke({ host });
+    assert.equal(result.status, 403, host);
+    assert.equal(result.json.error, "host not allowed");
+  }
+  for (const origin of ["http://dev.example", "http://user@localhost", "http://localhost/path", "null"]) {
+    const result = await invoke({ origin });
+    assert.equal(result.status, 403, origin);
+    assert.equal(result.json.error, "origin not allowed");
+  }
+  assert.equal((await invoke({ host: "[0:0:0:0:0:0:0:1]:13080", origin: "http://[::1]:13080" })).status, 404);
+});
+
 it("lets a bodyless POST through: browsers send Content-Length: 0 on stop", async () => {
   const result = await invoke({ "content-length": "0" });
   assert.notEqual(result.json.error, "mutating requests require application/json");
