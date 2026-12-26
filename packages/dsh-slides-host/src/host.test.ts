@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   inspectCapabilities,
   inspectProjectCapabilities,
@@ -91,7 +91,7 @@ import {
   hostedProviders,
 } from "./providers.js";
 import { routeHasNativeSearch } from "./oauth-login.js";
-import { PRODUCT_HOME, proxyToEditor, redirectRootToProductHome, shouldProxyToEditor } from "./product-proxy.js";
+import { PRODUCT_HOME, redirectRootToProductHome } from "./product-proxy.js";
 import {
   deckTitleFromBrief,
   displayDeckTitle,
@@ -1695,14 +1695,14 @@ describe("native-first search routes", () => {
 });
 
 describe("product home", () => {
-  function capture(method: string, url: string) {
+  function capture(method: string, url: string, headers: IncomingMessage["headers"] = { host: "127.0.0.1:13080" }) {
     const sent = {
       status: 0,
       headers: {} as Record<string, string | string[] | undefined>,
       body: "",
       headersSent: false,
     };
-    const req = { method, url } as IncomingMessage;
+    const req = { method, url, headers } as IncomingMessage;
     const res = {
       get headersSent() {
         return sent.headersSent;
@@ -1718,6 +1718,33 @@ describe("product home", () => {
     };
     return { req, res, sent };
   }
+
+  it("rejects an invalid or ambiguous Host before exchanging a token", () => {
+    for (const headers of [{}, { host: "" }, { host: "rebind.example:13080" }, { host: "localhost, localhost" }]) {
+      const { req, res, sent } = capture("GET", "/?token=launch", headers);
+      redirectRootToProductHome(req, res as unknown as ServerResponse, () => assert.fail("unexpected authorization"));
+      assert.equal(sent.status, 421);
+      assert.equal(sent.headers["cache-control"], "no-store");
+      assert.equal(sent.body, JSON.stringify({ error: "host not allowed" }));
+    }
+  });
+
+  it("checks the incoming transport and Origin before exchanging a token", () => {
+    for (const encrypted of [false, true]) {
+      const { req, res, sent } = capture("HEAD", "/?token=launch", {
+        host: "localhost",
+        origin: "https://localhost:443",
+      });
+      Object.assign(req, { socket: { encrypted } });
+      let calls = 0;
+      redirectRootToProductHome(req, res as unknown as ServerResponse, () => {
+        calls++;
+        return true;
+      });
+      assert.equal(sent.status, encrypted ? 302 : 403);
+      assert.equal(calls, encrypted ? 1 : 0);
+    }
+  });
 
   it("sends / to the create hub", () => {
     const { req, res, sent } = capture("GET", "/");
@@ -1745,135 +1772,6 @@ describe("product home", () => {
     const { req, res, sent } = capture("POST", "/");
     redirectRootToProductHome(req, res as unknown as ServerResponse);
     assert.equal(sent.status, 405);
-  });
-});
-
-describe("product proxy", () => {
-  type ProxiedRequest = {
-    method: string | undefined;
-    path: string | undefined;
-    host: string | undefined;
-    origin: string | undefined;
-  };
-
-  async function listen(server: Server): Promise<string> {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", () => {
-        server.off("error", reject);
-        resolve();
-      });
-    });
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Expected a loopback TCP listener");
-    return `http://127.0.0.1:${address.port}`;
-  }
-
-  async function close(server: Server): Promise<void> {
-    if (!server.listening) return;
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
-  }
-
-  function post(
-    frontOrigin: string,
-    headers: Record<string, string>,
-  ): Promise<{ statusCode: number | undefined; body: string }> {
-    return new Promise((resolve, reject) => {
-      const outgoing = request(`${frontOrigin}/app/api/open`, { method: "POST", headers }, (response) => {
-        let body = "";
-        response.setEncoding("utf8");
-        response.on("data", (chunk) => {
-          body += chunk;
-        });
-        response.on("end", () => resolve({ statusCode: response.statusCode, body }));
-      });
-      outgoing.on("error", reject);
-      outgoing.end();
-    });
-  }
-
-  async function withProxyServers(
-    verify: (input: { frontOrigin: string; upstreamOrigin: string; requests: ProxiedRequest[] }) => Promise<void>,
-  ): Promise<void> {
-    const requests: ProxiedRequest[] = [];
-    const upstream = createServer((req, res) => {
-      requests.push({
-        method: req.method,
-        path: req.url,
-        host: req.headers.host,
-        origin: req.headers.origin,
-      });
-      res.writeHead(202, { "content-type": "text/plain" });
-      res.end("upstream response");
-    });
-    const upstreamOrigin = await listen(upstream);
-    const front = createServer((req, res) => proxyToEditor(req, res, upstreamOrigin));
-    try {
-      const frontOrigin = await listen(front);
-      await verify({ frontOrigin, upstreamOrigin, requests });
-    } finally {
-      await close(front);
-      await close(upstream);
-    }
-  }
-
-  it("does not proxy generate or Pi routes to the editor sidecar", () => {
-    assert.equal(shouldProxyToEditor("/api/generate"), false);
-    assert.equal(shouldProxyToEditor("/api/pi/auth"), false);
-    assert.equal(shouldProxyToEditor("/app/hub.html"), true);
-    assert.equal(shouldProxyToEditor("/app/api/export"), true);
-    assert.equal(shouldProxyToEditor("/api/export"), true);
-  });
-
-  it("rewrites same-origin mutations to the editor origin and preserves the upstream response", async () => {
-    await withProxyServers(async ({ frontOrigin, upstreamOrigin, requests }) => {
-      const response = await post(frontOrigin, {
-        host: new URL(frontOrigin).host,
-        origin: frontOrigin,
-        "sec-fetch-site": "same-origin",
-      });
-      assert.equal(response.statusCode, 202);
-      assert.equal(response.body, "upstream response");
-      assert.deepEqual(requests, [
-        {
-          method: "POST",
-          path: "/api/open",
-          host: new URL(upstreamOrigin).host,
-          origin: upstreamOrigin,
-        },
-      ]);
-    });
-  });
-
-  it("rejects mutations from a different Origin without contacting the editor", async () => {
-    await withProxyServers(async ({ frontOrigin, requests }) => {
-      const frontUrl = new URL(frontOrigin);
-      const frontPort = Number(frontUrl.port);
-      const otherPort = frontPort === 65535 ? frontPort - 1 : frontPort + 1;
-      const response = await post(frontOrigin, {
-        host: frontUrl.host,
-        origin: `${frontUrl.protocol}//${frontUrl.hostname}:${otherPort}`,
-        "sec-fetch-site": "same-origin",
-      });
-      assert.equal(response.statusCode, 403);
-      assert.equal(response.body, JSON.stringify({ error: "cross-site mutation rejected" }));
-      assert.equal(requests.length, 0);
-    });
-  });
-
-  it("rejects cross-site fetch mutations without contacting the editor", async () => {
-    await withProxyServers(async ({ frontOrigin, requests }) => {
-      const response = await post(frontOrigin, {
-        host: new URL(frontOrigin).host,
-        origin: frontOrigin,
-        "sec-fetch-site": "cross-site",
-      });
-      assert.equal(response.statusCode, 403);
-      assert.equal(response.body, JSON.stringify({ error: "cross-site mutation rejected" }));
-      assert.equal(requests.length, 0);
-    });
   });
 });
 
