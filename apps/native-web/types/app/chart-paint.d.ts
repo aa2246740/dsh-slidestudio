@@ -76,6 +76,7 @@ type Appearance = ReturnType<typeof chartAppearance>;
 export type PartialAppearance = Partial<Appearance>;
 export type ChartFills = ReturnType<typeof chartFillPlan>;
 export type SpecialChartInput = {
+  el?: RenderElement;
   appearance: Appearance;
   fills: ChartFills;
   w: number;

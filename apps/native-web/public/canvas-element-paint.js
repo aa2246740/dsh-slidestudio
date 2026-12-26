@@ -1,4 +1,5 @@
 import { fillNodeFromRuns, escapeHtmlText } from "./rich-text-editor.js";
+import { iconA11y } from "./canvas-a11y.js";
 import { record } from "./generation-data.js";
 import { t } from "./i18n.js";
 /** @typedef {import("@open-slidestudio/canvas-session").RenderElement} RenderElement */
@@ -58,7 +59,11 @@ export function paintIconSvg(el) {
     circle: "M12 3a9 9 0 110 18 9 9 0 010-18z",
   };
   const path = d[name] || d.star;
-  return `<svg viewBox="0 0 24 24" width="100%" height="100%"><path fill="${fill}" d="${path}"/></svg>`;
+  const a11y = iconA11y(el);
+  const attrs = a11y.decorative
+    ? 'aria-hidden="true" focusable="false"'
+    : `role="img" aria-label="${escapeHtmlText(a11y.label)}"`;
+  return `<svg viewBox="0 0 24 24" width="100%" height="100%" ${attrs}><path fill="${fill}" d="${path}"/></svg>`;
 }
 
 /** @param {RenderElement} el @param {Readonly<Record<string, string>>} faUnicode */
@@ -70,8 +75,13 @@ export function paintFaIcon(el, faUnicode) {
   if (!uni) return paintIconSvg(el);
   const family = prefix === "fab" ? "Font Awesome 6 Brands" : "Font Awesome 6 Free";
   const weight = prefix === "fas" ? 900 : 400;
+  const a11y = iconA11y(el);
+  const style = `font-family:'${family}';font-weight:${weight};color:${fill};font-size:80%`;
   // uni is from the bundled fa-unicode map; fill/family are escaped above.
-  return `<span class="fa-icon" style="font-family:'${family}';font-weight:${weight};color:${fill};font-size:80%">&#x${escapeHtmlText(uni)};</span>`;
+  if (a11y.decorative) {
+    return `<span class="fa-icon" aria-hidden="true" style="${style}">&#x${escapeHtmlText(uni)};</span>`;
+  }
+  return `<span class="fa-icon" role="img" aria-label="${escapeHtmlText(a11y.label)}" style="${style}"><span aria-hidden="true">&#x${escapeHtmlText(uni)};</span></span>`;
 }
 
 /** @param {RenderElement} el @param {(src: string | undefined) => string} mediaUrl */

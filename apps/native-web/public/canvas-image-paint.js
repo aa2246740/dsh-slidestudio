@@ -5,6 +5,7 @@ import {
   paintCropChromeStyles,
   shadowFollowsClip,
 } from "./canvas-element-paint.js";
+import { imageA11y } from "./canvas-a11y.js";
 import { t } from "./i18n.js";
 /** @typedef {import("@open-slidestudio/canvas-session").RenderElement} RenderElement */
 
@@ -27,6 +28,16 @@ export function paintCanvasImage(node, el, { cropping, mediaUrl, startCropDrag, 
   const surface = pictureSurface(host);
   surface.style.backgroundImage = `url("${mediaUrl(el.src)}")`;
   surface.style.backgroundRepeat = "no-repeat";
+  const a11y = imageA11y(el);
+  if (a11y.decorative) {
+    surface.setAttribute("aria-hidden", "true");
+    surface.removeAttribute("role");
+    surface.removeAttribute("aria-label");
+  } else {
+    surface.removeAttribute("aria-hidden");
+    surface.setAttribute("role", "img");
+    surface.setAttribute("aria-label", a11y.label);
+  }
   if (cropping) {
     node.classList.add("is-cropping");
     surface.style.clipPath = "";

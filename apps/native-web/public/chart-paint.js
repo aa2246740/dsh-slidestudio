@@ -244,6 +244,7 @@ function categoricalPaint(el, categorical, frame, appearance, base) {
   const axisTitles = axisTitlesSvg(layout, el.chartAxis || {}, ink, false, fonts.axisTitle);
   return {
     ...base,
+    el,
     appearance,
     w,
     h,
@@ -268,7 +269,7 @@ function paintPieSvg(input) {
   const { layout, categorical, appearance, swatch, ink, showLabels } = input;
   const vals = categorical.series[0]?.values || [];
   const sum = vals.reduce((a, b) => a + b, 0);
-  if (sum <= 0) return chartSvgShell(input.w, input.h, `${input.titleSvg}${input.legend}${input.axisSvg}`);
+  if (sum <= 0) return chartSvgShell(input.w, input.h, `${input.titleSvg}${input.legend}${input.axisSvg}`, input.el);
   const cx = layout.plot.x + layout.plot.w / 2;
   const cy = layout.plot.y + layout.plot.h / 2;
   const r = Math.min(layout.plot.w, layout.plot.h) / 2;
@@ -291,7 +292,7 @@ function paintPieSvg(input) {
     }
     a0 = a1;
   });
-  return chartSvgShell(input.w, input.h, `${input.titleSvg}${parts.join("")}${input.legend}${input.axisSvg}`);
+  return chartSvgShell(input.w, input.h, `${input.titleSvg}${parts.join("")}${input.legend}${input.axisSvg}`, input.el);
 }
 
 /** @param {CategoricalPaint} input */
@@ -347,6 +348,7 @@ function paintLineAreaSvg(input) {
     input.w,
     input.h,
     `${input.titleSvg}${input.gridSvg}${axisLinesSvg(appearance, plot, zeroY)}${paths}${input.labelsSvg}${catLabs}${input.legend}${input.axisTitles}`,
+    input.el,
   );
 }
 
@@ -430,6 +432,7 @@ function paintHorizontalBarsSvg(input) {
     input.w,
     input.h,
     `${input.titleSvg}${grid}${axisLinesSvg(appearance, hPlot, zeroX, true)}${bars}${input.multiLevelLabels}${input.legend}${input.axisTitles}`,
+    input.el,
   );
 }
 
@@ -479,5 +482,6 @@ function paintColumnBarsSvg(input) {
     input.w,
     input.h,
     `${input.titleSvg}${input.gridSvg}${axisLinesSvg(appearance, plot, zeroY)}${bars}${input.labelsSvg}${input.multiLevelLabels}${input.legend}${input.axisTitles}`,
+    input.el,
   );
 }

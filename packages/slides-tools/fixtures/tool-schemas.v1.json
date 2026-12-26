@@ -1981,6 +1981,12 @@
                     "required": [
                       "shapeName"
                     ]
+                  },
+                  "alt": {
+                    "type": "string"
+                  },
+                  "decorative": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false,
@@ -2298,6 +2304,12 @@
                       }
                     },
                     "description": "Rectangular grid: every row must match columnWidths length; keep { text: \"\" } placeholder cells for positions covered by rowSpan/colSpan."
+                  },
+                  "caption": {
+                    "type": "string"
+                  },
+                  "headerRow": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false,
@@ -2808,6 +2820,9 @@
                       "percentStacked"
                     ],
                     "description": "Bar grouping. Omit for clustered. stacked and percentStacked apply to bar charts only."
+                  },
+                  "description": {
+                    "type": "string"
                   }
                 },
                 "additionalProperties": false,
@@ -3079,6 +3094,12 @@
                         ]
                       }
                     ]
+                  },
+                  "alt": {
+                    "type": "string"
+                  },
+                  "decorative": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false,
@@ -4840,6 +4861,12 @@
                     "required": [
                       "shapeName"
                     ]
+                  },
+                  "alt": {
+                    "type": "string"
+                  },
+                  "decorative": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false,
@@ -5157,6 +5184,12 @@
                       }
                     },
                     "description": "Rectangular grid: every row must match columnWidths length; keep { text: \"\" } placeholder cells for positions covered by rowSpan/colSpan."
+                  },
+                  "caption": {
+                    "type": "string"
+                  },
+                  "headerRow": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false,
@@ -5667,6 +5700,9 @@
                       "percentStacked"
                     ],
                     "description": "Bar grouping. Omit for clustered. stacked and percentStacked apply to bar charts only."
+                  },
+                  "description": {
+                    "type": "string"
                   }
                 },
                 "additionalProperties": false,
@@ -5938,6 +5974,12 @@
                         ]
                       }
                     ]
+                  },
+                  "alt": {
+                    "type": "string"
+                  },
+                  "decorative": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false,
@@ -7628,6 +7670,12 @@
                         "required": [
                           "shapeName"
                         ]
+                      },
+                      "alt": {
+                        "type": "string"
+                      },
+                      "decorative": {
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false,
@@ -7945,6 +7993,12 @@
                           }
                         },
                         "description": "Rectangular grid: every row must match columnWidths length; keep { text: \"\" } placeholder cells for positions covered by rowSpan/colSpan."
+                      },
+                      "caption": {
+                        "type": "string"
+                      },
+                      "headerRow": {
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false,
@@ -8455,6 +8509,9 @@
                           "percentStacked"
                         ],
                         "description": "Bar grouping. Omit for clustered. stacked and percentStacked apply to bar charts only."
+                      },
+                      "description": {
+                        "type": "string"
                       }
                     },
                     "additionalProperties": false,
@@ -8726,6 +8783,12 @@
                             ]
                           }
                         ]
+                      },
+                      "alt": {
+                        "type": "string"
+                      },
+                      "decorative": {
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false,

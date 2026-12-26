@@ -747,3 +747,23 @@ rows:
     status: verified
     testId: EO-ASSISTANT-ATT-005
     surface: chrome.global
+  - id: element.image.a11y.set
+    path: rows/element/image/a11y/set
+    status: verified
+    testId: EO-ELEMENT-IMAGE-A11Y-SET
+    surface: element.image
+  - id: element.icon.a11y.set
+    path: rows/element/icon/a11y/set
+    status: verified
+    testId: EO-ELEMENT-ICON-A11Y-SET
+    surface: element.icon
+  - id: element.chart.a11y.set
+    path: rows/element/chart/a11y/set
+    status: verified
+    testId: EO-ELEMENT-CHART-A11Y-SET
+    surface: element.chart
+  - id: element.table.a11y.set
+    path: rows/element/table/a11y/set
+    status: verified
+    testId: EO-ELEMENT-TABLE-A11Y-SET
+    surface: element.table

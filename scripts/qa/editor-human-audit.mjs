@@ -36,8 +36,12 @@ const server = spawn(process.execPath, ["apps/native-web/src/server.mjs"], {
   env: { ...process.env, PORT: String(PORT) },
   stdio: ["ignore", "pipe", "pipe"],
 });
-server.stdout.on("data", (chunk) => { serverLog += chunk; });
-server.stderr.on("data", (chunk) => { serverLog += chunk; });
+server.stdout.on("data", (chunk) => {
+  serverLog += chunk;
+});
+server.stderr.on("data", (chunk) => {
+  serverLog += chunk;
+});
 
 async function waitForHealth() {
   for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -77,10 +81,16 @@ async function screenshot(name) {
 
 async function rawModel() {
   return page.evaluate(async () => {
-    const response = await fetch("/api/model");
+    const project = new URLSearchParams(location.search).get("project") || "";
+    const tab = sessionStorage.getItem("oss:tabId") || "default";
+    const response = await fetch(`/api/model?${new URLSearchParams({ project, tab })}`);
     const text = await response.text();
     let body;
-    try { body = JSON.parse(text); } catch { body = { raw: text }; }
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = { raw: text };
+    }
     return { status: response.status, body };
   });
 }
@@ -117,7 +127,7 @@ async function addTableAndType(text) {
   await pickTableSize(page, 2, 2);
   const table = page.locator("#slide .el.table.selected").first();
   await table.waitFor({ state: "visible" });
-  const cell = table.locator("td").first();
+  const cell = table.locator("td, th").first();
   await cell.dblclick();
   await page.keyboard.type(text);
   assert.equal(await cell.innerText(), text, "typed table value must be visible before boundary action");
@@ -150,7 +160,10 @@ try {
     );
     await page.waitForTimeout(250);
     const activeDom = await page.locator("#rail .thumb.active").getAttribute("data-page-index");
-    const staleTableVisible = await page.locator(`#slide .el.table[data-id="${id}"]`).isVisible().catch(() => false);
+    const staleTableVisible = await page
+      .locator(`#slide .el.table[data-id="${id}"]`)
+      .isVisible()
+      .catch(() => false);
     assert.equal(activeDom, "1", "rail DOM must follow the model page after leaving a table cell");
     assert.equal(staleTableVisible, false, "old-page table must not remain visible after page switch");
     return { modelPage: switched.body.model.pageIndex, activeDom, staleTableVisible };
@@ -214,7 +227,10 @@ try {
       after.body.model.pageIndex >= 0 && after.body.model.pageIndex < after.body.model.pageCount,
       `undo left invalid page ${after.body.model.pageIndex}/${after.body.model.pageCount}`,
     );
-    return { before: [before.pageIndex, before.pageCount], after: [after.body.model.pageIndex, after.body.model.pageCount] };
+    return {
+      before: [before.pageIndex, before.pageCount],
+      after: [after.body.model.pageIndex, after.body.model.pageCount],
+    };
   });
 
   await runCase("table edit is one undoable transaction across the toolbar boundary", async () => {
@@ -250,12 +266,19 @@ try {
 
     await page.locator("#shape-search").fill("rect");
     const filteredShapeCount = await page.locator("#shape-grid .shape-cell").count();
-    assert.ok(filteredShapeCount > 0 && filteredShapeCount < allShapeCount,
-      `shape search did not narrow the gallery: ${filteredShapeCount}/${allShapeCount}`);
+    assert.ok(
+      filteredShapeCount > 0 && filteredShapeCount < allShapeCount,
+      `shape search did not narrow the gallery: ${filteredShapeCount}/${allShapeCount}`,
+    );
     await page.locator("#shape-search").fill("");
     await page.locator("#shape-cats .shape-cat").nth(1).click();
-    assert.ok(await page.locator("#shape-cats .shape-cat").nth(1).evaluate((node) => node.classList.contains("on")),
-      "shape category click did not update the selected category");
+    assert.ok(
+      await page
+        .locator("#shape-cats .shape-cat")
+        .nth(1)
+        .evaluate((node) => node.classList.contains("on")),
+      "shape category click did not update the selected category",
+    );
     assert.ok(await page.locator("#shape-grid .shape-cell").count(), "selected shape category was empty");
 
     await page.locator('#lib-tabs [data-lib="line"]').click();
@@ -267,12 +290,14 @@ try {
     await clickUi(page, 'button[data-insert="shape"]');
     await page.locator('#lib-tabs [data-lib="icon"]').click();
     await page.locator('#icon-styles [data-style="far"]').click();
-    assert.ok(await page.locator('#icon-styles [data-style="far"]').evaluate((node) => node.classList.contains("on")),
-      "outline icon-style switch did not become active");
+    assert.ok(
+      await page.locator('#icon-styles [data-style="far"]').evaluate((node) => node.classList.contains("on")),
+      "outline icon-style switch did not become active",
+    );
     const outlineIconCount = await page.locator("#icon-grid button").count();
     assert.ok(outlineIconCount > 0, "outline icon library was empty");
     await page.locator('#icon-styles [data-style="fas"]').click();
-    await page.locator('#icon-cats button', { hasText: "箭头" }).click();
+    await page.locator("#icon-cats button", { hasText: "箭头" }).click();
     const arrowIconCount = await page.locator("#icon-grid button").count();
     assert.ok(arrowIconCount > 0, "arrow icon category was empty");
     await screenshot("shape-library-filters");
@@ -315,7 +340,11 @@ try {
       if (!rejected && body.cmd === "setRichText") {
         rejected = true;
         expectedFaultResponses += 1;
-        await route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"INJECTED_SAVE_FAILURE"}' });
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: '{"error":"INJECTED_SAVE_FAILURE"}',
+        });
         return;
       }
       await route.continue();
@@ -328,15 +357,21 @@ try {
       await page.locator("#rail .thumb").nth(1).click();
       await page.waitForTimeout(450);
       assert.equal((await model()).pageIndex, 0, "failed text save must block the first navigation");
-      assert.match(await page.locator(`#slide .el.text[data-id="${id}"]`).innerText(), new RegExp(value),
-        "failed text save must leave the local editable value visible");
+      assert.match(
+        await page.locator(`#slide .el.text[data-id="${id}"]`).innerText(),
+        new RegExp(value),
+        "failed text save must leave the local editable value visible",
+      );
 
       await page.locator("#rail .thumb").nth(1).click();
       await poll((entry) => entry.body.model?.pageIndex === 1, "text-save retry did not allow navigation");
       await page.locator("#rail .thumb").nth(0).click();
       const restored = await poll((entry) => entry.body.model?.pageIndex === 0, "could not return to text page");
-      assert.equal(restored.body.model.elements.find((element) => element.id === id)?.text, value,
-        "retried text save did not persist the local edit");
+      assert.equal(
+        restored.body.model.elements.find((element) => element.id === id)?.text,
+        value,
+        "retried text save did not persist the local edit",
+      );
       return { rejected, finalPage: restored.body.model.pageIndex, text: value };
     } finally {
       await page.unroute("**/api/command", handler);
@@ -352,7 +387,11 @@ try {
       if (!rejected && body.cmd === "setNotes") {
         rejected = true;
         expectedFaultResponses += 1;
-        await route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"INJECTED_NOTES_FAILURE"}' });
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: '{"error":"INJECTED_NOTES_FAILURE"}',
+        });
         return;
       }
       await route.continue();

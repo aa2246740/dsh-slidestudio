@@ -25,6 +25,8 @@ export type ChartRenderFields = {
   chartColors: string[];
   /** Bar grouping; `clustered` for every chart that is not a bar chart. */
   chartGrouping: ChartGrouping;
+  /** Accessible summary description for assistive technologies. */
+  description?: string;
 };
 
 export function chartRenderFields(
@@ -36,6 +38,7 @@ export function chartRenderFields(
     chart: true,
     ...(chart.gapWidth !== undefined ? { gapWidth: chart.gapWidth } : {}),
     ...(templateChartStyle ? { templateChartStyle } : {}),
+    ...(chart.description !== undefined ? { description: chart.description } : {}),
     chartTitle: typeof chart.title === "string" ? chart.title : chart.title?.text,
     chartType: chart.series[0]?.type ?? "bar",
     chartData: chart.data,

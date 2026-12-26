@@ -111,7 +111,7 @@ try {
   await page.locator('#insert-toolbar [data-control="insert.table"]').first().click();
   await page.locator(`.table-size-cell[data-r="2"][data-c="2"]`).click();
   await page.waitForSelector("#slide .el.selected.table", { timeout: 8000 });
-  const td = page.locator("#slide .el.selected.table td").first();
+  const td = page.locator("#slide .el.selected.table :is(td, th)").first();
   await td.waitFor({ state: "visible" });
   const cursor = await td.evaluate((el) => getComputedStyle(el).cursor);
   if (cursor !== "grab") fail(`selected table cell cursor should be grab, got ${cursor}`);

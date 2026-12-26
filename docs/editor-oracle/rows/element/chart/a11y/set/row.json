@@ -1,0 +1,42 @@
+{
+  "id": "element.chart.a11y.set",
+  "version": 1,
+  "status": "verified",
+  "surface": "element.chart",
+  "title": "图表无障碍描述",
+  "kimiUi": {
+    "controlLabel": "图表无障碍描述",
+    "location": "右侧属性面板",
+    "appearsWhen": "editor"
+  },
+  "preconditions": {
+    "fixtureId": "syn-empty",
+    "pageIndex": 0,
+    "selection": {
+      "kind": "element",
+      "elementType": "chart"
+    }
+  },
+  "action": {
+    "type": "input",
+    "steps": ["编辑图表无障碍描述"]
+  },
+  "evidence": {
+    "screenshots": {
+      "before": "shots/before.png",
+      "after": "shots/after.png"
+    },
+    "pptd": {
+      "summary": "native session mutates chart description field in PPTD"
+    }
+  },
+  "test": {
+    "id": "EO-ELEMENT-CHART-A11Y-SET"
+  },
+  "oracle": {
+    "source": "native-a11y",
+    "capturedAt": "2026-12-25T00:00:00.000Z",
+    "agent": "a11y"
+  },
+  "updatedAt": "2026-12-25T00:00:00.000Z"
+}

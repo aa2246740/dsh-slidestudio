@@ -1,0 +1,42 @@
+{
+  "id": "element.icon.a11y.set",
+  "version": 1,
+  "status": "verified",
+  "surface": "element.icon",
+  "title": "图标无障碍属性",
+  "kimiUi": {
+    "controlLabel": "图标无障碍属性",
+    "location": "右侧属性面板",
+    "appearsWhen": "editor"
+  },
+  "preconditions": {
+    "fixtureId": "syn-empty",
+    "pageIndex": 0,
+    "selection": {
+      "kind": "element",
+      "elementType": "icon"
+    }
+  },
+  "action": {
+    "type": "input",
+    "steps": ["编辑图标替代文本或装饰性标记"]
+  },
+  "evidence": {
+    "screenshots": {
+      "before": "shots/before.png",
+      "after": "shots/after.png"
+    },
+    "pptd": {
+      "summary": "native session mutates icon alt and decorative fields in PPTD"
+    }
+  },
+  "test": {
+    "id": "EO-ELEMENT-ICON-A11Y-SET"
+  },
+  "oracle": {
+    "source": "native-a11y",
+    "capturedAt": "2026-12-25T00:00:00.000Z",
+    "agent": "a11y"
+  },
+  "updatedAt": "2026-12-25T00:00:00.000Z"
+}

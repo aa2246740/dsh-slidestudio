@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { nativeCapability, hasNativeModelKey } from "./native-health.mjs";
+import { A11Y_MUTATING_COMMANDS, a11yCommandAction } from "./a11y-commands.mjs";
 import { rasterRuntimeReady } from "@open-slidestudio/presentation-run";
 /**
  * Offline native PPTD shell server.
@@ -293,6 +294,7 @@ const ORACLE_CONTROLS = [
   "chrome.workspace.assistant.attach.vision.models",
   "chrome.comments.targets",
   "contextmenu.open",
+  "element.image.a11y.set", "element.icon.a11y.set", "element.chart.a11y.set", "element.table.a11y.set",
   ...LAYOUT_CONTROL_IDS,
 ];
 
@@ -315,6 +317,7 @@ const PROJECT_MUTATING_COMMANDS = new Set([
   "setRotation",
   "setOpacity",
   "setImageFit",
+  ...A11Y_MUTATING_COMMANDS,
   "setImageSrc",
   "setIconName",
   "setLineArrow",
@@ -4195,9 +4198,9 @@ const server = http.createServer(diagnostics.wrap(async (req, res) => {
           case "persist":
             break;
           default: {
-            const layoutAction = layoutCommandAction(native, body, s, cmd);
-            if (!layoutAction) return json(res, 400, { error: `unknown cmd: ${cmd}` });
-            layoutAction();
+            const action = layoutCommandAction(native, body, s, cmd) || a11yCommandAction(native, body, s, cmd);
+            if (!action) return json(res, 400, { error: `unknown cmd: ${cmd}` });
+            action();
             break;
           }
         }

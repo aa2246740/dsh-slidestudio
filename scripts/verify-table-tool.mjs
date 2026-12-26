@@ -58,7 +58,7 @@ async function waitEditingCell(page) {
   await page.waitForFunction(
     () => {
       const a = document.activeElement;
-      return Boolean(a && a.isContentEditable && a.closest?.("td"));
+      return Boolean(a && a.isContentEditable && a.closest?.("td, th"));
     },
     null,
     { timeout: 5000 },
@@ -108,7 +108,7 @@ try {
   await page.screenshot({ path: path.join(OUT_DIR, "qa-table-editing.png") });
   await clickSlide(page, 20, 20);
   await page.waitForFunction(
-    () => !document.querySelector("#slide td.is-editing-cell, #slide td[contenteditable='true']"),
+    () => !document.querySelector("#slide .is-editing-cell, #slide :is(td, th)[contenteditable='true']"),
     null,
     { timeout: 5000 },
   );
@@ -154,12 +154,15 @@ try {
   pass("Tab then Enter edits the next cell");
 
   await clickCell(page, id, 0, 0);
+  if (await page.locator('#property-toggle[aria-expanded="false"]').isVisible()) {
+    await clickUi(page, "#property-toggle");
+  }
   await page.waitForSelector("#ctx-bar:not([hidden]) #pop-table", { timeout: 8000 });
   if (!(await page.locator("#pop-table.open").count())) {
     await clickUi(page, "#pop-table > button");
     await page.waitForSelector("#pop-table.open", { timeout: 4000 });
   }
-  await clickUi(page, "#pop-table .ctx-btn", { text: "+行" });
+  await clickUi(page, '#pop-table-panel [data-control="element.table.row.add"]');
   await page.waitForTimeout(250);
   data = await readModel(page);
   table = (data.model?.elements || []).find((e) => e.id === id);
