@@ -14,7 +14,6 @@ import {
   clickUi,
   pickTableSize,
   clickSlide,
-  clickCell,
   dblclickCell,
   dblclickEl,
   dragEl,
@@ -27,9 +26,7 @@ import {
   restartNativeWebServer,
 } from "./gestures.mjs";
 
-const BASE = process.env.BASE || "http://127.0.0.1:55200";
-const OUT =
-  process.env.QA_GENERATED_EDITOR_OUT || path.join(ROOT, "output", "qa-generated-editor");
+const OUT = process.env.QA_GENERATED_EDITOR_OUT || path.join(ROOT, "output", "qa-generated-editor");
 const ART = "/opt/cursor/artifacts/qa-generated-editor";
 const VIDEO_DIR = path.join(OUT, "playwright-video");
 const SRC =
@@ -75,11 +72,9 @@ function hexEq(a, b) {
 }
 
 async function waitSelectedType(page, type, timeout = 8000) {
-  await page.waitForFunction(
-    (want) => Boolean(document.querySelector(`#slide .el.${want}.selected`)),
-    type,
-    { timeout },
-  );
+  await page.waitForFunction((want) => Boolean(document.querySelector(`#slide .el.${want}.selected`)), type, {
+    timeout,
+  });
 }
 
 function copySandbox() {
@@ -254,7 +249,7 @@ try {
     if (!table) throw new Error("inserted table missing");
     await dblclickCell(page, table.id, 0, 0);
     await page.waitForFunction(
-      () => Boolean(document.activeElement?.isContentEditable && document.activeElement.closest?.("td")),
+      () => Boolean(document.activeElement?.isContentEditable && document.activeElement.closest?.("td, th")),
       null,
       { timeout: 4000 },
     );
@@ -399,7 +394,10 @@ try {
     await typeInto(page, "生成页批注测试");
     await clickUi(page, ".pin-card [data-act=save]");
     await page.waitForTimeout(200);
-    const railText = await page.locator("#comment-rail").innerText().catch(() => "");
+    const railText = await page
+      .locator("#comment-rail")
+      .innerText()
+      .catch(() => "");
     if (!railText.includes("批注")) throw new Error(`rail ${JSON.stringify(railText)}`);
     await clickUi(page, "#btn-mode-edit");
     await page.waitForFunction(() => document.getElementById("comment-layer")?.hidden, null, { timeout: 4000 });

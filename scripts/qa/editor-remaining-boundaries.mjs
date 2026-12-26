@@ -32,12 +32,14 @@ async function randomPort() {
   return port;
 }
 
-const PORT = Number(process.env.QA_PORT || await randomPort());
+const PORT = Number(process.env.QA_PORT || (await randomPort()));
 const BASE = `http://127.0.0.1:${PORT}`;
 const SOURCE = path.join(ROOT, "fixtures/okp-yu7-ppt");
 const SCRATCH = fs.mkdtempSync(path.join(os.tmpdir(), "oss-editor-remaining-boundaries-"));
 const OUT = path.resolve(process.env.QA_OUT || path.join(os.tmpdir(), "oss-editor-remaining-boundaries-report"));
-const ONLY = String(process.env.QA_ONLY || "").trim().toLowerCase();
+const ONLY = String(process.env.QA_ONLY || "")
+  .trim()
+  .toLowerCase();
 fs.mkdirSync(OUT, { recursive: true });
 
 const report = {
@@ -59,8 +61,12 @@ const server = spawn(process.execPath, ["apps/native-web/src/server.mjs"], {
   env: { ...process.env, PORT: String(PORT) },
   stdio: ["ignore", "pipe", "pipe"],
 });
-server.stdout.on("data", (chunk) => { serverLog += chunk; });
-server.stderr.on("data", (chunk) => { serverLog += chunk; });
+server.stdout.on("data", (chunk) => {
+  serverLog += chunk;
+});
+server.stderr.on("data", (chunk) => {
+  serverLog += chunk;
+});
 
 async function waitHealth() {
   for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -235,7 +241,7 @@ try {
     await table.waitFor({ state: "visible" });
     const tableId = await table.getAttribute("data-id");
     assert.ok(tableId, "inserted table must expose a stable id");
-    const cell = table.locator("td").first();
+    const cell = table.locator("td, th").first();
     await cell.dblclick();
     await page.keyboard.type("BOUNDARY_TABLE_SNAPSHOT");
     assert.equal(await cell.innerText(), "BOUNDARY_TABLE_SNAPSHOT");
@@ -243,8 +249,9 @@ try {
     await clickUi(page, "#btn-versions");
     await page.locator("#version-menu:not([hidden])").waitFor({ state: "visible" });
     const [response] = await Promise.all([
-      page.waitForResponse((entry) =>
-        new URL(entry.url()).pathname === "/api/versions" && entry.request().method() === "POST"),
+      page.waitForResponse(
+        (entry) => new URL(entry.url()).pathname === "/api/versions" && entry.request().method() === "POST",
+      ),
       clickUi(page, "#version-save"),
     ]);
     assert.equal(response.status(), 200);
@@ -289,11 +296,22 @@ try {
     const modelValue = chart?.chartData?.rows?.at(-1)?.at(-1);
 
     await clickUi(page, "#btn-undo");
-    await pollModel((model) => JSON.stringify(model.elements.find((element) => element.id === id)?.chartData) === JSON.stringify(baselineData),
-      "one undo did not restore the pre-edit chart data");
+    await pollModel(
+      (model) =>
+        JSON.stringify(model.elements.find((element) => element.id === id)?.chartData) === JSON.stringify(baselineData),
+      "one undo did not restore the pre-edit chart data",
+    );
     await clickUi(page, "#btn-redo");
-    await pollModel((model) => String(model.elements.find((element) => element.id === id)?.chartData?.rows?.at(-1)?.at(-1)) === value,
-      "redo did not restore the immediately closed chart edit");
+    await pollModel(
+      (model) =>
+        String(
+          model.elements
+            .find((element) => element.id === id)
+            ?.chartData?.rows?.at(-1)
+            ?.at(-1),
+        ) === value,
+      "redo did not restore the immediately closed chart edit",
+    );
 
     await page.locator("#ctx-bar").getByRole("button", { name: "编辑数据", exact: true }).click();
     await page.locator("#chart-overlay:not([hidden])").waitFor({ state: "visible" });
@@ -306,14 +324,33 @@ try {
     await page.locator("#rail .thumb").first().click();
     current = await pollModel((model) => model.pageIndex === 0, "could not return to the edited chart page");
     chart = current.elements.find((element) => element.id === id);
-    assert.equal(String(chart?.chartData?.rows?.at(-1)?.at(-1)), switchValue,
-      "page-switch flush must stay bound to the original chart object");
+    assert.equal(
+      String(chart?.chartData?.rows?.at(-1)?.at(-1)),
+      switchValue,
+      "page-switch flush must stay bound to the original chart object",
+    );
     await clickUi(page, "#btn-undo");
-    await pollModel((model) => String(model.elements.find((element) => element.id === id)?.chartData?.rows?.at(-1)?.at(-1)) === value,
-      "one undo after page-switch flush must restore the previous chart value");
+    await pollModel(
+      (model) =>
+        String(
+          model.elements
+            .find((element) => element.id === id)
+            ?.chartData?.rows?.at(-1)
+            ?.at(-1),
+        ) === value,
+      "one undo after page-switch flush must restore the previous chart value",
+    );
     await clickUi(page, "#btn-redo");
-    await pollModel((model) => String(model.elements.find((element) => element.id === id)?.chartData?.rows?.at(-1)?.at(-1)) === switchValue,
-      "redo must restore the page-switch-flushed chart value");
+    await pollModel(
+      (model) =>
+        String(
+          model.elements
+            .find((element) => element.id === id)
+            ?.chartData?.rows?.at(-1)
+            ?.at(-1),
+        ) === switchValue,
+      "redo must restore the page-switch-flushed chart value",
+    );
 
     await page.locator(`#slide .el.chart[data-id="${id}"]`).click({ force: true });
     await page.locator("#ctx-bar").getByRole("button", { name: "编辑数据", exact: true }).click();
@@ -322,9 +359,19 @@ try {
     await invalidCell.fill("not-a-number");
     await invalidCell.press("Tab");
     await clickUi(page, "#chart-overlay-close");
-    await page.waitForFunction(() => /不是有效数字|请输入数字/.test(document.getElementById("chart-data-status")?.textContent || ""));
-    assert.equal(await page.locator("#chart-overlay").isVisible(), true, "invalid chart draft must keep the overlay open");
-    assert.equal(await invalidCell.inputValue(), "not-a-number", "invalid chart draft must remain visible for correction");
+    await page.waitForFunction(() =>
+      /不是有效数字|请输入数字/.test(document.getElementById("chart-data-status")?.textContent || ""),
+    );
+    assert.equal(
+      await page.locator("#chart-overlay").isVisible(),
+      true,
+      "invalid chart draft must keep the overlay open",
+    );
+    assert.equal(
+      await invalidCell.inputValue(),
+      "not-a-number",
+      "invalid chart draft must remain visible for correction",
+    );
     assert.equal(await invalidCell.getAttribute("aria-invalid"), "true");
     await invalidCell.fill(switchValue);
     await invalidCell.press("Tab");
@@ -334,7 +381,17 @@ try {
 
     assert.equal(reopenedValue, value, "last chart cell reverted when the overlay closed immediately");
     assert.equal(String(modelValue), value, "last chart cell was absent from the persisted model used for export");
-    return { chartId: id, before, typed: value, reopenedValue, modelValue, switchValue, baselineData, exported, screenshot };
+    return {
+      chartId: id,
+      before,
+      typed: value,
+      reopenedValue,
+      modelValue,
+      switchValue,
+      baselineData,
+      exported,
+      screenshot,
+    };
   });
 
   await runCase("focused text edit is committed before export", async () => {
@@ -355,91 +412,106 @@ try {
     return { textId: id, persistedText: value, exported, screenshot };
   });
 
-  await runCase("empty or corrupt image selection leaves the document unchanged while valid insert and replace work", async () => {
-    await openCase("image-boundaries");
-    const before = (await apiModel()).elements.filter((element) => element.type === "image").length;
+  await runCase(
+    "empty or corrupt image selection leaves the document unchanged while valid insert and replace work",
+    async () => {
+      await openCase("image-boundaries");
+      const before = (await apiModel()).elements.filter((element) => element.type === "image").length;
 
-    const [emptyChooser] = await Promise.all([
-      page.waitForEvent("filechooser"),
-      clickUi(page, 'button[data-insert="image"]'),
-    ]);
-    await emptyChooser.setFiles([]);
-    await page.waitForTimeout(250);
-    const afterEmpty = (await apiModel()).elements.filter((element) => element.type === "image").length;
-    assert.equal(afterEmpty, before, "empty file selection must not insert an image");
+      const [emptyChooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        clickUi(page, 'button[data-insert="image"]'),
+      ]);
+      await emptyChooser.setFiles([]);
+      await page.waitForTimeout(250);
+      const afterEmpty = (await apiModel()).elements.filter((element) => element.type === "image").length;
+      assert.equal(afterEmpty, before, "empty file selection must not insert an image");
 
-    const corrupt = path.join(SCRATCH, "corrupt-image.png");
-    fs.writeFileSync(corrupt, "this is not a PNG image", "utf8");
-    const [corruptChooser] = await Promise.all([
-      page.waitForEvent("filechooser"),
-      clickUi(page, 'button[data-insert="image"]'),
-    ]);
-    await corruptChooser.setFiles(corrupt);
-    await page.waitForFunction(
-      (count) => {
-        const toast = document.getElementById("app-toast");
-        return document.querySelectorAll("#slide .el.image").length !== count || Boolean(toast && !toast.hidden);
-      },
-      before,
-      { timeout: 5_000 },
-    );
-    const afterCorrupt = (await apiModel()).elements.filter((element) => element.type === "image").length;
-    const corruptNotice = await page.locator("#app-toast").innerText().catch(() => "");
-    assert.equal(afterCorrupt, before, "corrupt PNG must be rejected without adding an image element");
-    assert.match(corruptNotice, /图片|PNG|文件|格式|损坏|读取/i, "corrupt PNG rejection must be visible to the user");
+      const corrupt = path.join(SCRATCH, "corrupt-image.png");
+      fs.writeFileSync(corrupt, "this is not a PNG image", "utf8");
+      const [corruptChooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        clickUi(page, 'button[data-insert="image"]'),
+      ]);
+      await corruptChooser.setFiles(corrupt);
+      await page.waitForFunction(
+        (count) => {
+          const toast = document.getElementById("app-toast");
+          return document.querySelectorAll("#slide .el.image").length !== count || Boolean(toast && !toast.hidden);
+        },
+        before,
+        { timeout: 5_000 },
+      );
+      const afterCorrupt = (await apiModel()).elements.filter((element) => element.type === "image").length;
+      const corruptNotice = await page
+        .locator("#app-toast")
+        .innerText()
+        .catch(() => "");
+      assert.equal(afterCorrupt, before, "corrupt PNG must be rejected without adding an image element");
+      assert.match(corruptNotice, /图片|PNG|文件|格式|损坏|读取/i, "corrupt PNG rejection must be visible to the user");
 
-    const [insertChooser] = await Promise.all([
-      page.waitForEvent("filechooser"),
-      clickUi(page, 'button[data-insert="image"]'),
-    ]);
-    await insertChooser.setFiles(path.join(SOURCE, "media/bg_data.png"));
-    const inserted = await pollModel(
-      (model) => model.elements.filter((element) => element.type === "image").length === before + 1,
-      "valid PNG did not insert",
-    );
-    const validImage = inserted.elements.filter((element) => element.type === "image").at(-1);
-    assert.ok(validImage?.id, "valid image insertion must expose an element id");
-    const originalSrc = validImage.src;
-    await page.locator(`#slide .el.image[data-id="${validImage.id}"]`).click({ force: true });
-    await page.locator("#ctx-bar").getByRole("button", { name: "图片", exact: true }).click();
-    const [cancelReplacementChooser] = await Promise.all([
-      page.waitForEvent("filechooser"),
-      page.locator('#pop-image .ctx-btn[data-control="element.image.replace"]').filter({ hasText: /^替换$/ }).click(),
-    ]);
-    await cancelReplacementChooser.setFiles([]);
-    await page.waitForTimeout(250);
-    const afterReplacementCancel = await apiModel();
-    assert.equal(afterReplacementCancel.elements.find((element) => element.id === validImage.id)?.src, originalSrc,
-      "cancelling image replacement must preserve the original image source");
+      const [insertChooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        clickUi(page, 'button[data-insert="image"]'),
+      ]);
+      await insertChooser.setFiles(path.join(SOURCE, "media/bg_data.png"));
+      const inserted = await pollModel(
+        (model) => model.elements.filter((element) => element.type === "image").length === before + 1,
+        "valid PNG did not insert",
+      );
+      const validImage = inserted.elements.filter((element) => element.type === "image").at(-1);
+      assert.ok(validImage?.id, "valid image insertion must expose an element id");
+      const originalSrc = validImage.src;
+      await page.locator(`#slide .el.image[data-id="${validImage.id}"]`).click({ force: true });
+      await page.locator("#ctx-bar").getByRole("button", { name: "图片", exact: true }).click();
+      const [cancelReplacementChooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        page
+          .locator('#pop-image .ctx-btn[data-control="element.image.replace"]')
+          .filter({ hasText: /^替换$/ })
+          .click(),
+      ]);
+      await cancelReplacementChooser.setFiles([]);
+      await page.waitForTimeout(250);
+      const afterReplacementCancel = await apiModel();
+      assert.equal(
+        afterReplacementCancel.elements.find((element) => element.id === validImage.id)?.src,
+        originalSrc,
+        "cancelling image replacement must preserve the original image source",
+      );
 
-    await page.locator(`#slide .el.image[data-id="${validImage.id}"]`).click({ force: true });
-    const imagePop = page.locator("#pop-image");
-    if (!(await imagePop.evaluate((node) => node.classList.contains("open")))) {
-      await imagePop.locator(":scope > button").click();
-    }
-    const [replacementChooser] = await Promise.all([
-      page.waitForEvent("filechooser"),
-      page.locator('#pop-image .ctx-btn[data-control="element.image.replace"]').filter({ hasText: /^替换$/ }).click(),
-    ]);
-    await replacementChooser.setFiles(path.join(SOURCE, "media/bg_cover.jpg"));
-    const replaced = await pollModel(
-      (model) => model.elements.find((element) => element.id === validImage.id)?.src !== originalSrc,
-      "valid image replacement did not persist",
-    );
-    const replacementSrc = replaced.elements.find((element) => element.id === validImage.id)?.src;
-    const screenshot = await capture("image-valid-replacement");
-    return {
-      emptySelectionImageDelta: afterEmpty - before,
-      nativePickerCancelProven: false,
-      browserReplacementCancelProven: true,
-      corruptSelectionImageDelta: afterCorrupt - before,
-      corruptNotice,
-      validImageId: validImage.id,
-      originalSrc,
-      replacementSrc,
-      screenshot,
-    };
-  });
+      await page.locator(`#slide .el.image[data-id="${validImage.id}"]`).click({ force: true });
+      const imagePop = page.locator("#pop-image");
+      if (!(await imagePop.evaluate((node) => node.classList.contains("open")))) {
+        await imagePop.locator(":scope > button").click();
+      }
+      const [replacementChooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        page
+          .locator('#pop-image .ctx-btn[data-control="element.image.replace"]')
+          .filter({ hasText: /^替换$/ })
+          .click(),
+      ]);
+      await replacementChooser.setFiles(path.join(SOURCE, "media/bg_cover.jpg"));
+      const replaced = await pollModel(
+        (model) => model.elements.find((element) => element.id === validImage.id)?.src !== originalSrc,
+        "valid image replacement did not persist",
+      );
+      const replacementSrc = replaced.elements.find((element) => element.id === validImage.id)?.src;
+      const screenshot = await capture("image-valid-replacement");
+      return {
+        emptySelectionImageDelta: afterEmpty - before,
+        nativePickerCancelProven: false,
+        browserReplacementCancelProven: true,
+        corruptSelectionImageDelta: afterCorrupt - before,
+        corruptNotice,
+        validImageId: validImage.id,
+        originalSrc,
+        replacementSrc,
+        screenshot,
+      };
+    },
+  );
 
   report.ok = report.cases.every((entry) => entry.ok) && report.browserErrors.length === 0;
   if (report.browserErrors.length) {

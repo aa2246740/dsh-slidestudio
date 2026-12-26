@@ -21,7 +21,7 @@ async function randomPort() {
   return port;
 }
 
-const PORT = Number(process.env.QA_PORT || await randomPort());
+const PORT = Number(process.env.QA_PORT || (await randomPort()));
 const BASE = `http://127.0.0.1:${PORT}`;
 const source = path.join(ROOT, "fixtures/okp-yu7-ppt");
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "oss-toolbar-actions-"));
@@ -36,8 +36,12 @@ const server = spawn(process.execPath, ["apps/native-web/src/server.mjs"], {
   stdio: ["ignore", "pipe", "pipe"],
 });
 let serverLog = "";
-server.stdout.on("data", (chunk) => { serverLog += chunk; });
-server.stderr.on("data", (chunk) => { serverLog += chunk; });
+server.stdout.on("data", (chunk) => {
+  serverLog += chunk;
+});
+server.stderr.on("data", (chunk) => {
+  serverLog += chunk;
+});
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitForServer() {
@@ -73,9 +77,8 @@ function contextButton(title) {
 }
 async function openContext(title) {
   const button = contextButton(title);
-  const alreadyOpen = await button.evaluate((node) =>
-    node.parentElement?.classList.contains("ctx-popwrap") &&
-    node.parentElement.classList.contains("open"),
+  const alreadyOpen = await button.evaluate(
+    (node) => node.parentElement?.classList.contains("ctx-popwrap") && node.parentElement.classList.contains("open"),
   );
   if (!alreadyOpen) await button.click();
   await page.waitForTimeout(120);
@@ -126,15 +129,38 @@ try {
   assert.equal(await wrapToggle.isChecked(), true, "new text must begin with wrapping enabled");
   await wrapToggle.setChecked(false);
   await page.waitForTimeout(180);
-  assert.equal(await insertedText.evaluate((node) => getComputedStyle(node).whiteSpace), "nowrap", "wrap control must disable wrapping");
-  await page.locator('#property-panel input[role="switch"][data-control="element.text.toolbar.wrap.set"]').setChecked(true);
+  assert.equal(
+    await insertedText.evaluate((node) => getComputedStyle(node).whiteSpace),
+    "nowrap",
+    "wrap control must disable wrapping",
+  );
+  await page
+    .locator('#property-panel input[role="switch"][data-control="element.text.toolbar.wrap.set"]')
+    .setChecked(true);
   await page.waitForTimeout(180);
-  assert.notEqual(await insertedText.evaluate((node) => getComputedStyle(node).whiteSpace), "nowrap", "wrap control must restore wrapping");
+  assert.notEqual(
+    await insertedText.evaluate((node) => getComputedStyle(node).whiteSpace),
+    "nowrap",
+    "wrap control must restore wrapping",
+  );
   assert.equal((await page.locator("#pop-align-t > .property-control-label").innerText()).trim(), "文本对齐");
-  for (const label of ["文字水平左对齐", "文字水平居中对齐", "文字水平右对齐", "文字水平两端对齐", "文字垂直顶部对齐", "文字垂直居中对齐", "文字垂直底部对齐"]) {
-    assert.ok(await page.locator("#pop-align-t").getByRole("button", { name: label, exact: true }).isVisible(), `${label} must be explicit`);
+  for (const label of [
+    "文字水平左对齐",
+    "文字水平居中对齐",
+    "文字水平右对齐",
+    "文字水平两端对齐",
+    "文字垂直顶部对齐",
+    "文字垂直居中对齐",
+    "文字垂直底部对齐",
+  ]) {
+    assert.ok(
+      await page.locator("#pop-align-t").getByRole("button", { name: label, exact: true }).isVisible(),
+      `${label} must be explicit`,
+    );
   }
-  const numberedList = page.locator('#property-panel button[data-control="element.text.toolbar.list.set"][aria-label="编号列表"]');
+  const numberedList = page.locator(
+    '#property-panel button[data-control="element.text.toolbar.list.set"][aria-label="编号列表"]',
+  );
   assert.equal(await numberedList.count(), 1, "numbered-list command must remain a named direct choice");
   assert.match(await numberedList.innerText(), /编号/);
   await page.keyboard.press("Escape");
@@ -154,7 +180,7 @@ try {
   const chooser = await chooserPromise;
   await chooser.setFiles(imageFile);
   await page.waitForTimeout(900);
-  assert.ok(await elementCount() > imageBefore, "image picker must insert the chosen image");
+  assert.ok((await elementCount()) > imageBefore, "image picker must insert the chosen image");
   assert.ok(await page.locator("#slide .el.image.selected").isVisible(), "inserted image must be selected");
   await page.keyboard.press("Escape");
 
@@ -164,7 +190,11 @@ try {
   await tableCell.waitFor({ state: "visible" });
   await expectAdded(async () => tableCell.click());
   assert.equal(await page.locator("#slide .el.table.selected table tr").count(), 3, "3x4 table must have 3 rows");
-  assert.equal(await page.locator("#slide .el.table.selected table tr").first().locator("td").count(), 4, "3x4 table must have 4 columns");
+  assert.equal(
+    await page.locator("#slide .el.table.selected table tr").first().locator("td, th").count(),
+    4,
+    "3x4 table must have 4 columns",
+  );
   await page.keyboard.press("Escape");
 
   // Chart and its context controls. Chart insertion has no editor affordance by
@@ -198,7 +228,11 @@ try {
   const chart = page.locator(`#slide .el.chart[data-id="${chartId}"]`);
   assert.notEqual(await chart.evaluate((node) => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
 
-  assert.equal(await page.locator('[data-control="chrome.comment.pin"]').count(), 1, "chart selection must not duplicate comment entry");
+  assert.equal(
+    await page.locator('[data-control="chrome.comment.pin"]').count(),
+    1,
+    "chart selection must not duplicate comment entry",
+  );
 
   await openContext("编辑数据");
   assert.ok(await page.locator("#chart-overlay").isVisible(), "edit-data overlay must open");
@@ -219,13 +253,22 @@ try {
     "series names must use readable dark text on the neutral header",
   );
   assert.ok(
-    await firstSeriesHeader.locator(".s1-swatch").evaluate((node) => getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)"),
+    await firstSeriesHeader
+      .locator(".s1-swatch")
+      .evaluate((node) => getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)"),
     "series color must remain visible as a compact swatch",
   );
   const firstValue = page.locator("#chart-grid tr").nth(1).locator("td input").nth(1);
   await firstValue.fill("not-a-number");
-  assert.equal(await firstValue.getAttribute("aria-invalid"), "true", "invalid chart data must be exposed semantically");
-  assert.ok(await page.locator("#chart-data-status").filter({ hasText: "请输入数字" }).isVisible(), "invalid chart data must show visible recovery text");
+  assert.equal(
+    await firstValue.getAttribute("aria-invalid"),
+    "true",
+    "invalid chart data must be exposed semantically",
+  );
+  assert.ok(
+    await page.locator("#chart-data-status").filter({ hasText: "请输入数字" }).isVisible(),
+    "invalid chart data must show visible recovery text",
+  );
   await firstValue.fill("7");
   assert.notEqual(await firstValue.getAttribute("aria-invalid"), "true", "valid chart data must clear aria-invalid");
   await firstValue.press("Tab");
@@ -253,7 +296,11 @@ try {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await page.waitForTimeout(350);
-  assert.equal((await chart.locator("svg rect").first().getAttribute("fill"))?.toLowerCase(), "#e11d48", "series color must repaint and persist");
+  assert.equal(
+    (await chart.locator("svg rect").first().getAttribute("fill"))?.toLowerCase(),
+    "#e11d48",
+    "series color must repaint and persist",
+  );
 
   await openContext("坐标轴");
   await page.locator("#ctx-chart-axis-x").fill("季度");
@@ -275,10 +322,17 @@ try {
   assert.match(await labelsButton.innerText(), /数据标签/, "labels must have a visible name");
   await labelsButton.hover();
   await page.waitForTimeout(360);
-  assert.equal(await page.locator("#ui-tooltip").innerText(), "隐藏数据标签", "labels hover must show a human-readable action");
+  assert.equal(
+    await page.locator("#ui-tooltip").innerText(),
+    "隐藏数据标签",
+    "labels hover must show a human-readable action",
+  );
   await labelsButton.click();
   await page.waitForTimeout(250);
-  assert.ok(!(await contextButton("数据标签").evaluate((button) => button.classList.contains("on"))), "labels toggle must turn off");
+  assert.ok(
+    !(await contextButton("数据标签").evaluate((button) => button.classList.contains("on"))),
+    "labels toggle must turn off",
+  );
   assert.equal(await contextButton("数据标签").getAttribute("aria-pressed"), "false");
   assert.equal(await contextButton("数据标签").getAttribute("data-tip"), "显示数据标签");
 
@@ -289,7 +343,10 @@ try {
   assert.match(await legendButton.innerText(), /图例/, "legend must have a visible name");
   await legendButton.click();
   await page.waitForTimeout(250);
-  assert.ok(!(await contextButton("图例").evaluate((button) => button.classList.contains("on"))), "legend toggle must turn off");
+  assert.ok(
+    !(await contextButton("图例").evaluate((button) => button.classList.contains("on"))),
+    "legend toggle must turn off",
+  );
   await contextButton("图例").click();
 
   const unnamedIconButtons = await page.locator("#ctx-bar button").evaluateAll((buttons) =>
@@ -298,10 +355,18 @@ try {
       .filter((button) => !button.getAttribute("aria-label") || !button.getAttribute("data-tip"))
       .map((button) => ({ control: button.getAttribute("data-control"), html: button.outerHTML.slice(0, 180) })),
   );
-  assert.deepEqual(unnamedIconButtons, [], "every icon-only chart toolbar button must have a name and hover explanation");
+  assert.deepEqual(
+    unnamedIconButtons,
+    [],
+    "every icon-only chart toolbar button must have a name and hover explanation",
+  );
 
   await openInspectorSection("position-arrange");
-  assert.equal(await page.locator("#pop-layers .ctx-btn").count(), 4, "the direct layer group must expose all four actions");
+  assert.equal(
+    await page.locator("#pop-layers .ctx-btn").count(),
+    4,
+    "the direct layer group must expose all four actions",
+  );
   for (const action of ["置于底层", "上移一层", "下移一层", "置于顶层"]) {
     await openInspectorSection("position-arrange");
     await page.locator("#pop-layers .ctx-btn", { hasText: action }).click();
@@ -309,14 +374,21 @@ try {
     assert.ok(await page.locator("#slide .el.chart.selected").isVisible(), `${action} must preserve selection`);
   }
 
-  assert.equal(await page.locator('#property-panel [data-inspector-section] >> text="更多"').count(), 0,
-    "the inspector must not restore a More bucket");
+  assert.equal(
+    await page.locator('#property-panel [data-inspector-section] >> text="更多"').count(),
+    0,
+    "the inspector must not restore a More bucket",
+  );
   await openInspectorSection("appearance");
   const shadow = page.locator('#property-panel input[role="switch"][data-control="element.shadow.set"]');
   assert.equal(await shadow.count(), 1, "appearance must expose one direct shadow switch");
   await shadow.setChecked(true);
   await page.waitForTimeout(180);
-  assert.notEqual(await chart.evaluate((node) => getComputedStyle(node).boxShadow), "none", "shadow toggle must repaint");
+  assert.notEqual(
+    await chart.evaluate((node) => getComputedStyle(node).boxShadow),
+    "none",
+    "shadow toggle must repaint",
+  );
 
   await openInspectorSection("position-arrange");
   await page.getByRole("button", { name: "水平翻转", exact: true }).click();
@@ -342,11 +414,17 @@ try {
     ["高", "260", "height", "260px"],
   ]) {
     await openInspectorSection("position-arrange");
-    const input = page.locator('[data-inspector-section="position-arrange"]').getByRole("spinbutton", { name: field, exact: true });
+    const input = page
+      .locator('[data-inspector-section="position-arrange"]')
+      .getByRole("spinbutton", { name: field, exact: true });
     await input.fill(value);
     await input.press("Tab");
     await page.waitForTimeout(180);
-    assert.equal(await chart.evaluate((node, property) => node.style[property], cssProperty), expected, `${field} must update bounds`);
+    assert.equal(
+      await chart.evaluate((node, property) => node.style[property], cssProperty),
+      expected,
+      `${field} must update bounds`,
+    );
   }
 
   await openInspectorSection("position-arrange");
@@ -370,10 +448,18 @@ try {
   const chartCountBeforeCopy = await page.locator("#slide .el.chart").count();
   await page.locator('[data-inspector-section="actions"] [data-control="element.duplicate"]').click();
   await page.waitForTimeout(250);
-  assert.equal(await page.locator("#slide .el.chart").count(), chartCountBeforeCopy + 1, "copy must duplicate the chart");
+  assert.equal(
+    await page.locator("#slide .el.chart").count(),
+    chartCountBeforeCopy + 1,
+    "copy must duplicate the chart",
+  );
   await page.locator('[data-inspector-section="actions"] [data-control="element.delete"]').click();
   await page.waitForTimeout(250);
-  assert.equal(await page.locator("#slide .el.chart").count(), chartCountBeforeCopy, "delete must remove the copied chart");
+  assert.equal(
+    await page.locator("#slide .el.chart").count(),
+    chartCountBeforeCopy,
+    "delete must remove the copied chart",
+  );
   await chart.click({ force: true });
 
   // The bottom "更多" menu was retired with its theme, formula, SmartArt and

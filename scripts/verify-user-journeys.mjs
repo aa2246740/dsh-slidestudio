@@ -26,7 +26,6 @@ import {
   cleanupFixtures,
   fixtureSnapshotMatches,
   restartNativeWebServer,
-  waitEditorReady,
 } from "./qa/gestures.mjs";
 
 const PROJECT = "fixtures/okp-yu7-ppt";
@@ -132,11 +131,7 @@ try {
   );
   await typeInto(page, TITLE);
   await clickSlide(page, 20, 20);
-  await page.waitForFunction(
-    () => !document.querySelector("#slide .el.is-editing"),
-    null,
-    { timeout: 5000 },
-  );
+  await page.waitForFunction(() => !document.querySelector("#slide .el.is-editing"), null, { timeout: 5000 });
   const afterText = await readModel(page);
   const textEl = lastOfType(afterText, "text");
   if (!textEl || !String(textEl.text || "").includes(TITLE)) {
@@ -192,7 +187,7 @@ try {
   await page.waitForFunction(
     () => {
       const a = document.activeElement;
-      return Boolean(a && a.isContentEditable && a.closest?.("td"));
+      return Boolean(a && a.isContentEditable && a.closest?.("td, th"));
     },
     null,
     { timeout: 4000 },
@@ -290,7 +285,8 @@ try {
   await page.waitForTimeout(300);
   const sel = await readModel(page);
   const selKind = sel.model?.selection?.kind;
-  const selIds = sel.model?.selection?.elementIds || (sel.model?.selection?.elementId ? [sel.model.selection.elementId] : []);
+  const selIds =
+    sel.model?.selection?.elementIds || (sel.model?.selection?.elementId ? [sel.model.selection.elementId] : []);
   if (!selIds.includes(shape.id) || !selIds.includes(chart.id)) {
     await fail(`marquee did not select shape+chart: ${JSON.stringify(sel.model?.selection)}`);
   }
@@ -360,7 +356,8 @@ try {
     await fail("comment panel/layer did not open");
   }
   const scopePressed = await page.locator('[data-comment-scope="elements"]').getAttribute("aria-pressed");
-  if (scopePressed !== "true") await fail(`element scope should be active for one selected element, got ${scopePressed}`);
+  if (scopePressed !== "true")
+    await fail(`element scope should be active for one selected element, got ${scopePressed}`);
   await clickUi(page, "#comment-draft");
   await typeInto(page, COMMENT);
   await clickUi(page, "#comment-add");
@@ -380,7 +377,9 @@ try {
   });
   const mine = stored.filter((r) => r.elementId === shape.id);
   if (!mine.some((r) => String(r.text || "").includes(COMMENT))) {
-    await fail(`stored comment for ${shape.id} missing the draft text: ${JSON.stringify(stored.map((r) => ({ id: r.elementId, text: r.text })))}`);
+    await fail(
+      `stored comment for ${shape.id} missing the draft text: ${JSON.stringify(stored.map((r) => ({ id: r.elementId, text: r.text })))}`,
+    );
   }
   await clickUi(page, '#comment-list .comment-card [data-act="del"]');
   try {
