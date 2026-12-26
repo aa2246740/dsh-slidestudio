@@ -1,4 +1,5 @@
 import { t } from "./i18n.js";
+import { syncDisclosureButton } from "./aria-controls.js";
 
 /** Shared Think / Plan / Compose row painter — patches text instead of wiping the row. */
 
@@ -6,33 +7,80 @@ export function prefersReducedMotion() {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+let disclosureIdSeq = 0;
+
+/** @typedef {{icon?: string, label?: string, summary?: string, detail?: string}} Disclosure */
+
+/** @param {Disclosure} [initial] */
+export function createDisclosureRow(initial = {}) {
+  const row = document.createElement("div");
+  row.className = "tool-row";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "tool-main";
+  button.innerHTML = `<b aria-hidden="true"></b><span></span><small></small><svg class="chev" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 6l6 6-6 6"/></svg>`;
+  const pre = document.createElement("pre");
+  pre.className = "tool-detail";
+  pre.id = `tool-detail-${++disclosureIdSeq}`;
+  row.append(button, pre);
+
+  /** @param {boolean} open */
+  const expand = (open) => {
+    pre.hidden = !open;
+    row.classList.toggle("is-open", open);
+    syncDisclosureButton(button, open, { controlsId: pre.id });
+  };
+  button.addEventListener("click", () => {
+    row.dataset.userToggle = "1";
+    expand(Boolean(pre.hidden));
+  });
+
+  /** @param {Disclosure} data */
+  function update({ icon = "", label = "", summary = "", detail = "" }) {
+    const [symbol, name, note, arrow] = button.children;
+    symbol.textContent = icon;
+    name.textContent = label;
+    note.textContent = summary;
+    note.toggleAttribute("hidden", !summary);
+    button.disabled = !detail;
+    arrow.setAttribute("display", detail ? "inline" : "none");
+    row.classList.toggle("is-expandable", !!detail);
+    expand(!!detail && (!row.dataset.userToggle || !pre.hidden));
+    const previous = pre.textContent || "";
+    if (detail === previous) return;
+    // Keep the selected text node alive as the stream grows.
+    if (previous && detail?.startsWith(previous))
+      /** @type {Text} */ (pre.firstChild).appendData(detail.slice(previous.length));
+    else pre.textContent = detail;
+    if (!pre.contains(document.getSelection()?.anchorNode ?? null)) pre.scrollTop = pre.scrollHeight;
+  }
+  update(initial);
+  return { row, button, pre, update };
+}
+
+/** @typedef {{tool: string, label?: string, summary?: string, detail?: string, status?: string}} Step */
+/**
+ * @param {HTMLElement | null} card
+ * @param {{ iconOf?: (step: Step) => string; still?: () => boolean }} [opts]
+ */
 export function createStepPainter(card, opts = {}) {
-  const rowEls = new Map();
+  const rowEntries = new Map();
   const iconOf = opts.iconOf || ((s) => (s.status === "running" ? "◉" : "✎"));
   const still = opts.still || (() => true);
 
+  /** @param {Step} s @param {number} index */
   return function paintStep(s, index) {
     if (!card || !still()) return;
-    let row = rowEls.get(index);
-    if (!row) {
-      row = document.createElement("div");
-      row.className = "tool-row";
-      row.innerHTML = `<div class="tool-main"><b></b><span></span><small hidden></small><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 6l6 6-6 6"/></svg></div><pre class="tool-detail"></pre>`;
-      row.addEventListener("click", () => {
-        if (!row.querySelector(".tool-detail")?.textContent) return;
-        row.classList.toggle("is-open");
-        row.dataset.userToggle = "1";
-      });
-      card.append(row);
-      rowEls.set(index, row);
+    let entry = rowEntries.get(index);
+    if (!entry) {
+      entry = createDisclosureRow();
+      card.append(entry.row);
+      rowEntries.set(index, entry);
     }
-    const hasDetail = Boolean(s.detail);
-    const streaming = s.status === "running" && hasDetail;
-    const open = row.dataset.userToggle ? row.classList.contains("is-open") : hasDetail;
+    const { row, update } = entry;
+    update({ icon: iconOf(s), label: s.label || s.tool, summary: s.summary, detail: s.detail });
     row.classList.toggle("is-running", s.status === "running");
-    row.classList.toggle("is-streaming", streaming);
-    row.classList.toggle("is-expandable", hasDetail);
-    row.classList.toggle("is-open", open);
+    row.classList.toggle("is-streaming", s.status === "running" && !!s.detail);
     row.dataset.tool = String(s.tool || "");
 
     let dot = row.querySelector(".running-dot");
@@ -44,22 +92,6 @@ export function createStepPainter(card, opts = {}) {
       }
     } else {
       dot?.remove();
-    }
-
-    row.querySelector("b").textContent = iconOf(s);
-    row.querySelector(".tool-main span").textContent = s.label || s.tool;
-    const small = row.querySelector("small");
-    if (s.summary) {
-      small.hidden = false;
-      small.textContent = s.summary;
-    } else {
-      small.hidden = true;
-      small.textContent = "";
-    }
-    const pre = row.querySelector(".tool-detail");
-    if (pre.textContent !== (s.detail || "")) {
-      pre.textContent = s.detail || "";
-      pre.scrollTop = pre.scrollHeight;
     }
   };
 }
