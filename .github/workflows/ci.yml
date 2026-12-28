@@ -54,6 +54,8 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
       - name: Unit tests (native workspaces)
         run: npm run test:native
+      - name: Editor/server and DOM tests (native-web)
+        run: npm test -w @open-slidestudio/native-web
       - name: Native offline smoke (generate → session → PPTX)
         run: node scripts/native-smoke.mjs
       - name: Editor oracle row validation
