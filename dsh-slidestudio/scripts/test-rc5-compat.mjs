@@ -77,18 +77,36 @@ function satisfies(version, range) {
   );
 }
 
-test("engines.dsh covers 0.2 and 0.3.0-rc.1/rc.2, and rejects the gaps around them", () => {
+test("engines.dsh covers 0.2, 0.3.0 and 0.4.0-rc.1, and rejects the gaps around them", () => {
   const range = packageJson.engines?.dsh;
-  assert.equal(range, ">=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0");
+  assert.equal(range, ">=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0 || >=0.4.0-rc.1 <0.4.1-0");
   assert.equal(packageJson.peerDependencies?.["@deepseek-ai/dsh"], range);
-  assert.equal(packageJson.peerDependencies?.["@deepseek-ai/cordis"], "~4.0.4 || ~4.1.0 || ~4.2.0");
-  assert.equal(packageJson.devDependencies?.["@deepseek-ai/cordis"], "~4.2.0");
+  assert.equal(packageJson.peerDependencies?.["@deepseek-ai/cordis"], "~4.0.4 || ~4.1.0 || ~4.2.0 || ~4.3.0");
+  assert.equal(packageJson.devDependencies?.["@deepseek-ai/cordis"], "~4.3.0");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   assert.equal(manifest.compatibleRange.dsh, range);
-  for (const version of ["0.2.0-rc.2", "0.2.2-rc.5", "0.2.2", "0.3.0-rc.1", "0.3.0-rc.2", "0.3.0"]) {
+  for (const version of [
+    "0.2.0-rc.2",
+    "0.2.2-rc.5",
+    "0.2.2",
+    "0.3.0-rc.1",
+    "0.3.0-rc.5",
+    "0.3.0",
+    "0.4.0-rc.1",
+    "0.4.0",
+  ]) {
     assert.equal(satisfies(version, range), true, version);
   }
-  for (const version of ["0.1.5", "0.2.0-rc.1", "0.3.0-rc.0", "0.3.1", "0.3.1-rc.1", "0.4.0"]) {
+  for (const version of [
+    "0.1.5",
+    "0.2.0-rc.1",
+    "0.3.0-rc.0",
+    "0.3.1",
+    "0.3.1-rc.1",
+    "0.4.0-alpha.3",
+    "0.4.1",
+    "0.5.0",
+  ]) {
     assert.equal(satisfies(version, range), false, version);
   }
 });

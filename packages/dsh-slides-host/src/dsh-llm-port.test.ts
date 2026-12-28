@@ -188,6 +188,19 @@ test("a block-end tool call carries the authoritative arguments; max-tokens maps
   assert.deepEqual((final.content[0] as { arguments: unknown }).arguments, { id: "p02" });
 });
 
+test("DSH 0.4 finish frames with a lowered max-tokens cap and provider ids still end as length", async () => {
+  // DSH 0.4 LlmRuntime lowers maxTokens to fit the context window and reports the cap it used.
+  const finish = {
+    type: "finish",
+    reason: { kind: "max-tokens", maxTokens: 512 },
+    requestId: "req-1",
+    traceId: "trace-1",
+  } as const;
+  const { llm } = fakeLlm(chunks([{ type: "text-delta", index: 0, text: "半截" }, finish]));
+  const { final } = await collect(new DshLlmPort({ llm, route: ROUTE }), [user("写")]);
+  assert.equal(final.stopReason, "length");
+});
+
 test("history is converted: assistant tool calls, tool results and inline images promoted once via attachments", async () => {
   const { llm, requests } = fakeLlm(chunks([{ type: "finish", reason: { kind: "stop" } }]));
   const { saved, attachments } = savingAttachments();
