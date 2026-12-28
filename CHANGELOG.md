@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2 — 2026-12-28
+
+- DeepSeek Harness 0.4.0-rc.1 compatibility (`dsh-slidestudio`): `engines.dsh` and the `@deepseek-ai/dsh` peer add `>=0.4.0-rc.1 <0.4.1-0`, and the Cordis peer adds `~4.3.0`. 0.4 checks `engines.dsh` with prereleases included and skips the whole bundle when it does not match, so 0.4.1 did not load there. No runtime code changed: the webServer, connection, llm, attachments, mcpManager and client slot contracts the plugin uses are unchanged, and 0.2 / 0.3 hosts keep working.
+
 ## 0.4.1 — 2026-12-14
 
 - DeepSeek Harness 0.3.0-rc.1 compatibility (`dsh-slidestudio`, `@open-slidestudio/dsh-slides-host`): `engines.dsh` and the `@deepseek-ai/dsh` peer are `>=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0`, so 0.3.0-rc.1 through 0.3.0 load and 0.3.0-rc.0 / 0.3.1+ stay out. Cordis peers are `~4.0.4 || ~4.1.0 || ~4.2.0` (0.3 uses `~4.2.0`). Protected routes pass `auth: "required"` because 0.3 treats omitted auth as required and removed `requestRejection` / `authorizeIndex`; 0.2 ignores the extra field and still uses those optional calls. Standalone product routes pass `auth: "anonymous"`.

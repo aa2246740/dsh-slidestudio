@@ -1,8 +1,8 @@
 {
   "schema": "dsh-surface-manifest-v1",
-  "capturedFor": "0.3.0-rc.2",
+  "capturedFor": "0.4.0-rc.1",
   "compatibleRange": {
-    "dsh": ">=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0",
+    "dsh": ">=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0 || >=0.4.0-rc.1 <0.4.1-0",
     "node": "^22.19.0 || >=24.9.0"
   },
   "server": {
@@ -151,12 +151,16 @@
       "note": "DSH 0.3.0-rc.1/rc.2 的 webServer.register 在省略 auth 时默认为 required，并删除了 connection.requestRejection 与 connection.authorizeIndex。插件与 Host 的受保护路由显式传 auth: required；0.2 忽略该字段，仍走可选的 requestRejection。独立产品路由传 auth: anonymous，避免 0.3 的默认 required 把原先公开的 /、/app、/media、/runtime 与 /api 入口关掉。已在真实 @deepseek-ai/dsh@0.3.0-rc.2（cordis@4.2.0、LlmRuntime、LocalAttachmentStore、HostConnectionService、WebServer、McpServerManager、SlotCore）上实跑验证全链路兼容。"
     },
     {
+      "id": "dsh-040-host-contracts",
+      "note": "DSH 0.4.0-rc.1（cordis~4.3.0、schemastery~3.21.0）与插件使用的接口保持兼容：webServer 路由与 auth、llm 的 listProviders/listModels/resolveModelInfo/stream 与 llm/adapters-updated 事件、attachments.saveImage、mcpManager.register，以及客户端 slots/layout/locale/shortcuts/sessions 和设置菜单的 DOM 选择器。变化但不影响插件的部分：connection 子服务改名为 connection:authentication；LlmRuntime 会按上下文窗口调低 maxTokens，max-tokens 结束帧带实际上限与 traceId；cordis 4.3 去掉 on/once 的布尔简写。engines.dsh 由 dsh-app-boot 以 includePrerelease 校验，范围不含 0.4 时整个 bundle 会被跳过。已在真实 @deepseek-ai/dsh@0.4.0-rc.1（cordis@4.3.0）上用打包产物经 dsh plugin add 安装实测：bundle 加载、受保护路由（带 cookie 200、匿名 401）、侧栏入口、Hub、设置跳转、编辑器，以及一轮经 llm.stream 带工具调用的对话；模型为本机假 LLM，未做真实供应商生成。"
+    },
+    {
       "id": "zero-dsh-llm-runtime-import",
       "note": "dsh-slides-host 与 dsh-slidestudio 运行时零导入 @deepseek-ai/dsh-llm 与 @deepseek-ai/dsh-attachment（assistant-intent 改用纯结构化 DshGenerateOptions / DshStreamChunk，仅在 devDependencies 单测中保留编译期类型赋值断言），dsh-slides-host peerDependencies 收敛为 @deepseek-ai/cordis 与 @deepseek-ai/schemastery。"
     },
     {
       "id": "engines",
-      "note": "dsh-slidestudio engines.node 为 ^22.19.0 || >=24.9.0：接受 22.19.0 与 22 的后续补丁，拒绝 23.0.0，接受 24.9.0 及以上（覆盖 0.3.0-rc.2 的 ^24.22.3 || >=26.13.1）。engines.dsh 为 >=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0：覆盖 0.2.0-rc.2、0.2.2-rc.5、0.2.2，以及 0.3.0-rc.1、0.3.0-rc.2 到 0.3.0；拒绝 0.3.0-rc.0 与 0.3.1 及以上。"
+      "note": "dsh-slidestudio engines.node 为 ^22.19.0 || >=24.9.0：接受 22.19.0 与 22 的后续补丁，拒绝 23.0.0，接受 24.9.0 及以上（覆盖 0.3.0-rc.2 的 ^24.22.3 || >=26.13.1）。engines.dsh 为 >=0.2.0-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.3.1-0 || >=0.4.0-rc.1 <0.4.1-0：覆盖 0.2.0-rc.2、0.2.2-rc.5、0.2.2，0.3.0-rc.1 到 0.3.0，以及 0.4.0-rc.1 到 0.4.0；拒绝 0.3.0-rc.0、0.3.1、0.4.0-alpha.x 与 0.4.1 及以上。0.4.0-rc.1 的 Node 要求与 0.3.0 相同（^24.22.3 || >=26.13.1）。"
     }
   ],
   "phase": "3B-2"
